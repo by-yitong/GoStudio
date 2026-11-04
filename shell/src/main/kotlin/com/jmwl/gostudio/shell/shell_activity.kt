@@ -41,8 +41,8 @@ import android.widget.TimePicker
 import android.widget.Toast
 import android.widget.ViewFlipper
 import android.webkit.WebView
-import android.app.Activity
-import android.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -58,7 +58,7 @@ import java.util.concurrent.TimeUnit
  * Go 逻辑是纯静态 ARM64 ELF，直接 ProcessBuilder 启动（无需 proot），
  * 与宿主通过 stdin/stdout 的 JSON 行协议通信。
  */
-class shell_activity : Activity() {
+class shell_activity : AppCompatActivity() {
 
     private lateinit var binary_file: File
     private val views_by_id = mutableMapOf<String, View>()
@@ -618,7 +618,7 @@ class shell_activity : Activity() {
     }
 
     private fun show_native_dialog(title: String, message: String, buttons: List<String>) {
-        val builder = AlertDialog.Builder(this)
+        val builder = MaterialAlertDialogBuilder(this)
             .setTitle(title.ifBlank { "提示" })
             .setMessage(message)
         when (buttons.size) {

@@ -461,7 +461,8 @@ private fun remove_node(root: d_node, target: d_node): Boolean {
     return walk(root)
 }
 
-private fun find_node(root: d_node, target: d_node): d_node? {
+// internal：designer_reorder_sheet 也要按内容定位重建树中的存活节点
+internal fun find_node(root: d_node, target: d_node): d_node? {
     if (root === target) return root
     // deep_copy 后引用不同，按内容匹配：tag + id + 子节点数
     fun match(n: d_node): d_node? {
@@ -496,9 +497,10 @@ private fun designer_screen(
     var clipboard by remember { mutableStateOf<d_node?>(null) }
     var has_unsaved_changes by remember { mutableStateOf(false) }
     var show_exit_confirm by remember { mutableStateOf(false) }
-    // 底部弹窗：属性面板 / 组件树 / 添加目录（0=组件 1=布局，null=关）
+    // 底部弹窗：属性面板 / 组件树 / 拖拽排序 / 添加目录（0=组件 1=布局，null=关）
     var show_property_sheet by remember { mutableStateOf(false) }
     var show_tree_sheet by remember { mutableStateOf(false) }
+    var show_reorder_sheet by remember { mutableStateOf(false) }
     var catalog_section by remember { mutableStateOf<Int?>(null) }
     // 组件树里点选后让预览滚动到该组件可见
     var scroll_token by remember { mutableIntStateOf(0) }
@@ -575,6 +577,18 @@ private fun designer_screen(
         rebuild_from_tree()
     }
 
+    /** 拖拽排序落位：整组按新顺序写回 parent，长度不一致视为过期事件直接丢弃。 */
+    fun reorder_children(parent: d_node, ordered: List<d_node>) {
+        val cur = tree ?: return
+        if (ordered.size != parent.children.size) return
+        parent.children.clear()
+        parent.children.addAll(ordered)
+        ordered.forEach { it.parent = parent }
+        tree = cur.deep_copy()
+        selected?.let { keep -> selected = find_node(tree!!, keep) }
+        rebuild_from_tree()
+    }
+
     fun paste_into(container: d_node) {
         val clip = clipboard ?: return
         val cur = tree ?: return
@@ -593,12 +607,15 @@ private fun designer_screen(
     BackHandler(enabled = has_unsaved_changes && !show_exit_confirm) {
         show_exit_confirm = true
     }
-    // 弹窗打开时返回键先关弹窗（后注册者优先）
-    val sheet_open = show_property_sheet || show_tree_sheet || catalog_section != null
+    // 弹窗分层返回：目录 > 属性面板 > 排序 > 组件树，返回键只关最上层（下层不动）
+    val sheet_open = show_property_sheet || show_tree_sheet || show_reorder_sheet || catalog_section != null
     BackHandler(enabled = sheet_open) {
-        show_property_sheet = false
-        show_tree_sheet = false
-        catalog_section = null
+        when {
+            catalog_section != null -> catalog_section = null
+            show_property_sheet -> show_property_sheet = false
+            show_reorder_sheet -> show_reorder_sheet = false
+            show_tree_sheet -> show_tree_sheet = false
+        }
     }
 
     if (show_exit_confirm) {
@@ -648,9 +665,9 @@ private fun designer_screen(
                 )
             }
             Spacer(Modifier.weight(1f))
-            // 选中容器（或布局为空）时才有添加入口
+            // 仅空布局时顶栏保留添加入口（创建第一个根节点）；非空布局的添加在属性面板头部
             androidx.compose.animation.AnimatedVisibility(
-                visible = selected?.is_container == true || tree == null
+                visible = tree == null
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     top_bar_add_button("添加组件") { catalog_section = 0 }
@@ -686,9 +703,24 @@ private fun designer_screen(
                 selected_id = selected?.id,
                 scroll_token = scroll_token,
                 on_select = { id ->
-                    tree?.let { find_by_id(it, id) }?.let {
-                        select(it)
-                        show_property_sheet = true
+                    // 空串=根布局空白处（根无 id 时没有 views 条目），直接定位根节点
+                    tree?.let { t ->
+                        val node = if (id.isBlank()) t else find_by_id(t, id)
+                        node?.let {
+                            select(it)
+                            show_property_sheet = true
+                        }
+                    }
+                },
+                on_long_select = { id ->
+                    // 长按=选中所在容器：布局被子控件盖住时也能直接选布局；根节点选自己
+                    tree?.let { t ->
+                        val node = if (id.isBlank()) t else find_by_id(t, id)
+                        val target = node?.parent ?: node
+                        target?.let {
+                            select(it)
+                            show_property_sheet = true
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -696,7 +728,28 @@ private fun designer_screen(
         }
     }
 
-    // 属性面板：选中组件的属性行式列表（点行弹窗编辑）
+    // 组件树：常驻导航层（点选组件后不关闭，属性面板叠在其上，来回切换节点不用重开）
+    if (show_tree_sheet) {
+        designer_tree_sheet(
+            root = tree,
+            selected = selected,
+            has_clipboard = clipboard != null,
+            clipboard_tag = clipboard?.tag,
+            on_select = { node ->
+                select(node)
+                scroll_token++
+                show_property_sheet = true
+            },
+            on_copy = { node -> clipboard = node.deep_copy() },
+            on_paste = { container -> paste_into(container) },
+            on_delete = { node -> delete_component(node) },
+            on_move = { node, direction -> move_node(node, direction) },
+            on_open_reorder = { show_reorder_sheet = true },
+            on_dismiss = { show_tree_sheet = false }
+        )
+    }
+
+    // 属性面板：选中组件的属性行式列表（点行弹窗编辑）；目录叠加其上时保持不关
     if (show_property_sheet && selected != null) {
         val node = selected!!
         designer_property_sheet(
@@ -714,11 +767,7 @@ private fun designer_screen(
                 }
             },
             on_delete = { selected?.let { delete_component(it) } },
-            on_add_child = { tag -> add_component(tag, target = selected, select_new = false) },
-            on_open_catalog = {
-                show_property_sheet = false
-                catalog_section = 0
-            },
+            on_open_catalog = { section -> catalog_section = section },
             on_open_event = { component_id, event_type ->
                 val cur = tree
                 if (cur != null) {
@@ -729,7 +778,7 @@ private fun designer_screen(
         )
     }
 
-    // 添加目录：组件 24 / 布局 11 分组（中文名）
+    // 添加目录（最上层）：选完即关，属性面板在下面自动切到新组件
     catalog_section?.let { section ->
         designer_catalog_sheet(
             initial_section = section,
@@ -737,32 +786,25 @@ private fun designer_screen(
             on_add = { tag ->
                 catalog_section = null
                 add_component(tag, target = selected?.takeIf { it.is_container })
+                // 加完自动打开新组件的属性面板（空布局建根后同样直接进面板）
+                show_property_sheet = selected != null
             },
             on_dismiss = { catalog_section = null }
         )
     }
 
-    // 组件树：与预览选中双向同步
-    if (show_tree_sheet) {
-        designer_tree_sheet(
+    // 拖拽排序：叠在组件树之上，关掉即露出下面的组件树
+    if (show_reorder_sheet) {
+        designer_reorder_sheet(
             root = tree,
-            selected = selected,
-            has_clipboard = clipboard != null,
-            clipboard_tag = clipboard?.tag,
-            on_select = { node ->
-                select(node)
-                scroll_token++
-            },
-            on_copy = { node -> clipboard = node.deep_copy() },
-            on_paste = { container -> paste_into(container) },
-            on_delete = { node -> delete_component(node) },
-            on_move = { node, direction -> move_node(node, direction) },
-            on_dismiss = { show_tree_sheet = false }
+            initial_parent = selected?.takeIf { it.is_container } ?: tree,
+            on_reorder = ::reorder_children,
+            on_dismiss = { show_reorder_sheet = false }
         )
     }
 }
 
-/** 顶栏「添加组件 / 添加布局」胶囊按钮（选中容器或空布局时出现） */
+/** 顶栏「添加组件 / 添加布局」胶囊按钮（仅空布局时出现，用于创建根节点） */
 @Composable
 private fun top_bar_add_button(text: String, on_click: () -> Unit) {
     val colors = app_theme_provider.colors
@@ -797,6 +839,7 @@ private fun RealtimePreview(
     selected_id: String?,
     scroll_token: Int,
     on_select: (String) -> Unit,
+    on_long_select: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -859,21 +902,34 @@ private fun RealtimePreview(
                     (r.root.parent as? ViewGroup)?.removeView(r.root)
                     frame.addView(r.root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     r.views.forEach { (id, view) ->
-                        // 所有可点控件：点击=选中，不触发输入/长按
+                        // 所有可点控件：点击=选中自身，不触发输入；长按=选中其所在容器
                         view.isFocusable = false
                         view.isFocusableInTouchMode = false
-                        view.isLongClickable = false
                         if (view is android.widget.EditText) {
                             view.isCursorVisible = false
                             view.setInputType(android.text.InputType.TYPE_NULL)
                             view.keyListener = null
                         }
-                        // AdapterView 禁止 setOnClickListener（系统会抛异常），改用触摸选中
+                        // 布局常被 match_parent 的子控件整片盖住，单击只能选中最上层的子控件；
+                        // 长按任意子控件（含列表等 AdapterView）= 直接选中它所在的布局
+                        view.setOnLongClickListener { on_long_select(id); true }
+                        // AdapterView 禁止 setOnClickListener（系统会抛异常），改用触摸选中；
+                        // 抬起才触发，避免触摸即弹面板与长按手势打架
                         if (view is android.widget.AdapterView<*>) {
-                            view.setOnTouchListener { _, _ -> on_select(id); false }
+                            view.setOnTouchListener { _, e ->
+                                if (e.actionMasked == android.view.MotionEvent.ACTION_UP) on_select(id)
+                                false
+                            }
                         } else {
                             view.setOnClickListener { on_select(id) }
                         }
+                    }
+                    // 根布局空白处（未被子控件消费的点击）也要能选中：
+                    // 根无 id 时不在 views 里，用空串作 key，由上层定位根节点
+                    if (r.root !is android.widget.AdapterView<*>) {
+                        val root_key = r.views.entries.firstOrNull { it.value === r.root }?.key ?: ""
+                        r.root.setOnClickListener { on_select(root_key) }
+                        r.root.setOnLongClickListener { on_long_select(root_key); true }
                     }
                     // 选中高亮：前景 overlay 描边 + 半透明填充，不改控件背景
                     r.views.values.forEach { it.overlay.clear() }

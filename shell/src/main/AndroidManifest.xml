@@ -12,7 +12,7 @@
         android:label="App"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.Material3.DayNight.NoActionBar">
         <!-- activity 必须用全限定名：打包时会替换 package，相对名会解析错 -->
         <!-- configChanges：转屏/键盘等配置变化不销毁重建，避免重建期间撞上
              app.bin 覆写与旧 Go 进程的竞态（ETXTBSY）导致闪退 -->
