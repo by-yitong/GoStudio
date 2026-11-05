@@ -66,19 +66,16 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
 
 /**
- * 打包壳：从 assets/app/ 读取 layout.xml 与 Go 二进制。
- * Go 逻辑是纯静态 ARM64 ELF，直接 ProcessBuilder 启动（无需 proot），
- * 与宿主通过 stdin/stdout 的 JSON 行协议通信。
+ * 打包壳：从 assets/app/ 读取 layout.xml 与图片/音频等资源。
+ * Go 逻辑编译为 libgobin.so（打包器注入 APK 的 lib/arm64-v8a/），
+ * 经 so_bridge 以 System.loadLibrary + JNI 直调，不再拉子进程。
  */
 class shell_activity : AppCompatActivity() {
 
-    private lateinit var binary_file: File
     private val views_by_id = mutableMapOf<String, View>()
-    private var bridge: standalone_bridge? = null
+    private var bridge: so_bridge? = null
     private val started = AtomicBoolean(false)
     private var layout_error: String? = null
     /** 页面栈：app.ShowPage 压入新布局，返回键出栈回到上一页。 */
@@ -109,26 +106,11 @@ class shell_activity : AppCompatActivity() {
         }
 
         // 1. 复制 assets 到私有目录（每次启动都覆盖：覆盖安装后 filesDir
-        //    会残留上一版的 app.bin/layout.xml，不覆盖就永远跑旧程序）
+        //    会残留上一版的 layout.xml，不覆盖就永远跑旧程序）
         val layout_file = File(filesDir, "layout.xml")
-        binary_file = File(filesDir, "app.bin")
         assets.open("app/layout.xml").use { input ->
             layout_file.outputStream().use { input.copyTo(it) }
         }
-        // app.bin 走「临时文件 + rename」：转屏等配置变化触发 Activity 重建时，
-        // 旧 Go 进程可能仍在执行 app.bin（进程在其 onDestroy 后 150ms 才被杀），
-        // Linux 禁止写打开运行中的可执行文件（ETXTBSY），直接覆写会抛异常闪退；
-        // rename 替换正在执行的文件是允许的，旧进程继续用旧 inode。
-        val binary_tmp = File(filesDir, "app.bin.tmp")
-        assets.open("app/app.bin").use { input ->
-            binary_tmp.outputStream().use { input.copyTo(it) }
-        }
-        binary_tmp.setExecutable(true, false)
-        if (!binary_tmp.renameTo(binary_file)) {
-            binary_file.delete()
-            binary_tmp.renameTo(binary_file)
-        }
-        binary_file.setExecutable(true, false)
         copy_asset_dir("app/images", File(filesDir, "images"), overwrite = true)
         copy_asset_dir("app/audio", File(filesDir, "audio"), overwrite = true)
         // 页面布局：项目根目录的其他 xml 一并解包，供 app.ShowPage 使用
@@ -137,7 +119,6 @@ class shell_activity : AppCompatActivity() {
                 File(filesDir, name).outputStream().use { input.copyTo(it) }
             }
         }
-        binary_file.setExecutable(true, false)
 
         // 2. 渲染布局
         floating_windows = floating_window_manager(
@@ -189,14 +170,17 @@ class shell_activity : AppCompatActivity() {
         super.onStart()
         if (!started.compareAndSet(false, true)) return
         if (layout_error != null) return
-        val b = standalone_bridge(
-            on_ui_log = { line -> append_log(line) },
-            on_exit = { }
-        )
-        bridge = b
-        b.start(binary_file.absolutePath, handler = this)
-        b.send_lifecycle("create")
-        b.send_lifecycle("start")
+        so_bridge.bind(this, on_log = { line -> append_log(line) })
+        val dns = so_bridge.system_dns_servers(this).joinToString(",")
+        val cert_dir = so_bridge.certificate_dir() ?: ""
+        if (so_bridge.bridgeInit(so_bridge, dns, cert_dir) != 1) {
+            append_log("错误: Go 桥初始化失败，程序未启动")
+            return
+        }
+        so_bridge.bridgeStart()
+        bridge = so_bridge
+        so_bridge.send_lifecycle("create")
+        so_bridge.send_lifecycle("start")
     }
 
     override fun onResume() {
@@ -220,7 +204,9 @@ class shell_activity : AppCompatActivity() {
         if (::overlays.isInitialized) overlays.close_all()
         stop_audio_player()
         bridge?.send_lifecycle("destroy")
-        Handler(Looper.getMainLooper()).postDelayed({ bridge?.stop() }, 150)
+        // .so 常驻本进程（NODELETE 不可卸载）：close 通知 Go 停止事件循环即可，
+        // 不再有杀子进程/延迟逻辑
+        bridge?.stop()
         super.onDestroy()
     }
 
@@ -1188,205 +1174,6 @@ class shell_activity : AppCompatActivity() {
                     .toString()
             }
             else -> error("不支持的系统 API: $action")
-        }
-    }
-}
-
-/**
- * 与 runtime_bridge 相同的 JSON 行协议，但直接 ProcessBuilder 启动纯 Go 二进制。
- */
-class standalone_bridge(
-    private val on_ui_log: (String) -> Unit,
-    private val on_exit: (Int) -> Unit
-) {
-    private val main_handler = Handler(Looper.getMainLooper())
-    @Volatile private var process: Process? = null
-    @Volatile private var closed = false
-    private var writer: java.io.BufferedWriter? = null
-    private val write_lock = Any()
-
-    fun start(binary_path: String, handler: shell_activity) {
-        val proc = ProcessBuilder(binary_path).apply {
-            // cwd 统一为应用数据目录：Go 侧相对路径与 files_dir API 返回值同基，
-            // 与预览端（cwd = 项目目录）语义一致
-            directory(handler.filesDir)
-            val dns = system_dns_servers(handler)
-            if (dns.isNotEmpty()) environment()["GOSTUDIO_DNS"] = dns.joinToString(",")
-            // proot 里以 GOOS=linux 编译的纯 Go 二进制只会找 Linux 证书路径
-            // （Android 上不存在），HTTPS 会报 x509 unknown authority；
-            // 显式指向 Android 系统 CA 目录（Android 14+ 在 conscrypt apex，更早版本在 /system）
-            certificate_dir()?.let { environment()["SSL_CERT_DIR"] = it }
-        }.start()
-        process = proc
-        writer = java.io.BufferedWriter(
-            java.io.OutputStreamWriter(proc.outputStream, Charsets.UTF_8)
-        )
-        Thread {
-            try {
-                java.io.BufferedReader(
-                    java.io.InputStreamReader(proc.inputStream, Charsets.UTF_8)
-                ).use { reader ->
-                    while (!closed) {
-                        val line = reader.readLine() ?: break
-                        if (line.isBlank()) continue
-                        handle_line(line, handler)
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                val code = runCatching { proc.waitFor() }.getOrDefault(-1)
-                if (!closed) {
-                    main_handler.post {
-                        on_ui_log("程序已退出 (code $code)")
-                        on_exit(code)
-                    }
-                }
-            }
-        }.apply { isDaemon = true; start() }
-
-        Thread {
-            try {
-                java.io.BufferedReader(
-                    java.io.InputStreamReader(proc.errorStream, Charsets.UTF_8)
-                ).use { reader ->
-                    while (!closed) {
-                        val line = reader.readLine() ?: break
-                        main_handler.post { on_ui_log(line) }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }.apply { isDaemon = true; start() }
-    }
-
-    /**
-     * Android 没有 /etc/resolv.conf，Go 裸进程解析不了域名。
-     * 取系统 DNS 服务器（活动网络优先，IPv4 优先）经 GOSTUDIO_DNS 传给 Go 进程，
-     * appsdk 的 netdns.go 会用它接管 net.DefaultResolver。
-     */
-    /** Android 系统 CA 证书目录：Go 的 x509 经 SSL_CERT_DIR 读取。 */
-    private fun certificate_dir(): String? =
-        listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")
-            .firstOrNull { java.io.File(it).isDirectory }
-
-    private fun system_dns_servers(context: android.content.Context): List<String> {
-        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return emptyList()
-        val active = runCatching { cm.activeNetwork }.getOrNull()
-        val servers = runCatching { cm.allNetworks }.getOrDefault(emptyArray())
-            .sortedByDescending { it == active }
-            .flatMap { network ->
-                runCatching { cm.getLinkProperties(network)?.dnsServers ?: emptyList() }
-                    .getOrDefault(emptyList())
-            }
-            .mapNotNull { it.hostAddress }
-            .distinct()
-        val ipv4 = servers.filter { !it.contains(':') }
-        return (if (ipv4.isNotEmpty()) ipv4 else servers).take(3)
-    }
-
-    fun send_event(id: String, event: String, text: String = "", number: Double = 0.0, checked: Boolean = false) {
-        send(
-            org.json.JSONObject()
-                .put("op", "event")
-                .put("vid", id)
-                .put("event", event)
-                .put("text", text)
-                .put("number", number)
-                .put("boolean", checked)
-        )
-    }
-
-    fun send_lifecycle(event: String) {
-        send_event("", event)
-    }
-
-    fun stop() {
-        if (closed) return
-        closed = true
-        runCatching { process?.destroy() }
-    }
-
-    private fun handle_line(line: String, handler: shell_activity) {
-        // 协议必须是 JSON 行；fmt.Println 等普通输出直接显示到运行日志。
-        val msg = runCatching { org.json.JSONObject(line) }.getOrNull() ?: run {
-            main_handler.post { on_ui_log(line) }
-            return
-        }
-        when (msg.optString("op")) {
-            "set_text" -> {
-                val vid = msg.optString("vid")
-                val text = msg.optString("text")
-                main_handler.post { handler.on_set_text(vid, text) }
-                send_ack(msg.optLong("seq"))
-            }
-            "set_image" -> {
-                val vid = msg.optString("vid")
-                val url = msg.optString("text")
-                main_handler.post { handler.on_set_image(vid, url) }
-                send_ack(msg.optLong("seq"))
-            }
-            "set_property" -> {
-                val vid = msg.optString("vid")
-                val name = msg.optString("action")
-                val task = FutureTask { handler.on_set_property(vid, name, msg) }
-                main_handler.post(task)
-                val result = runCatching { task.get(5, TimeUnit.SECONDS) }.getOrNull()
-                send_ack(msg.optLong("seq"), ok = result != null, text = result ?: "error")
-            }
-            "get_property" -> {
-                val vid = msg.optString("vid")
-                val name = msg.optString("action")
-                val task = FutureTask { handler.on_get_property(vid, name) }
-                main_handler.post(task)
-                val result = runCatching { task.get(5, TimeUnit.SECONDS) }.getOrNull()
-                send_ack(msg.optLong("seq"), ok = result != null, text = result ?: "error")
-            }
-            "invoke" -> {
-                val vid = msg.optString("vid")
-                val action = msg.optString("action")
-                val task = FutureTask { handler.on_invoke(vid, action, msg) }
-                main_handler.post(task)
-                val result = runCatching { task.get(5, TimeUnit.SECONDS) }.getOrNull()
-                send_ack(msg.optLong("seq"), ok = result != null, text = result ?: "error")
-            }
-            "get_text" -> {
-                val vid = msg.optString("vid")
-                val task = FutureTask { handler.on_get_text(vid) }
-                main_handler.post(task)
-                val text = runCatching { task.get(5, TimeUnit.SECONDS) }.getOrDefault("")
-                send_ack(msg.optLong("seq"), text = text)
-            }
-            "log" -> {
-                main_handler.post { on_ui_log(msg.optString("text")) }
-                send_ack(msg.optLong("seq"))
-            }
-            "system" -> {
-                val action = msg.optString("action")
-                val task = FutureTask { handler.on_system_call(action, msg) }
-                main_handler.post(task)
-                val result = runCatching { task.get(5, TimeUnit.SECONDS) }.getOrNull()
-                send_ack(msg.optLong("seq"), ok = result != null, text = result)
-            }
-            "quit" -> {
-                send_ack(msg.optLong("seq"))
-                main_handler.post { handler.on_quit() }
-            }
-        }
-    }
-
-    private fun send_ack(seq: Long, ok: Boolean = true, text: String? = null) {
-        val ack = org.json.JSONObject().put("op", "ack").put("seq", seq).put("ok", ok)
-        if (text != null) ack.put("text", text)
-        send(ack)
-    }
-
-    private fun send(json: org.json.JSONObject) {
-        val w = writer ?: return
-        try {
-            synchronized(write_lock) {
-                w.write(json.toString()); w.write("\n"); w.flush()
-            }
-        } catch (_: Exception) {
         }
     }
 }

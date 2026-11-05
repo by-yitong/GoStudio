@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.jmwl.gostudio.core.logging.logger_manager
 import com.jmwl.gostudio.runtime.runtime_host_activity
+import com.jmwl.gostudio.runtime.so_build_support
 import com.jmwl.gostudio.toolchain.proot_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
@@ -1567,21 +1568,47 @@ class editor_activity : ComponentActivity() {
             val sdk_changed_files = upgrade_app_ui_runtime_sdk_if_needed()
             if (sdk_changed_files.isNotEmpty()) refresh_files_after_ai_edit(sdk_changed_files)
 
-            // 1. 编译
+            // 1. 编译（so 模式：先备好内置 NDK sysroot 与 zig，再 cgo c-shared 构建 .so）
             val build = project_manager.read_project_build_config(project_dir.absolutePath)
             val bin_dir = File(project_dir, "bin")
             bin_dir.mkdirs()
-            val binary = File(bin_dir, project_dir.name)
+            val binary = File(bin_dir, so_build_support.SO_OUTPUT_NAME)
+            val zig_ready = try {
+                so_build_support.ensure_sysroot(this@editor_activity) { line ->
+                    output_panel_state.append_output(line, output_level_for_line(line))
+                }
+                so_build_support.ensure_zig_installed { line ->
+                    output_panel_state.append_output(line, output_level_for_line(line))
+                }
+            } catch (_: CancellationException) {
+                output_panel_state.append_output("打包已停止", editor_output_line_level.WARNING)
+                return@launch
+            } catch (e: Exception) {
+                output_panel_state.append_output("so 构建环境准备失败: ${e.message}", editor_output_line_level.ERROR)
+                app_toast.show(this@editor_activity, "打包失败", app_toast.LENGTH_LONG)
+                return@launch
+            }
+            if (!zig_ready) {
+                output_panel_state.append_output("zig 不可用，打包终止", editor_output_line_level.ERROR)
+                app_toast.show(this@editor_activity, "打包失败", app_toast.LENGTH_LONG)
+                return@launch
+            }
             val build_ok = try {
                 proot_manager.execute_command_with_environment(
-                    command = build_go_build_command(build) + " -o " + shell_quote(binary.absolutePath) + " " + shell_quote(build.run_entry),
+                    command = build_go_build_command(
+                        // so 标签与用户已有 tags 合成单个 -tags，避免两个 -tags 冲突
+                        build.copy(build_tags = so_build_support.append_build_tag(build.build_tags, "so"))
+                    ) + " -buildmode=c-shared -o " + shell_quote(binary.absolutePath) + " " + shell_quote(build.run_entry),
                     working_dir = project_dir.absolutePath,
-                    // 打包产物只在壳里裸跑（不在 proot 里执行），按 GOOS=android 编译：
-                    // 标准库会原生适配 Android（CA 证书目录等）；CGO 关闭保证纯 Go 无需 NDK
+                    // 打包产物是 cgo c-shared 的 arm64 .so，由壳 App 从 lib/arm64-v8a/ 加载：
+                    // 按 GOOS=android 编译让标准库原生适配 Android（CA 证书目录等）；
+                    // cgo 交叉由 zig cc + 内置 NDK sysroot 完成（配方见 so_build_support）
                     extra_environment = project_environment.environment + mapOf(
                         "GOOS" to "android",
-                        "GOARCH" to "arm64",
-                        "CGO_ENABLED" to "0"
+                        "GOARCH" to "arm64"
+                    ) + so_build_support.cgo_build_environment(
+                        sysroot_guest_dir = so_build_support.guest_sysroot_dir(),
+                        zig_cache_guest_dir = so_build_support.guest_zig_cache_dir()
                     ),
                     on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
                 )

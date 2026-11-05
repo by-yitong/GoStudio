@@ -25,6 +25,14 @@ android {
     }
     lint { abortOnError = false }
 
+    // 模板 manifest 写入 android:extractNativeLibs="true"：打包器注入的
+    // libgobin.so 走「安装器解压到 nativeLibraryDir」，无需对齐压缩约束
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
