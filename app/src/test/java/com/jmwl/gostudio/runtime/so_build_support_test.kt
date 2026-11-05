@@ -79,6 +79,39 @@ class so_build_support_test {
     }
 
     @Test
+    fun `plain tar asset extracts too (aapt2 gunzips gz assets)`() {
+        // AAPT2 会把 .gz 结尾的 assets 自动解压成裸 tar，APK 内资产是未压缩形态；
+        // 嗅探 + 裸 tar 路径必须同样能解
+        val asset = File("src/main/assets/apkpack/ndk-sysroot.tar.gz")
+        org.junit.Assume.assumeTrue(asset.isFile)
+
+        val target = tmp.newFolder("sysroot-plain")
+        asset.inputStream().use { input ->
+            so_build_support.extract_sysroot_tarball(
+                so_build_support.decompress_if_gzip(input), target
+            )
+        }
+        assertThat(File(target, "usr/include").isDirectory).isTrue()
+        assertThat(File(target, "usr/lib/aarch64-linux-android/libc.so").isFile).isTrue()
+    }
+
+    @Test
+    fun `gzip sniffer detects gzip and passes plain streams through`() {
+        val gz = gzip(minimal_tar("usr/a.txt", "hi"))
+        assertThat(
+            so_build_support.decompress_if_gzip(ByteArrayInputStream(gz)) is GZIPInputStream
+        ).isTrue()
+
+        val plain = minimal_tar("usr/a.txt", "hi")
+        val sniffed = so_build_support.decompress_if_gzip(ByteArrayInputStream(plain))
+        assertThat(sniffed.read()).isEqualTo(plain[0].toInt() and 0xff)
+
+        // 空/单字节流不炸
+        so_build_support.decompress_if_gzip(ByteArrayInputStream(ByteArray(0))).close()
+        so_build_support.decompress_if_gzip(ByteArrayInputStream(byteArrayOf(0x1f))).close()
+    }
+
+    @Test
     fun `tarball entry escaping target directory is rejected`() {
         val evil = gzip(minimal_tar("../evil.txt", "boom"))
         val target = tmp.newFolder("victim")

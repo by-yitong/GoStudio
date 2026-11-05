@@ -10,6 +10,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.util.zip.GZIPInputStream
 
 /**
@@ -26,6 +27,10 @@ import java.util.zip.GZIPInputStream
 object so_build_support {
 
     private const val SYSROOT_ASSET = "apkpack/ndk-sysroot.tar.gz"
+
+    // AAPT2 打包时会把 .gz 结尾的 assets 自动解压（tar.gz → tar，历史行为），
+    // 因此 APK 内可能是任一名字；按序探测，再用 gzip 魔数嗅探决定是否再包一层解压。
+    private val SYSROOT_ASSET_CANDIDATES = listOf(SYSROOT_ASSET, "apkpack/ndk-sysroot.tar")
 
     /** sysroot 落地目录名（gostudio 数据目录下，bind 进 guest /home/gostudio） */
     private const val SYSROOT_DIR_NAME = ".ndk-sysroot"
@@ -72,8 +77,11 @@ object so_build_support {
             on_log("首次 so 打包，解压内置 NDK sysroot（约 3MB，只此一次）...")
             dir.deleteRecursively()
             if (!dir.mkdirs()) error("无法创建 sysroot 目录: ${dir.absolutePath}")
-            context.assets.open(SYSROOT_ASSET).use { asset ->
-                extract_sysroot_tarball(GZIPInputStream(asset.buffered()), dir)
+            val asset = SYSROOT_ASSET_CANDIDATES.firstNotNullOfOrNull { name ->
+                runCatching { context.assets.open(name) }.getOrNull()
+            } ?: error("内置 NDK sysroot 资产缺失（找过 ${SYSROOT_ASSET_CANDIDATES}）")
+            asset.use { stream ->
+                extract_sysroot_tarball(decompress_if_gzip(stream.buffered()), dir)
             }
             File(dir, SYSROOT_MARKER_NAME).writeText("ok\n")
             on_log("NDK sysroot 就绪: ${guest_sysroot_dir()}")
@@ -81,12 +89,34 @@ object so_build_support {
         }
 
     /**
-     * 把 sysroot tar.gz 流解压到目标目录（tar 内路径前缀 usr/）。
+     * gzip 魔数嗅探（0x1f 0x8b）：是 gzip 再包一层解压，否则原样返回。
+     * 兼容 AAPT2 把 assets 里 .gz 自动解压成裸 tar 后流里没有 gzip 头的情况。
+     */
+    fun decompress_if_gzip(input: InputStream): InputStream {
+        val pushback = PushbackInputStream(input, 2)
+        val head = ByteArray(2)
+        var n = 0
+        while (n < 2) {
+            val read = pushback.read(head, n, 2 - n)
+            if (read < 0) break
+            n += read
+        }
+        pushback.unread(head, 0, n)
+        return if (n == 2 && head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte()) {
+            GZIPInputStream(pushback)
+        } else {
+            pushback
+        }
+    }
+
+    /**
+     * 把 sysroot tar 流（gzip 或裸 tar，经 [decompress_if_gzip] 嗅探后）
+     * 解压到目标目录（tar 内路径前缀 usr/）。
      * 纯 JVM 逻辑，单测直接喂内存/文件流。
      */
-    fun extract_sysroot_tarball(gzip_input: InputStream, target_dir: File) {
+    fun extract_sysroot_tarball(tar_input: InputStream, target_dir: File) {
         val canonical_root = target_dir.canonicalFile
-        TarArchiveInputStream(gzip_input).use { tar ->
+        TarArchiveInputStream(tar_input).use { tar ->
             while (true) {
                 val entry: TarArchiveEntry = tar.nextEntry ?: break
                 if (!is_safe_tar_entry(entry.name)) {

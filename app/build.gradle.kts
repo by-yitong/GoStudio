@@ -15,7 +15,7 @@ android {
         applicationId = "com.jmwl.gostudio"
         minSdk = 26
         targetSdk = 28
-        versionCode = 124
+        versionCode = 125
         versionName = "1.0.20"
 
         ndk {
