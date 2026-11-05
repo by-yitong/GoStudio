@@ -27,7 +27,14 @@ type message struct {
 	Y        int             `json:"y"`
 	Number   float64         `json:"number,omitempty"`
 	Boolean  bool            `json:"boolean,omitempty"`
+	Color    string          `json:"color,omitempty"`
+	Mode     string          `json:"mode,omitempty"`
+	Enabled  bool            `json:"enabled,omitempty"`
 	Duration int             `json:"duration,omitempty"`
+	Layout   string          `json:"layout,omitempty"`
+	Gravity  string          `json:"gravity,omitempty"`
+	Mime     string          `json:"mime,omitempty"`
+	Path     string          `json:"path,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 	Ok       bool            `json:"ok,omitempty"`
 }

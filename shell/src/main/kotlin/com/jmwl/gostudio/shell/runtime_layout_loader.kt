@@ -44,6 +44,7 @@ import android.widget.ToggleButton
 import android.widget.ViewFlipper
 import android.webkit.WebView
 import androidx.core.widget.NestedScrollView
+import androidx.drawerlayout.widget.DrawerLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textview.MaterialTextView
 import java.io.File
@@ -112,6 +113,8 @@ class runtime_layout_loader(private val context: Context) {
         "HorizontalScrollView" to { HorizontalScrollView(it) },
         "NestedScrollView" to { NestedScrollView(it) },
         "ViewFlipper" to { ViewFlipper(it) },
+        // 侧滑抽屉（material 传递依赖自带 drawerlayout）；子 view 用 layout_gravity="start"/"end" 分侧
+        "DrawerLayout" to { DrawerLayout(it) },
         // 基础控件
         "TextView" to { MaterialTextView(it) },
         "Button" to { MaterialButton(it) },
@@ -151,6 +154,8 @@ class runtime_layout_loader(private val context: Context) {
         val factory = view_factories[parser.name]
             ?: error("不支持的控件: ${parser.name}")
         val view = factory(context)
+        // Go 设置过主题种子时给控件套 M3 动态色；未设置时是空操作，保持 Material 默认
+        theme_runtime.apply_to_view(view)
 
         // 收集属性
         val attrs = mutableMapOf<String, String>()
@@ -167,6 +172,7 @@ class runtime_layout_loader(private val context: Context) {
             is LinearLayout -> LinearLayout.LayoutParams(default_size, default_size)
             is FrameLayout -> FrameLayout.LayoutParams(default_size, default_size)
             is RelativeLayout -> RelativeLayout.LayoutParams(default_size, default_size)
+            is DrawerLayout -> DrawerLayout.LayoutParams(default_size, default_size)
             else -> ViewGroup.LayoutParams(default_size, default_size)
         }
 
@@ -221,6 +227,7 @@ class runtime_layout_loader(private val context: Context) {
             "layout_gravity" -> when (params) {
                 is LinearLayout.LayoutParams -> params.gravity = gravity(raw)
                 is FrameLayout.LayoutParams -> params.gravity = gravity(raw)
+                is DrawerLayout.LayoutParams -> params.gravity = gravity(raw)
             }
             "layout_row" -> (params as? GridLayout.LayoutParams)?.rowSpec = grid_spec(raw, attrs["layout_rowSpan"])
             "layout_column" -> when (params) {
