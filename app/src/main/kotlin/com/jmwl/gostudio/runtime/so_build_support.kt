@@ -192,6 +192,9 @@ object so_build_support {
     /**
      * cgo 交叉编译环境变量（配合 GOOS=android GOARCH=arm64，宿主机已验证的配方）：
      * - CC 用 zig cc 交叉到 aarch64-linux-android，无需 NDK 工具链；
+     *   -fno-sanitize=undefined 必须保留：zig 默认给 C 代码开 UBSan，会在 Go
+     *   runtime 的 C 文件里生成 __ubsan_handle_* 引用，Android bionic 不提供
+     *   这些符号，壳 dlopen 直接 UnsatisfiedLinkError；
      * - CGO_LDFLAGS 直接引用 4 个 stub .so 文件路径：不能用 -lc/-llog（zig 会试图
      *   自己供 libc 而报错），也不能把 crtbegin_so.o/crtend_so.o 当输入文件
      *   （go 会重复传 CGO_LDFLAGS 导致 duplicate symbol）。
@@ -206,7 +209,7 @@ object so_build_support {
         val lib_dir = "$sysroot_guest_dir/usr/lib/aarch64-linux-android"
         return linkedMapOf(
             "CGO_ENABLED" to "1",
-            "CC" to "zig cc -target aarch64-linux-android",
+            "CC" to "zig cc -target aarch64-linux-android -fno-sanitize=undefined",
             "CGO_CFLAGS" to (
                 "-isystem $sysroot_guest_dir/usr/include" +
                     " -isystem $sysroot_guest_dir/usr/include/aarch64-linux-android"

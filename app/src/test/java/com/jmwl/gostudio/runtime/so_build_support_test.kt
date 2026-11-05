@@ -134,7 +134,7 @@ class so_build_support_test {
         )
 
         assertThat(env["CGO_ENABLED"]).isEqualTo("1")
-        assertThat(env["CC"]).isEqualTo("zig cc -target aarch64-linux-android")
+        assertThat(env["CC"]).isEqualTo("zig cc -target aarch64-linux-android -fno-sanitize=undefined")
         assertThat(env["ZIG_GLOBAL_CACHE_DIR"]).isEqualTo("/home/gostudio/.cache/zig")
 
         val cflags = env["CGO_CFLAGS"]!!
