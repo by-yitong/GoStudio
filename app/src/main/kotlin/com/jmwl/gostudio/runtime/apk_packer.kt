@@ -15,11 +15,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * 把「layout.xml + Go 二进制」打进壳模板并签名，产出可安装的独立 APK。
+ * 把「layout.xml + Go 动态库」打进壳模板并签名，产出可安装的独立 APK。
  *
  * 流程：
  * 1. 从 assets 复制壳模板（未签名）到临时目录
- * 2. 重写 ZIP：保留原条目（跳过 META-INF 旧签名），追加 assets/app/layout.xml 与 assets/app/app.bin
+ * 2. 重写 ZIP：保留原条目（跳过 META-INF 旧签名），追加 assets/app 资源与
+ *    lib/arm64-v8a/libgobin.so（cgo c-shared 产物，壳 App 通过 System.loadLibrary 加载）
  * 3. apksig v1+v2 签名（内置 pack.key / pack.crt）
  */
 object apk_packer {
@@ -74,7 +75,7 @@ object apk_packer {
         output_apk
     }
 
-    /** 重写 ZIP：复制原条目（跳过旧签名），再追加两个 assets 条目。 */
+    /** 重写 ZIP：复制原条目（跳过旧签名），再追加 assets 资源与 lib/arm64-v8a 动态库条目。 */
     private fun inject(
         template: File,
         output: File,
@@ -114,7 +115,9 @@ object apk_packer {
                         add_entry(zos, "assets/app/${page.name}", page)
                     }
                 }
-                add_entry(zos, "assets/app/app.bin", binary_file)
+                // Go 侧 cgo c-shared 产物注入 native 库目录；文件名与壳的加载约定、
+                // so_build_support.SO_OUTPUT_NAME（构建输出名）保持一致
+                add_entry(zos, "lib/arm64-v8a/${so_build_support.SO_OUTPUT_NAME}", binary_file)
                 if (float_dir?.isDirectory == true) {
                     float_dir.walkTopDown().filter { it.isFile }.forEach { file ->
                         val relative = file.relativeTo(float_dir).path

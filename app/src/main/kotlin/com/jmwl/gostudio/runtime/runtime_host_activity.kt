@@ -2,24 +2,33 @@ package com.jmwl.gostudio.runtime
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.MediaPlayer
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
+import android.content.pm.ActivityInfo
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.AbsListView
@@ -43,8 +52,15 @@ import android.widget.TimePicker
 import android.widget.ViewFlipper
 import android.widget.Toast
 import android.webkit.WebView
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import org.json.JSONObject
 import com.jmwl.gostudio.toolchain.sandbox_dns
 import com.jmwl.gostudio.toolchain.toolchain_manager
@@ -78,15 +94,32 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     /** 页面栈：app.ShowPage 压入新布局，返回键出栈回到上一页。 */
     private val page_stack = ArrayDeque<runtime_layout_loader.Result>()
     private lateinit var page_container: FrameLayout
+    /** setContentView 的根（含背景色），主题刷新/recreate 恢复时对它 apply_tree。 */
+    private var content_root: View? = null
     private val log_lines = ArrayDeque<String>()
     private lateinit var floating_windows: floating_window_manager
+    /** 底部弹窗 / 自定义布局居中弹窗；同一时刻各只保留一个。 */
+    private lateinit var overlays: runtime_overlay_manager
+    /** 系统文件选择器（pick_file）；必须在 onCreate 注册，不能运行时注册。 */
+    private lateinit var file_picker: ActivityResultLauncher<String>
+    /** Android 8/9 存相册缺写权限时挂起待授权的保存路径，授权回调后补存。 */
+    private var pending_gallery_save: String? = null
     /** Go 侧 PlayAudio 的音频播放器；单实例，新的 PlayAudio 替换上一段。 */
     private var audio_player: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 全新一次运行清空主题/窗口内存态（同进程换项目预览不串色）；
+        // recreate（深浅模式切换等）时保留，由下方 apply_activity_state 恢复
+        if (savedInstanceState == null) theme_runtime.reset_session()
         // Material You 动态取色（Android 12+），低版本回退默认 M3 色板
         com.google.android.material.color.DynamicColors.applyToActivityIfAvailable(this)
+        // 文件选择结果：拷贝到项目目录 picked/ 后把真实路径发给 Go；取消发空串
+        file_picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            val picked = uri?.let { runCatching { copy_picked_file(it) }.getOrNull() }
+            if (uri != null && picked == null) append_log("警告: 所选文件拷贝失败")
+            bridge?.send_event("", "file_picked", text = picked ?: "")
+        }
         val project_path = intent.getStringExtra(EXTRA_PROJECT_DIR)
             ?: run { finish(); return }
         project_dir = File(project_path)
@@ -103,16 +136,34 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
             wire_events = ::wire_widget_events,
             on_event = { id, event, value -> bridge?.send_event(id, event, checked = value) }
         )
+        overlays = runtime_overlay_manager(
+            activity = this,
+            base_dir = project_dir,
+            register_views = views_by_id::putAll,
+            unregister_views = ::unregister_page_views,
+            wire_events = ::wire_widget_events,
+            on_event = { id, event, value -> bridge?.send_event(id, event, checked = value) }
+        )
         try {
             val first = runtime_layout_loader(this).load(layout_file)
             views_by_id.clear()
             page_container = FrameLayout(this)
-            setContentView(build_content(page_container))
+            content_root = build_content(page_container)
+            setContentView(content_root)
             show_page(first)
+            if (savedInstanceState != null) {
+                // recreate（setLocalNightMode 触发 uiMode 重建）：恢复主题/窗口内存态
+                theme_runtime.apply_activity_state(this, content_root)
+            }
 
             // 页面栈优先：有上层页面时返回键出栈，最后一页才退出界面
             onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    // Go 已订阅返回键事件：只下发事件，不走页面栈回退/退出默认行为
+                    if (theme_runtime.back_pressed_subscribed) {
+                        bridge?.send_event("", "back_pressed")
+                        return
+                    }
                     if (!pop_page()) finish()
                 }
             })
@@ -172,6 +223,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
 
     override fun onDestroy() {
         if (::floating_windows.isInitialized) floating_windows.close_all()
+        if (::overlays.isInitialized) overlays.close_all()
         stop_audio_player()
         bridge?.send_lifecycle("destroy")
         Handler(Looper.getMainLooper()).postDelayed({ bridge?.stop() }, 150)
@@ -189,6 +241,34 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
         )
         views_by_id.putAll(page.views)
         page.views.forEach { (id, view) -> wire_widget_events(id, view) }
+    }
+
+    /** 弹层/页面关闭时按实例移除控件注册，不误删后注册的同名 id。 */
+    private fun unregister_page_views(views: Map<String, View>) {
+        views.forEach { (id, view) ->
+            if (views_by_id[id] === view) views_by_id.remove(id)
+        }
+    }
+
+    /** 控件查找兜底：先查宿主控件表，再查当前底部弹窗/居中弹窗内控件。 */
+    private fun find_view(vid: String): View? =
+        views_by_id[vid] ?: if (::overlays.isInitialized) overlays.find_view(vid) else null
+
+    /** 找当前页面的侧滑抽屉：先查控件表，再递归扫页面容器。 */
+    private fun find_drawer(): DrawerLayout? {
+        views_by_id.values.filterIsInstance<DrawerLayout>().firstOrNull()?.let { return it }
+        if (!::page_container.isInitialized) return null
+        return find_drawer_in(page_container)
+    }
+
+    private fun find_drawer_in(view: View): DrawerLayout? {
+        if (view is DrawerLayout) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                find_drawer_in(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
     }
 
     /** 加载并切入项目内另一个布局页；返回 null 表示成功，否则为错误信息。 */
@@ -308,10 +388,26 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
                         override fun onNothingSelected(parent: AdapterView<*>?) = Unit
                     }
                 }
+                // DrawerLayout 开合事件按契约以全局事件（id=""）下发，gravity 走 text
+                is DrawerLayout -> view.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+                    override fun onDrawerOpened(drawerView: View) {
+                        bridge?.send_event("", "drawer_opened", text = drawer_view_side(drawerView))
+                    }
+
+                    override fun onDrawerClosed(drawerView: View) {
+                        bridge?.send_event("", "drawer_closed", text = drawer_view_side(drawerView))
+                    }
+                })
     }
 
     /** 业务布局 + 底部日志浮层。 */
     }
+
+    /** 抽屉子 view 的 layout_gravity -> "start"/"end" 文案。 */
+    private fun drawer_view_side(drawer_view: View): String =
+        drawer_gravity_side(
+            (drawer_view.layoutParams as? DrawerLayout.LayoutParams)?.gravity ?: Gravity.START
+        )
     /** 布局解析失败的错误文案：XML 解析异常明确提示为语法错误。 */
     private fun describe_layout_error(e: Exception): String =
         if (e is org.xmlpull.v1.XmlPullParserException) {
@@ -436,7 +532,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     // ---- Go -> 宿主 UI ----
 
     override fun on_set_text(vid: String, text: String) {
-        val target = views_by_id[vid] as? TextView
+        val target = find_view(vid) as? TextView
         if (target != null) {
             target.text = text
         } else {
@@ -449,7 +545,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     }
 
     private fun load_network_image(vid: String, url: String) {
-        val target = views_by_id[vid] as? ImageView
+        val target = find_view(vid) as? ImageView
         if (target == null) {
             append_log("警告: set_image 找不到控件 \"$vid\"")
             return
@@ -480,13 +576,13 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     }
 
     override fun on_get_text(vid: String): String {
-        val view = views_by_id[vid] as? TextView
+        val view = find_view(vid) as? TextView
             ?: run { append_log("警告: get_text 找不到控件 \"$vid\""); return "" }
         return view.text?.toString() ?: ""
     }
 
     override fun on_set_property(vid: String, name: String, value: JSONObject): String {
-        val view = views_by_id[vid] ?: error("找不到控件 \"$vid\"")
+        val view = find_view(vid) ?: error("找不到控件 \"$vid\"")
         val raw = value.opt("value")
         when (name) {
             "visibility" -> view.visibility = when (raw?.toString()) {
@@ -547,7 +643,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     }
 
     override fun on_get_property(vid: String, name: String): String {
-        val view = views_by_id[vid] ?: error("找不到控件 \"$vid\"")
+        val view = find_view(vid) ?: error("找不到控件 \"$vid\"")
         return when (name) {
             "text" -> (view as? TextView)?.text?.toString() ?: error("控件不是文本组件")
             "hint" -> (view as? TextView)?.hint?.toString() ?: error("控件不是文本组件")
@@ -579,7 +675,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     }
 
     override fun on_invoke(vid: String, action: String, value: JSONObject): String {
-        val view = views_by_id[vid] ?: error("找不到控件 \"$vid\"")
+        val view = find_view(vid) ?: error("找不到控件 \"$vid\"")
         when (action) {
             "toggle" -> (view as? CompoundButton)?.toggle() ?: error("组件不支持 toggle")
             "set_padding" -> {
@@ -774,6 +870,180 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
             "float_set_text" -> floating_windows.set_text(msg.optString("vid"), msg.optString("text"))
             "float_move" -> floating_windows.move(msg.optString("vid"), msg.optInt("x"), msg.optInt("y"))
             "float_close" -> floating_windows.close(msg.optString("vid"), msg.optBoolean("boolean"))
+            // ---- 主题与窗口 ----
+            "theme_set" -> {
+                val raw = msg.optString("color")
+                val color = theme_runtime.parse_color(raw) ?: error("无效颜色: $raw")
+                theme_runtime.set_seed(color)
+                theme_runtime.apply_activity_state(this, content_root)
+                ""
+            }
+            "theme_get" -> JSONObject()
+                .put("color", theme_runtime.seed_hex() ?: theme_runtime.default_primary_hex)
+                .toString()
+            "dark_mode_set" -> {
+                val mode = msg.optString("mode")
+                val night = when (mode) {
+                    "light" -> AppCompatDelegate.MODE_NIGHT_NO
+                    "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+                    "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                    else -> error("无效深浅模式: $mode")
+                }
+                theme_runtime.dark_mode = mode
+                // 只作用于本 Activity（不用 setDefaultNightMode，避免影响 GoStudio 宿主全局）；
+                // uiMode 不在 configChanges 里会触发 recreate，recreate 后 onCreate 重新取色
+                runCatching { delegate.setLocalNightMode(night) }
+                theme_runtime.apply_activity_state(this, content_root)
+                ""
+            }
+            "dark_mode_get" -> JSONObject().put("mode", theme_runtime.dark_mode).toString()
+            "set_title" -> {
+                val title = msg.optString("title")
+                setTitle(title)
+                if (title.isNotBlank()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(title).build())
+                    } else {
+                        @Suppress("DEPRECATION")
+                        setTaskDescription(android.app.ActivityManager.TaskDescription(title))
+                    }
+                }
+                ""
+            }
+            "status_bar_color" -> {
+                val raw = msg.optString("color")
+                if (raw == "transparent") {
+                    theme_runtime.status_bar_transparent = true
+                    theme_runtime.status_bar_color = null
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    window.statusBarColor = Color.TRANSPARENT
+                } else {
+                    val color = theme_runtime.parse_color(raw) ?: error("无效颜色: $raw")
+                    theme_runtime.status_bar_transparent = false
+                    theme_runtime.status_bar_color = color
+                    WindowCompat.setDecorFitsSystemWindows(window, true)
+                    window.statusBarColor = color
+                }
+                ""
+            }
+            "nav_bar_color" -> {
+                val raw = msg.optString("color")
+                if (raw == "transparent") {
+                    theme_runtime.nav_bar_transparent = true
+                    theme_runtime.nav_bar_color = null
+                    window.navigationBarColor = Color.TRANSPARENT
+                } else {
+                    val color = theme_runtime.parse_color(raw) ?: error("无效颜色: $raw")
+                    theme_runtime.nav_bar_transparent = false
+                    theme_runtime.nav_bar_color = color
+                    window.navigationBarColor = color
+                }
+                ""
+            }
+            "fullscreen" -> {
+                val enabled = msg.optBoolean("enabled")
+                theme_runtime.fullscreen = enabled
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (enabled) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                ""
+            }
+            "keep_screen_on" -> {
+                val enabled = msg.optBoolean("enabled")
+                theme_runtime.keep_screen_on = enabled
+                if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                ""
+            }
+            "orientation" -> {
+                val mode = msg.optString("mode")
+                theme_runtime.orientation_mode = mode
+                requestedOrientation = when (mode) {
+                    "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                    "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                    "auto" -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    else -> error("无效方向: $mode")
+                }
+                ""
+            }
+            "hide_keyboard" -> {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                window.currentFocus?.let { focus -> imm.hideSoftInputFromWindow(focus.windowToken, 0) }
+                ""
+            }
+            // ---- 容器与文件 ----
+            "bottom_sheet_show" -> {
+                val overlay_error = try {
+                    overlays.show_bottom_sheet(msg.optString("layout"))
+                } catch (e: Exception) {
+                    describe_layout_error(e)
+                }
+                if (overlay_error != null) {
+                    append_log("错误: $overlay_error")
+                    error(overlay_error)
+                } else ""
+            }
+            "bottom_sheet_dismiss" -> {
+                overlays.dismiss_bottom_sheet()
+                ""
+            }
+            "dialog_show" -> {
+                val overlay_error = try {
+                    overlays.show_dialog(msg.optString("layout"))
+                } catch (e: Exception) {
+                    describe_layout_error(e)
+                }
+                if (overlay_error != null) {
+                    append_log("错误: $overlay_error")
+                    error(overlay_error)
+                } else ""
+            }
+            "dialog_dismiss" -> {
+                overlays.dismiss_dialog()
+                ""
+            }
+            "drawer_open" -> {
+                val drawer = find_drawer() ?: error("当前页面没有侧滑抽屉")
+                val gravity = drawer_action_gravity(msg)
+                drawer.openDrawer(gravity)
+                ""
+            }
+            "drawer_close" -> {
+                val drawer = find_drawer() ?: error("当前页面没有侧滑抽屉")
+                val gravity = drawer_action_gravity(msg)
+                drawer.closeDrawer(gravity)
+                ""
+            }
+            "drawer_state" -> {
+                val drawer = find_drawer() ?: error("当前页面没有侧滑抽屉")
+                val gravity = drawer_action_gravity(msg)
+                JSONObject().put("open", drawer.isDrawerOpen(gravity)).toString()
+            }
+            // 预览端「应用数据目录」= 项目目录（Go 进程 cwd），与打包壳的 filesDir 语义对齐
+            "files_dir" -> JSONObject().put("path", project_dir.absolutePath).toString()
+            "cache_dir" -> {
+                // Go 跑在 proot 内拿不到宿主 cacheDir，用项目内缓存目录保证两端语义一致
+                val cache = File(project_dir, ".cache").apply { mkdirs() }
+                JSONObject().put("path", cache.absolutePath).toString()
+            }
+            "pick_file" -> {
+                file_picker.launch(msg.optString("mime").ifBlank { "*/*" })
+                ""
+            }
+            "save_to_gallery" -> {
+                save_to_gallery(msg.optString("path"))
+                ""
+            }
+            // Go 订阅返回键事件：此后返回键只发事件，不走页面栈回退默认行为
+            "back_pressed_subscribe" -> {
+                theme_runtime.back_pressed_subscribed = true
+                ""
+            }
             "device_info" -> {
                 JSONObject()
                     .put("manufacturer", Build.MANUFACTURER)
@@ -818,11 +1088,117 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
                 }
             }
         }
-        builder.show()
+        // Go 设置过主题种子时按钮文字用主题 primary 色；按钮在 show() 后才创建
+        theme_runtime.tint_dialog(builder.show())
     }
 
     override fun on_quit() {
         finish()
+    }
+
+    /** drawer_open/close/state 的 gravity 参数：缺省 start，非法报错。 */
+    private fun drawer_action_gravity(msg: JSONObject): Int =
+        parse_drawer_gravity(msg.optString("gravity"))
+            ?: error("无效 gravity: ${msg.optString("gravity")}")
+
+    /** 把文件选择器返回的内容 URI 拷贝到项目目录 picked/，返回真实文件路径。 */
+    private fun copy_picked_file(uri: Uri): String {
+        val dir = File(project_dir, "picked").apply { mkdirs() }
+        val existing = dir.list()?.toSet() ?: emptySet()
+        val target = File(dir, unique_file_name(existing, sanitize_file_name(query_picked_name(uri))))
+        contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: error("无法读取所选文件")
+        return target.absolutePath
+    }
+
+    private fun query_picked_name(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0) cursor.getString(index) else null
+        }
+    }.getOrNull()
+
+    /**
+     * 把本地图片文件存入系统相册 Pictures/GoStudio。
+     * Android 10+ 走 MediaStore.insert；8/9 拷到公共图片目录并广播 MediaScanner；
+     * 8/9 未授权时先请求写权限，授权结果经 onRequestPermissionsResult 回来后补存
+     * （该分支 system 调用已 ack，结果只落运行日志）。
+     */
+    private fun save_to_gallery(path: String) {
+        val raw = File(path.removePrefix("./"))
+        val file = if (raw.isAbsolute) raw else File(project_dir, raw.path)
+        check(file.isFile) { "文件不存在: $path" }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "不是有效的图片文件: $path" }
+        val mime = bounds.outMimeType ?: "image/jpeg"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            insert_image_to_gallery(file, mime)
+        } else if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            legacy_copy_image_to_gallery(file, mime)
+        } else {
+            pending_gallery_save = path
+            requestPermissions(
+                arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                request_gallery_save
+            )
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != request_gallery_save) return
+        val path = pending_gallery_save ?: return
+        pending_gallery_save = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            runCatching { save_to_gallery(path) }
+                .onFailure { append_log("保存相册失败: ${it.message}") }
+        } else {
+            append_log("保存相册失败: 未授予存储权限")
+        }
+    }
+
+    /** Android 10+：MediaStore 挂起条目写入，完成后解除挂起；失败清理条目。 */
+    private fun insert_image_to_gallery(file: File, mime: String) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GoStudio")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("相册写入失败")
+        try {
+            contentResolver.openOutputStream(uri)?.use { output ->
+                file.inputStream().use { input -> input.copyTo(output) }
+            } ?: error("相册写入失败")
+        } catch (e: Exception) {
+            runCatching { contentResolver.delete(uri, null, null) }
+            throw e
+        }
+        contentResolver.update(
+            uri,
+            ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+            null, null
+        )
+    }
+
+    /** Android 8/9：直接拷到公共图片目录并让 MediaScanner 收录。 */
+    private fun legacy_copy_image_to_gallery(file: File, mime: String) {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            "GoStudio"
+        )
+        if (!dir.exists() && !dir.mkdirs()) error("无法创建图片目录")
+        val target = File(dir, file.name)
+        file.copyTo(target, overwrite = true)
+        MediaScannerConnection.scanFile(this, arrayOf(target.absolutePath), arrayOf(mime), null)
     }
 
     /** 停止并释放当前音频播放器；stop 过的 MediaPlayer 不能复用，下次播放重建。 */
@@ -866,6 +1242,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
 
     companion object {
         private const val max_log_lines = 200
+        private const val request_gallery_save = 7001
         const val EXTRA_PROJECT_DIR = "project_dir"
     }
 }

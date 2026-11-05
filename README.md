@@ -13,6 +13,8 @@ QQ 群：1095682100，欢迎加入交流反馈。
 - 从 GitHub/Gitee/GitLab 克隆 Go 项目（支持 HTTPS/SSH 地址、私有仓库登录、克隆进度与自动导入最近项目）
 - 创建 Go 项目，内置多种项目模板（Hello World、HTTP 服务器、CLI 工具、Web API，以及 Gin/GORM/Cobra/Echo 等常用框架模板）
 - AndLua 式 App 运行：XML 布局 + Go 逻辑，构建后在 GoStudio 宿主界面内直接运行，无需打包 APK
+- App 运行窗口外观 Go API：主题色（M3 种子色）、深浅模式、状态栏/导航栏颜色、沉浸全屏、屏幕常亮、横竖屏与返回键拦截
+- App 运行容器与文件 Go API：底部弹窗、自定义布局弹窗、侧滑抽屉菜单、应用数据目录、文件选择与保存图片到相册
 - 基于 go.mod 的模块化项目结构与依赖管理
 - 基于 proot + Alpine rootfs 的 Go 工具链运行环境（内置 golang/gopls）
 - gopls 语言服务，支持补全、参数提示、符号高亮、诊断、悬浮提示、跳转定义和格式化
@@ -142,6 +144,7 @@ QQ Group: 1095682100 — join for discussion and feedback.
 - Clone Go projects from GitHub/Gitee/GitLab (HTTPS/SSH URLs, private-repository authentication, clone progress, and automatic recent-project import)
 - Go project creation with multiple built-in templates (Hello World, HTTP server, CLI tool, Web API, plus Gin/GORM/Cobra/Echo framework templates)
 - AndLua-style app running: XML layouts + Go logic, built once and executed directly inside the GoStudio host UI without repackaging an APK
+- App runtime container & files Go API: bottom sheets, custom-layout dialogs, navigation drawers, app data directories, file picking and saving images to the gallery
 - go.mod-based modular project structure and dependency management
 - proot + Alpine rootfs based Go toolchain runtime (golang/gopls bundled)
 - Plugin system: install data-pack plugins from ZIP (manifest + capability dirs), currently AI skills
