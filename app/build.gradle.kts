@@ -15,8 +15,8 @@ android {
         applicationId = "com.jmwl.gostudio"
         minSdk = 26
         targetSdk = 28
-        versionCode = 123
-        versionName = "1.0.19"
+        versionCode = 124
+        versionName = "1.0.20"
 
         ndk {
             abiFilters.add("arm64-v8a")
