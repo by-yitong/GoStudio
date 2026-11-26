@@ -246,13 +246,20 @@
    弹窗的实现方式:新建 `plugin_dialog_overlay.kt`,在前台 Activity 的内容视图上叠加一个 `ComposeView`(包在宿主根主题 `app_theme_provider { }` 里),用 Material3 的 `AlertDialog`、`ModalBottomSheet` 与进度弹窗渲染;关闭时移除视图并完成那次挂起调用。同一时间只显示一个弹窗,后来的排队。
 10. 事件总线:`publish` 转给运行时的 `dispatch`;运行时未初始化时直接返回。
 11. 图标(设计 §3.4):`host_icon_registry` 用 `when` 直接引用的方式登记「宿主图标集」(名字 → `ImageVector`),提供 `fun icon(name: String): ImageVector?` 与 `val names: Set<String>`;`plugin_ui_service.icon(name)` 从这里取,大小写不敏感,找不到返回 null。图标集包含现有 `editor_chrome.kt` 里 `plugin_tool_icon` 白名单的全部名字,再加上:Add、AddBox、AccountTree、ArrowBack、ArrowDropDown、ArrowForward、Build、BugReport、Check、CheckCircle、ChevronLeft、ChevronRight、Clear、Close、Code、ContentCopy、ContentCut、ContentPaste、Create、Dashboard、DateRange、Delete、Done、Download、DragHandle、Edit、Email、ErrorOutline、ExpandLess、ExpandMore、Extension、FileCopy、Folder、FolderOpen、Fullscreen、FullscreenExit、Home、Info、KeyboardArrowDown、KeyboardArrowLeft、KeyboardArrowRight、KeyboardArrowUp、List、Lock、Menu、MoreVert、MoreHoriz、OpenInNew、Pause、PlayArrow、Refresh、RemoveRedEye、Save、Search、Send、Settings、Share、Sort、Star、Stop、Storage、Sync、Terminal、TouchApp、Undo、Redo、Upload、Visibility、VisibilityOff、Warning、Tune、Flag、History、Layers、Link、Palette、PushPin、Schedule、SelectAll、TextFields、ViewList、Widgets。某个名字在当前版本的图标库里解析不到,就把它从集合里去掉并在报告里列出(不要为此新增依赖或改版本)。
+12. 线程(设计 §4.1、§4.2):`toast` 切到主线程显示;工具链安装的全部阻塞工作(下载、校验、解压)在 `Dispatchers.IO`;`withProgress` 传入的代码块在调用方协程里执行,弹窗只是观察进度(进度经 `StateFlow` 喂给界面),等待期间不占用「同一时间只显示一个弹窗」的排队锁,所以代码块里可以再调用别的界面服务。
+13. 界面被销毁(切换深色模式、旋转等)时:`confirm` / `prompt` / `choose` 返回 false / null;`withProgress` 与安装流程继续执行并正常返回结果。
+14. 契约补齐:输出行带错误标记(`plugin_output_channel` 的行改成带 `error: Boolean` 的数据类);`ToolchainState.installedVersion` 用实际探测到的版本(给 `toolchain_contributions` 加一个只读访问器 `installed_version_of(def): String?`);任务停止回调在插件的作用域上执行——`Tasks.start` 被调用时记下调用方的协程上下文,`stop_all_of*` 用它启动 `stop` 并等待,插件作用域已取消时直接强制结束(启动与等待做成可注入的钩子)。
+15. `choose` 的选项列表可滚动。安装进度的弹窗直接用现有的 `install_progress_dialog`(放在叠加层里),不要另写一份。
 
 **验收:**
 - 存储:并发 8 线程各写 25 个键全部落盘;文件损坏时写入被放弃、文件保持原样。
 - 设置:默认值、设值持久化、非法键抛异常、`scope = project` 的键未指定项目时抛异常、`changes` 发射。
 - 工作区:`..` 逃逸被拒;`config` 点路径读写并落盘。
 - 输出通道:超过 1000 行只保留最后 1000 行;通道唯一。
-- 任务:登记与移除;`stop_all_of_plugin` 触发插件的 `stop`;超时强制移除。
+- 任务:登记与移除;`stop_all_of_plugin` 触发插件的 `stop`;超时强制移除;`stop` 经注进来的钩子在调用方作用域上执行。
+- 设置:`set("retries", 3)` 之后 `get` 读回整数(不是 3.0);`forProject` 视图读写插件级键时回落到插件级文件。
+- 工作区:项目配置文件损坏时 `set` / `save` 抛 `IllegalStateException`、文件保持原样;`writeFile` 的目标是已存在的目录时返回 false 且目录不被删;符号链接指向项目外时读写被拒。
+- 输出通道:用 `error` 写入的行带错误标记。
 - `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.plugins.host.*'` 通过。
 
 ---
@@ -302,7 +309,8 @@
 3. `plugin_manager`:
    - 安装(ZIP、目录、市场三条路径都走 `install` / `install_from_directory`)在现有校验之后增加设计 §3.5:对代码插件调用 `install_reject_reasons`(清单解析 + 引用完整性 + `code.jar` 存在且含 `classes*.dex` + `api` 不超过 `PluginApi.LEVEL`)。
    - `set_enabled(true)`:该插件有出错记录(`broken_of(id) != null`)时先 `runtime.clear_broken(id)`、`clear_broken(id)`;运行时状态为 `INCOMPATIBLE` 的插件不允许开启(返回 false);然后 `sync()`。
-   - `set_enabled(false)` / `uninstall`:`set_enabled`、`uninstall` 是现有的同步函数(界面直接调用)。做法:先同步做完「改启用状态 / 删目录 + `discover()` + `sync()`」(插件不在启用列表里,运行时立即撤下它的贡献并卸载),再在宿主作用域里异步执行 `plugin_process_registry.stop_all_of(id)`、`editor_task_store.stop_all_of(id)`。卸载同时删除数据目录与出错记录。
+   - `set_enabled(false)` / `uninstall`:`set_enabled`、`uninstall` 是现有的同步函数(界面直接调用)。做法分两段。同步段:改启用状态或删目录、`runtime.withdraw(id)`(立即撤下贡献,界面入口马上消失)、`discover()`、`notify_changed()`。异步段(宿主作用域里按顺序执行):`plugin_process_registry.stop_all_of(id)` → `editor_task_store.stop_all_of(id)`(停止回调要在插件的作用域取消之前跑)→ `runtime.unload(id)` → `sync()`。卸载同时删除数据目录与出错记录。
+   - 为此在 `modules/plugin-runtime` 的 `plugin_runtime` 增加公开方法 `fun withdraw(plugin_id: String)`:同步撤下该插件的全部贡献(相当于调用注册表的 `remove`),不卸载实例、不改状态;之后 `unload` / `sync` 的行为不变。补一个用例:`withdraw` 后注册表里没有它的贡献、插件仍是已加载、`unload` 后正常。
    - 安装或更新代码插件(`install` / `install_from_directory` 成功且清单有 `entry`):调用 `plugin_host.reload(id)`——先 `runtime.unload(id)` 再 `sync()`,保证同版本重新导入也能换上新代码。
    - 来源:市场安装成功后 `set_source(id, MARKET)` 并自动启用;本地导入 `set_source(id, LOCAL)`;内置为 `BUILTIN`。来源与出错记录写 `plugins/state.json`,原子写入。
    - 启动时发现 `api` 超过宿主等级的代码插件,状态显示为不兼容、开关不可用。

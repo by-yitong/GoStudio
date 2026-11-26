@@ -218,6 +218,7 @@
 
 **toolchains**:
 - `category`:`core`(核心组件)| `languageServer`(语言服务器)| `development`(开发工具),决定它在工具页的哪个分组。
+- `id` 是全局的:不同插件声明同一个 `id` 表示同一套工具链(例如两个插件都需要 `node`);配方不一致时以先登记的为准并记日志。
 - `detect` 二选一:`{ "file": "<容器内绝对路径>" }`(文件存在即视为已安装,版本取 `version`;没写 `version` 则视为已安装、版本未知;路径换算规则同 `target`)或 `{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }`(在容器内执行,最多 10 秒;第一个捕获组作为已安装版本)。
 - `install` 三种配方:
   - `archive`:`url` + 可选 `mirrors`(逐个尝试)+ `sha256`;或 `asset`(插件目录下的相对路径,取自带文件)。`stripComponents` 去掉几层目录,解到 `target`(相对 rootfs)。
@@ -448,11 +449,11 @@ interface FloatingHandle {
 - 超时按「进程退出」计时,输出要等两路都读完才算完整;进程退出后仍有大量输出没读完时,可能返回 `timedOut = true` 但输出是完整的。 |
 | `processes.guestPath` | 把宿主上的文件路径换算成容器内的路径(供插件把它拼进命令文本);不在容器可见范围内的路径返回 null。 |
 | 进程的公共行为 | 宿主启动任何容器进程之前都先刷新容器内的 DNS 配置(沿用现有 `sandbox_dns`);环境变量 = 全部已安装工具链的环境 + 调用方给的 `env`(后者覆盖同名键)。 |
-| `tasks.start` | 在编辑器里登记一个「任务」:运行按钮变成停止、输出进入输出面板;用户点停止时宿主先调用 `stop`,10 秒后仍未 `finish` 则强制结束。插件停用时宿主对它的全部任务执行同样的流程。 |
+| `tasks.start` | 在编辑器里登记一个「任务」:运行按钮变成停止、输出进入输出面板;用户点停止时宿主先调用 `stop`,10 秒后仍未 `finish` 则强制结束。插件停用时宿主对它的全部任务执行同样的流程。`stop` 回调在该插件自己的作用域上执行,与插件的其他回调串行;插件的作用域已经取消时直接强制结束。 |
 | `terminals.open` | 打开终端界面,每个 `TerminalSpec` 一个页签并立即执行命令。 |
 | `workspace` | 当前打开的项目;文件读写限制在项目根内(规范化路径后必须仍在根下,拒绝 `..` 逃逸)。`projectFile` 返回 `<项目>/.gostudio/plugins/<插件id>/<name>`,插件专属、可读写。`config` 以点路径读写项目配置树(如 `app.app_name`),`save()` 落盘。 |
-| `toolchains` | `states` 是全部已登记工具链的状态。`ensureInstalled`:未安装则显示宿主的安装进度界面并等待完成;返回是否已安装。 |
-| `ui.toast/confirm/prompt/choose/withProgress` | 宿主代为显示的提示、确认框、输入框、选择列表(底部弹层)、带进度的等待。插件自己的界面里不应自造居中弹窗。 |
+| `toolchains` | `states` 是全部已登记工具链的状态(`installedVersion` 是实际探测到的版本;已安装但探测不到版本时是空字符串)。`ensureInstalled`:未安装则显示宿主的安装进度界面并等待完成;返回是否已安装。安装过程在后台线程执行。 |
+| `ui.toast/confirm/prompt/choose/withProgress` | 宿主代为显示的提示、确认框、输入框、选择列表(底部弹层)、带进度的等待。插件自己的界面里不应自造居中弹窗。`withProgress` 传入的代码块在调用它的插件协程里执行(不在主线程),弹窗只是观察进度;弹窗所在的界面被销毁(例如切换深色模式)时代码块照常跑完并返回结果。`confirm` / `prompt` / `choose` 在界面被销毁时按「无法显示」返回 false / null。等待期间代码块里可以再调用别的界面服务。 |
 | `ui.icon` | 按名字取宿主图标集里的图标(`ImageVector`);名字不在图标集里返回 null。 |
 | `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。 |
 | `ui.openWeb` | 用宿主内置的网页预览界面打开网址(主要用于本地开发服务器)。 |
@@ -461,7 +462,7 @@ interface FloatingHandle {
 | `ui.saveToDownloads / installApk / share` | 导出到「下载」、安装 APK、系统分享。 |
 | `storage` | 插件私有键值存储,内存缓存、原子落盘到 `plugin-data/<id>/storage.json`。 |
 | `settings` | 声明式设置的取值(未设置时返回清单里的 `default`);`changes` 在取值变化时发射;`scope = project` 的键必须经 `forProject` 读写。 |
-| `output.channel` | 命名输出通道。每个通道在编辑器输出区按「插件名 / 通道名」区分显示,并进入该插件的日志页。 |
+| `output.channel` | 命名输出通道。每个通道在编辑器输出区按「插件名 / 通道名」区分显示,并进入该插件的日志页。用 `error` 写入的行带错误标记(显示为错误色)。 |
 | `logger` | 写入宿主日志文件与该插件的日志页,标签 `plugin/<id>`。 |
 | `clipboard` | 剪贴板读写。 |
 
@@ -657,7 +658,7 @@ class builtin_contribution_builder {
 
 ### 6.3 停用 / 卸载 / 升级
 
-立即生效:撤下贡献(界面入口立刻消失)→ 对它的全部任务执行「先停、10 秒后强制结束」→ `unload`。已打开的该插件界面立即关闭。已加载进内存的类要等下次启动才彻底释放,这不需要用户操心,也不提示。
+立即生效:同步撤下贡献(界面入口立刻消失)→ 在后台停掉它的全部进程、对它的全部任务执行「先停、10 秒后强制结束」(在插件的作用域取消之前做,这样停止回调与插件的其他回调串行)→ `unload`。已打开的该插件界面立即关闭。已加载进内存的类要等下次启动才彻底释放,这不需要用户操心,也不提示。
 升级:覆盖安装目录(数据目录不动)→ 仍在启用状态则按「停用 + 启用」处理。
 
 ### 6.4 出错策略
