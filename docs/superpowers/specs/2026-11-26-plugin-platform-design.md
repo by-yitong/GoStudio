@@ -212,6 +212,8 @@
 
 **projectKinds**:项目的类型判定顺序——① 项目配置里的 `template` 等于某个类型的 `template`;② 项目根同时存在某类型的全部 `markers`;③ 都不命中则为内置类型 `go`。`actions` 的键只能是 `run` / `build` / `preview` / `pack` / `design`,值是本插件 `commands` 里的 `id`;未声明的动作不出现。
 
+项目不一定有 `go.mod`:目录下有 `go.mod` 或有 `.gostudio/.gostudio-project.json` 之一即为 GoStudio 项目(纯前端等项目类型没有 `go.mod`)。导入与克隆流程仍要求有 `go.mod`。
+
 **languages**:`grammar` / `configuration` 是插件目录下的相对路径。`lsp.command` 是 argv 数组,在容器内执行、走标准输入输出;环境包含全部已安装工具链。`extensions` 是这个语言服务要接管的扩展名(默认取外层的 `extensions`)。`requiresToolchain` 声明依赖的工具链,未安装时该语言服务不启动。
 
 **toolchains**:
