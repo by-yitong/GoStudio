@@ -853,6 +853,7 @@ com.android.apksig.**(已有规则)
 | `runtime/runtime_host_activity.kt` | 改写为插件 `runtime` 视图里的界面控制器:用 `UiScope.activity` 完成窗口标志、权限申请、Activity 结果、返回键(经 `onBackPressedDispatcher`)、`startActivity`、`finish` → `UiScope.close` |
 | `designer/layout_designer_activity.kt` 及弹层 | 移入插件,作为 `designer` 视图;原来的 `setResult` → `UiScope.close(result)`,由 `design` 命令接住后调用 `ui.openFile(main.go, symbol = 事件函数名)` |
 | `runtime/floating_window_manager.kt` | **留在宿主**,成为 `ui.showFloating` 的实现 |
+| `runtime/build_exporter.kt` | **留在宿主**(通用的「导出到下载」),成为 `ui.saveToDownloads` 的实现;编辑器里其他导出也继续用它 |
 | `assets/apkpack/*`(壳模板 APK、NDK sysroot、签名材料)| 移到 `plugins/app-ui/plugin-assets/apkpack/` |
 | `assets/templates/app-ui/*`(Go SDK)| 移到 `plugin-assets/template/gostudio/` |
 | `project_manager` 里 app-ui 的模板字符串与建项目分支、`new_project_dialog` 的 app-ui 表单 | 删除,由插件模板与声明式字段替代(生成内容保持等价) |

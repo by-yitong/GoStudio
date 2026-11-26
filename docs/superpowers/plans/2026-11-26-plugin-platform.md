@@ -171,12 +171,12 @@
 **目标**:实现插件能调用的全部服务(设计 §4.1),不依赖插件管理界面与编辑器接线。
 
 **Files:**
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_*_service.kt`(每个服务一个文件)、`plugin_ui_navigator.kt`、`plugin_event_bus.kt`、`editor_task_store.kt`、`plugin_output_channels.kt`、`host_icon_registry.kt`、`foreground_activity_tracker.kt`
-- Modify: `app/build.gradle.kts`(依赖 `:modules:plugin-api`、`:modules:plugin-runtime`)
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_*_service.kt`(每个服务一个文件)、`plugin_ui_navigator.kt`、`plugin_event_bus.kt`、`editor_task_store.kt`、`plugin_output_channels.kt`、`host_icon_registry.kt`、`foreground_activity_tracker.kt`、`plugin_dialog_overlay.kt`
+- Modify: `app/build.gradle.kts`(加 `:modules:plugin-api` 依赖;`:modules:plugin-runtime` 依赖 Task 2 已加)、`app/src/main/kotlin/com/jmwl/gostudio/activity/terminal_activity.kt` 与 `app/src/main/kotlin/com/jmwl/gostudio/ui/terminal/terminal_panel.kt`(多页签运行)
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/*_test.kt`
 
 **Interfaces:**
-- Consumes:Task 1 的公开类型;Task 2 的 `guest_process_runner`、`toolchain_installer`、`toolchain_environment`。
+- Consumes:Task 1 的公开类型;Task 2 的 `guest_process_runner`、`toolchain_installer`、`toolchain_environment`、`toolchain_contributions`。
 - Produces(包 `com.jmwl.gostudio.plugins.host`,除标注外):
   ```kotlin
   class plugin_storage_service(dir: File) : Storage
@@ -224,12 +224,13 @@
 1. 存储:内存缓存 + 互斥锁;读改写整体串行;临时文件 + 改名原子落盘到 `<data_dir>/storage.json`。
 2. 设置:按 `defs` 校验键合法;取值先读 `<data_dir>/settings.json`,没有则返回默认值;`scope = project` 的键在未 `forProject` 时抛 `IllegalStateException`;`forProject` 读写 `<项目>/.gostudio/plugins/<插件id>/settings.json`;`changes(key)` 用 `MutableSharedFlow` 发射。
 3. 输出通道:每通道最多保留 1000 行;通道按「插件 id / 通道名」唯一。
-4. 工作区:文件读写规范化路径后必须仍在项目根内;`config(project)` 直接读写 `<项目>/.gostudio/.gostudio-project.json` 的 JSON 树,点路径取值与设值,`save()` 原子写回。
+4. 工作区:文件读写规范化路径后必须仍在项目根内;`config(project)` 直接读写 `<项目>/.gostudio/.gostudio-project.json` 的 JSON 树,点路径取值与设值,`save()` 原子写回。用 Gson 的 `JsonParser` 直接操作 JSON 树(现有 `project_manager` 也用 Gson 写这个文件,但它的配置数据类是私有的,不要反序列化成它);`save()` 必须保留别的键和插件写入的未知字段,只改动被设置过的路径。
 5. 进程:每次 `start` 都登记到 `plugin_process_registry`,退出后自动移除;`stop_all_of(plugin_id)` 停掉该插件全部会话。`run` 的默认超时 0(不限)。
 6. 任务:`tasks.start` 登记到 `editor_task_store`,`stop` 协程取消与 `finish` 都会让任务离开列表;`stop_all_of*` 先调用插件给的 `stop`,10 秒后仍未结束则强制移除并取消。任务句柄的 `log` / `error` 写入输出区(经 `plugin_output_channels` 的 `tasks` 通道,带插件名前缀)。
-7. 终端:`open` 用 `terminal_activity` 现有的「多页签运行」方式(若当前只支持单命令,就扩展为列表,保持原有调用不变)。
-8. 工具链:`states` 来自 `toolchain_contributions.installed()` 的探测结果与安装中的状态;`ensureInstalled` 未安装时用现有 `install_progress_dialog` 的后台任务机制执行 `toolchain_installer.install`,等待完成后返回结果。
-9. 界面服务:新建 `foreground_activity_tracker`(用 `Application.registerActivityLifecycleCallbacks` 记录当前前台 Activity,在 `plugin_host.init` 里注册)。`toast` / `confirm` / `prompt` / `choose` / `withProgress` 显示在当前前台 Activity 上(没有前台 Activity 时 `confirm` 返回 false、`prompt` / `choose` 返回 null、`withProgress` 仍然执行);弹窗、选择列表用 Material3 / 现有组件,不手搓。导航类方法转给 `plugin_ui_navigator_holder.navigator`(为空时返回 null 并记日志);`saveToDownloads` 写入公共「下载」目录(Android 10 及以上用 `MediaStore`,否则直接写文件);`installApk` 经清单里已有的 FileProvider(`${applicationId}.file_provider`)发起安装;`share` 发系统分享意图。
+7. 终端:当前 `terminal_activity` 只支持单条命令。分支 `feat/web-projects` 里已经写好了「一次打开多个命令页签」的实现,移植过来:用 `git show feat/web-projects:app/src/main/kotlin/com/jmwl/gostudio/activity/terminal_activity.kt` 查看,配套改动用 `git diff 502e43c...feat/web-projects -- app/src/main/kotlin/com/jmwl/gostudio/ui/terminal/` 找(只读查看,不要 checkout 那个分支,不要进别的目录)。原有单命令调用的行为保持不变。
+8. 工具链:`states` 用 `toolchain_contributions.all()` 与 `toolchain_contributions.installed()`(已安装缓存,Task 2 提供)算出,安装期间该工具链状态为 `INSTALLING`。`ensureInstalled`:已安装直接返回 true;未安装时在当前前台 Activity 上显示进度弹窗(与现有 `install_progress_dialog` 同款的界面:标题、进度、日志),执行 `toolchain_installer.install` 并等它结束;成功返回 true,失败或用户关闭弹窗返回 false。
+9. 界面服务:新建 `foreground_activity_tracker`(用 `Application.registerActivityLifecycleCallbacks` 记录当前前台 Activity,在 `plugin_host.init` 里注册)。`toast` / `confirm` / `prompt` / `choose` / `withProgress` 显示在当前前台 Activity 上(没有前台 Activity 时 `confirm` 返回 false、`prompt` / `choose` 返回 null、`withProgress` 仍然执行);弹窗、选择列表用 Material3 / 现有组件,不手搓。导航类方法转给 `plugin_ui_navigator_holder.navigator`(为空时返回 null 并记日志);`saveToDownloads` 复用现有的 `com.jmwl.gostudio.runtime.build_exporter.export_to_downloads(context, file, name, subdir)`(它已经处理了 Android 10 的 `MediaStore` 与旧系统的直接写文件,不要重写);`installApk` 照 `update/app_updater.kt` 里安装更新包的做法:先判断 `canRequestPackageInstalls`,没有权限就引导用户去系统设置,再用 FileProvider(`${applicationId}.file_provider`)的 URI 发 `ACTION_VIEW`;`share` 用同一个 FileProvider 的 URI 发 `ACTION_SEND`。
+   弹窗的实现方式:新建 `plugin_dialog_overlay.kt`,在前台 Activity 的内容视图上叠加一个 `ComposeView`(包在宿主根主题 `app_theme_provider { }` 里),用 Material3 的 `AlertDialog`、`ModalBottomSheet` 与进度弹窗渲染;关闭时移除视图并完成那次挂起调用。同一时间只显示一个弹窗,后来的排队。
 10. 事件总线:`publish` 转给运行时的 `dispatch`;运行时未初始化时直接返回。
 11. 图标(设计 §3.4):`host_icon_registry` 用 `when` 直接引用的方式登记「宿主图标集」(名字 → `ImageVector`),提供 `fun icon(name: String): ImageVector?` 与 `val names: Set<String>`;`plugin_ui_service.icon(name)` 从这里取,大小写不敏感,找不到返回 null。图标集包含现有 `editor_chrome.kt` 里 `plugin_tool_icon` 白名单的全部名字,再加上:Add、AddBox、AccountTree、ArrowBack、ArrowDropDown、ArrowForward、Build、BugReport、Check、CheckCircle、ChevronLeft、ChevronRight、Clear、Close、Code、ContentCopy、ContentCut、ContentPaste、Create、Dashboard、DateRange、Delete、Done、Download、DragHandle、Edit、Email、ErrorOutline、ExpandLess、ExpandMore、Extension、FileCopy、Folder、FolderOpen、Fullscreen、FullscreenExit、Home、Info、KeyboardArrowDown、KeyboardArrowLeft、KeyboardArrowRight、KeyboardArrowUp、List、Lock、Menu、MoreVert、MoreHoriz、OpenInNew、Pause、PlayArrow、Refresh、RemoveRedEye、Save、Search、Send、Settings、Share、Sort、Star、Stop、Storage、Sync、Terminal、TouchApp、Undo、Redo、Upload、Visibility、VisibilityOff、Warning、Tune、Flag、History、Layers、Link、Palette、PushPin、Schedule、SelectAll、TextFields、ViewList、Widgets。某个名字在当前版本的图标库里解析不到,就把它从集合里去掉并在报告里列出(不要为此新增依赖或改版本)。
 
@@ -259,8 +260,11 @@
   // com.jmwl.gostudio.plugins.host
   object plugin_host {
       val runtime: plugin_runtime
+      val scope: CoroutineScope
       fun init(context: Context)
       fun sync()
+      suspend fun reload(plugin_id: String)
+      suspend fun reload_all()
   }
   // com.jmwl.gostudio.plugins
   enum class plugin_install_source { BUILTIN, MARKET, LOCAL }
@@ -278,15 +282,19 @@
   ```
 
 **实现要求:**
-1. `plugin_host.init`:创建运行时(数据目录、缓存目录、上下文工厂、事件回调),调用 `builtin_code_plugins.release`,然后 `sync()`。`sync()` = `runtime.sync(plugin_manager.enabled_code_plugins())`。
-2. 上下文工厂:每个插件创建一个 `PluginContext` 实现,把 Task 3 的服务接上(存储目录 `<data_dir>/<id>`);插件作用域 = `CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))`。
+1. `plugin_host.init`:创建运行时 `plugin_runtime(plugin_dirs(plugins_dir, data_dir, cache_dir), plugin_context_factory_impl(…), sink, CoroutineScope(SupervisorJob() + Dispatchers.Default))`(目录见设计 §3.2:`plugins_dir` 沿用现有插件目录,`data_dir = <filesDir>/home/gostudio/plugin-data`,`cache_dir = <cacheDir>/plugins`);调用 `builtin_code_plugins.release`,然后 `sync()`。`sync()` = `runtime.sync(plugin_manager.enabled_code_plugins())`。
+   `sink` 的两个回调:`on_user_error` → 写宿主日志 + 提示「插件「X」出错:原因」;`on_broken` → 写宿主日志 + `plugin_manager.record_broken` + `plugin_manager.set_enabled(id, false)` + 提示「插件「X」出错,已停用」。两个回调都必须包在 `runCatching` 里(它们可能在崩溃处理的线程上被调用)。
+   `init` 末尾:在宿主作用域里异步执行 `toolchain_environment.refresh()` 与 `plugin_event_bus.publish(PluginEvent(PluginEvents.APP_STARTED, null, emptyMap()))`。
+2. 上下文工厂:插件的作用域由运行时创建(每个插件一个单线程执行器),经 `plugin_context_factory.create(loaded, scope)` 传进来;宿主实现把 Task 3 的服务接上(存储目录 `<data_dir>/<id>`),`PluginContext.scope` 就是传入的这个 scope,不要再自己建。
 3. `plugin_manager`:
    - 安装(ZIP、目录、市场三条路径都走 `install` / `install_from_directory`)在现有校验之后增加设计 §3.5:对代码插件调用 `install_reject_reasons`(清单解析 + 引用完整性 + `code.jar` 存在且含 `classes*.dex` + `api` 不超过 `PluginApi.LEVEL`)。
-   - `set_enabled(true)` 先 `sync()`,`set_enabled(false)` / `uninstall` 先 `runtime.unload(id)`、`plugin_process_registry.stop_all_of(id)`、`editor_task_store.stop_all_of(id)`,再 `sync()`。卸载同时删除数据目录与出错记录。
+   - `set_enabled(true)`:该插件有出错记录(`broken_of(id) != null`)时先 `runtime.clear_broken(id)`、`clear_broken(id)`;运行时状态为 `INCOMPATIBLE` 的插件不允许开启(返回 false);然后 `sync()`。
+   - `set_enabled(false)` / `uninstall`:`set_enabled`、`uninstall` 是现有的同步函数(界面直接调用)。做法:先同步做完「改启用状态 / 删目录 + `discover()` + `sync()`」(插件不在启用列表里,运行时立即撤下它的贡献并卸载),再在宿主作用域里异步执行 `plugin_process_registry.stop_all_of(id)`、`editor_task_store.stop_all_of(id)`。卸载同时删除数据目录与出错记录。
+   - 安装或更新代码插件(`install` / `install_from_directory` 成功且清单有 `entry`):调用 `plugin_host.reload(id)`——先 `runtime.unload(id)` 再 `sync()`,保证同版本重新导入也能换上新代码。
    - 来源:市场安装成功后 `set_source(id, MARKET)` 并自动启用;本地导入 `set_source(id, LOCAL)`;内置为 `BUILTIN`。来源与出错记录写 `plugins/state.json`,原子写入。
    - 启动时发现 `api` 超过宿主等级的代码插件,状态显示为不兼容、开关不可用。
 4. `builtin_code_plugins.release`:遍历 `assets/plugins-code/*.zip`,文件名即插件 id;内置标记记录版本;版本不同就解压覆盖安装目录(数据目录不动),保证其启用。
-5. `gostudio_application.onCreate`:在 `plugin_manager` 初始化与内置数据包释放之后调用 `plugin_host.init(this)`;`setup_uncaught_exception_handler` 的处理器第一步调用 `plugin_host.runtime.on_uncaught(error)`,把返回的插件 id 传给崩溃页(`crash_activity` 在堆栈上方显示一行「可能由插件「X」引起,已自动停用」)。App 启动末尾发布 `app.started`。
+5. `gostudio_application.onCreate`:在 `plugin_manager` 初始化与内置数据包释放之后调用 `plugin_host.init(this)`;`setup_uncaught_exception_handler` 的处理器第一步 `runCatching { plugin_host.runtime.on_uncaught(error) }`,把返回的插件 id 传给崩溃页(新 extra;`crash_activity` 在堆栈上方显示一行「可能由插件「X」引起,已自动停用」)。
 6. `toolchain_contributions.set_provider { plugin_host.runtime.registry.toolchains.value }`。
 7. `plugin_host` 未初始化时任何调用都安全返回(供单元测试与预览)。
 
@@ -583,7 +591,7 @@
 
 **实现要求:**
 1. 模块只 `compileOnly(project(":modules:plugin-api"))`、compose BOM 下的 runtime / ui / foundation / material3、`kotlinx-coroutines-core`、`com.google.android.material:material`、`androidx.appcompat`、`androidx.core`;其余依赖自己 `implementation` 后打进 dex。**不得依赖 `:app`。**
-2. 迁移范围(设计 §12.3):`runtime/` 包里除 `floating_window_manager.kt` 以外的全部文件,`designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
+2. 迁移范围(设计 §12.3):`runtime/` 包里除 `floating_window_manager.kt`(悬浮窗,宿主服务)与 `build_exporter.kt`(通用导出,宿主服务 `ui.saveToDownloads` 复用)以外的全部文件,`designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
 3. 适配插件接口,逐项对照:
    - 进程:`runtime_bridge` 改用 `processes.start(stdin = true)`,从两个行通道读、往 `stdin` 写;停止用 `ProcessHandle.stop()`。
    - 构建:Go 构建用 `tasks.start`,输出进输出面板,停止按钮可中断。
