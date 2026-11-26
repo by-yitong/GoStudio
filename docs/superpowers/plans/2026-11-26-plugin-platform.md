@@ -328,19 +328,18 @@
 - `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 全量通过。
 
 ---
-### Task 5: 界面容器与插件管理界面
+### Task 5: 界面容器与导航
 
-**目标**:实现 `plugin_ui_navigator`(五种界面容器、网页预览、打开文件、悬浮窗),重做插件列表页、详情页、日志页,新增市场详情页与开发者入口,安装即启用。
+**目标**:实现 `plugin_ui_navigator`——底部弹层、整页、全屏界面、悬浮窗四种容器的承载与打开,网页预览,打开文件并定位。(侧边栏页签与输出区页签两种容器由 Task 6 接线;插件列表、详情等管理界面由 Task 15 做。)
 
 **Files:**
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/main_plugin_navigator.kt`、`plugin_view_host.kt`、`plugin_view_transfers.kt`、`plugin_card_model.kt`、`builtin_web_view.kt`、`plugin_floating_host.kt`、`editor_file_opener.kt`
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/activity/plugin_screen_activity.kt`
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/plugin_detail_screen.kt`、`plugin_log_screen.kt`、`plugin_market_detail_screen.kt`、`plugin_page_screen.kt`、`ui/dialogs/main/plugin_more_menu.kt`
-- Modify: `ui/screens/main/plugins_screen.kt`、`plugin_market_screen.kt`、`main_navigation.kt`、`plugins/plugin_marketplace.kt`、`app/src/main/AndroidManifest.xml`、`activity/editor_activity.kt`(只加「按 extra 打开文件并定位」这一处,别的不要动——Task 6 还会大改这个文件)
-- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model_test.kt`、`plugin_view_transfers_test.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/main_plugin_navigator.kt`、`plugin_view_host.kt`、`plugin_view_transfers.kt`、`builtin_web_view.kt`、`plugin_floating_host.kt`、`editor_file_opener.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/activity/plugin_screen_activity.kt`、`app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/plugin_page_screen.kt`
+- Modify: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/main_navigation.kt`(只加 `plugin_page/{token}` 路由与导航器的绑定 / 解绑,别的页面由 Task 15 再改)、`app/src/main/AndroidManifest.xml`、`app/src/main/kotlin/com/jmwl/gostudio/activity/editor_activity.kt`(只加「按 extra 打开文件并定位」这一处,以及给 `editor_file_opener` 登记回调;别的不要动——Task 6 还会大改这个文件)
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_view_transfers_test.kt`、`editor_file_opener_test.kt`
 
 **Interfaces:**
-- Consumes:Task 3 的 `plugin_ui_navigator`、`plugin_ui_navigator_holder`、`plugin_output_channels`、`plugin_settings_service`;Task 4 的 `plugin_host`、`plugin_manager` 新增方法;运行时的 `registry` / `states` / `resolve_view`。
+- Consumes:Task 3 的 `plugin_ui_navigator`、`plugin_ui_navigator_holder`、`plugin_dialog_overlay`;Task 4 的 `plugin_host`(运行时的 `registry` / `resolve_view` / `states`)。
 - Produces(包 `com.jmwl.gostudio.plugins.host`):
   ```kotlin
   object main_plugin_navigator : plugin_ui_navigator {
@@ -354,6 +353,52 @@
       fun await_result(token: String): CompletableDeferred<Any?>
       fun complete_result(token: String, result: Any?)
   }
+  object editor_file_opener {
+      fun register(handler: (file: String, symbol: String?) -> Unit)
+      fun unregister()
+      fun open(project: ProjectHandle?, file: String, symbol: String?)
+  }
+  fun locate_symbol(text: String, symbol: String): Int
+  fun line_column_of(text: String, offset: Int): Pair<Int, Int>
+  ```
+
+**实现要求:**
+1. 界面依据 UX §7、设计 §3.4、§7.5。开工先加载 `ui-conventions` 技能。
+2. 容器:`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(内容是 `plugin_view_host`,带返回按钮和标题;清单属性见设计 §7.5:继承 `AppCompatActivity`,`exported=false`、`windowSoftInputMode=adjustResize`、主题 `@style/Theme.GoStudio.MaterialSharedAxis`、`configChanges="orientation|screenSize|keyboardHidden"`);所有容器(弹层、整页、全屏、悬浮窗)都把插件内容包在宿主根主题里(设计 §7.5),让 `MaterialTheme.colorScheme` 在插件界面里可用。
+3. `plugin_view_host`:先显示加载态,`resolve_view` 成功后渲染;插件没有登记这个视图时显示一行「该插件没有提供此界面」并调用 `on_unavailable`;组合期间抛出的异常不用接(交给崩溃归属)。视图从注册表里消失时(插件被停用或出错),所在容器自动关闭:弹层关闭、整页返回、全屏界面结束。
+4. 参数与返回值经 `plugin_view_transfers` 传递(路由和 Intent 只带 token)。`open_screen` 在 Activity 关闭时拿到 `UiScope.close(result)` 的值。
+   `open_sheet` 显示在当前前台 Activity 上(复用 Task 3 的叠加层机制 `plugin_dialog_overlay`),不依赖主界面的导航控制器,所以在编辑器里也能用。
+   `open_page` 用的是主界面的导航控制器。调用时如果前台是编辑器或别的全屏界面(编辑器是独立 Activity,盖在主界面上面),要先把主界面带回前台(Intent 到 `main_activity`,`FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`),等导航控制器绑定后推入插件页面;用一个「待打开的页面」队列实现,`bind` 时把队列里的页面依次推入。
+5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView;JavaScript 开启、支持缩放;标题栏带地址与刷新、返回),`open_web` 打开它。
+6. 悬浮窗:新建通用的 `plugin_floating_host.kt` 实现 `show_floating`——用 `WindowManager` 显示一个包在宿主根主题里的 `ComposeView`(内容是 `plugin_view_host`,带可拖动的标题栏和关闭按钮);没有悬浮窗权限时用前台 Activity 引导授权(参照 `runtime/floating_window_manager.kt` 里 `request_permission()` 的做法),拿不到就返回已关闭的句柄。现有的 `floating_window_manager.kt` 是「App 界面」专用的(按 XML 布局加载、按 JSON 协议通信),它会被整个迁进那个插件,不要复用它。
+7. 打开文件 `open_file(file, symbol)`:编辑器是用 `Intent` 的 `project_name`、`project_path` 两个 extra 启动的(`main_activity.open_editor`),定位文件的现成函数是 `editor_activity` 里私有的 `open_file_at(file_path, line, column)`。做法:前台已经是编辑器 → 调用编辑器登记在 `editor_file_opener` 里的回调打开并定位;否则 → 启动编辑器并带上新的两个 extra `open_file_path`、`open_file_symbol`,编辑器加载完后处理它们(参照 `pending_auto_tidy` 的「先记下、界面就绪后再执行」写法)。项目路径取 `editor_project_holder.current`;没有项目时只提示「没有打开的项目」。
+8. `locate_symbol(text, symbol)` 是纯函数,返回 `symbol` 在文本里第一个被当作声明名的位置的字符偏移,找不到返回 -1:依次尝试 `fun <symbol>`、`func <symbol>`、`class <symbol>`、`def <symbol>`、`<symbol> =` / `<symbol>:` 后面跟函数、`<symbol>(` 的函数定义形式;都不中就找第一处把 `symbol` 当完整单词出现的位置;再没有返回 -1。`line_column_of` 把偏移换算成从 0 开始的(行, 列)。
+9. `main_plugin_navigator` 在 `main_navigation` 进入时 `bind`、离开时 `unbind`;`plugin_ui_navigator_holder.navigator` 在 `main_navigation` 里赋值为 `main_plugin_navigator`(Task 4 不负责这一项)。`editor_file_opener.register` / `unregister` 在 `editor_activity` 创建 / 销毁时调用。
+
+**验收:**
+- `plugin_view_transfers`:存取一次后清空;结果等待能被完成;未知 token 取不到值。
+- `editor_file_opener_test`:`locate_symbol` 对 `fun foo(`、`func foo(`、`class Foo`、`def foo(`、`val foo = {`、`fun foo(`(没有,只有注释里出现)等各种文本的定位结果;完整单词匹配(`foo` 不匹配 `foobar`);找不到返回 -1;`line_column_of` 对多行文本(含空行、中文)的换算。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 通过。
+- 人工走查(不截图,对照 UX §7 与设计 §7.5,自查后写进报告):弹层、整页、全屏三种容器在主界面与编辑器里各能打开并正确关闭;全屏界面里返回键可用;弹层内容过长可滚动;网页预览能打开一个本地地址;没有悬浮窗权限时的引导。
+
+---
+
+### Task 15: 插件管理界面(列表、详情、日志、市场详情、开发者入口)
+
+> 执行顺序:紧接 Task 5 之后、Task 6 之前。
+
+**目标**:重做插件列表页、详情页、日志页,新增市场详情页与开发者入口;从市场安装后直接启用、立即可用。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/plugin_detail_screen.kt`、`plugin_log_screen.kt`、`plugin_market_detail_screen.kt`、`ui/dialogs/main/plugin_more_menu.kt`、`ui/components/plugin_settings_fields.kt`
+- Modify: `ui/screens/main/plugins_screen.kt`、`plugin_market_screen.kt`、`ui/screens/main/main_navigation.kt`(新增路由 `plugin_detail/{id}`、`plugin_log/{id}`、`plugin_market_detail/{id}`,层级见 UX §2)、`plugins/plugin_marketplace.kt`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model_test.kt`
+
+**Interfaces:**
+- Consumes:Task 4 的 `plugin_host`、`plugin_manager` 新增方法(`set_source`、`source_of`、`broken_of`、`clear_broken`、`set_enabled`、`uninstall`、`install`、`install_from_directory`、`reload_all`);Task 3 的 `plugin_output_channels`、`plugin_settings_service`、`plugin_dialog_overlay`;Task 5 的 `main_plugin_navigator` 与 `plugin_view_transfers`(插件的自定义设置页经 `open_page` 打开);运行时的 `registry` / `states`。
+- Produces(包 `com.jmwl.gostudio.plugins.host`):
+  ```kotlin
   data class plugin_card_model(
       val id: String, val name: String, val version: String, val author: String, val description: String,
       val source: plugin_install_source, val enabled: Boolean, val broken: plugin_broken_record?,
@@ -361,28 +406,21 @@
   )
   object plugin_card_models { fun all(): List<plugin_card_model> }
   ```
+  另:`@Composable fun plugin_settings_fields(plugin_id: String, defs: List<configuration_def>, settings: Settings, on_changed: () -> Unit = {})`(包 `com.jmwl.gostudio.ui.components`)——布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips,超过 6 项用底部弹层;改动即时保存。Task 9 在别处复用它。
 
 **实现要求:**
-1. 界面依据 UX §3–§5、§8、§10、§11 与设计稿 `docs/design/plugins/`。开工先加载 `ui-conventions` 技能。
-2. 容器(设计 §3.4、UX §7):`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(内容是 `plugin_view_host`,带返回按钮和标题;清单属性见设计 §7.5:继承 `AppCompatActivity`,`exported=false`、`windowSoftInputMode=adjustResize`、主题 `@style/Theme.GoStudio.MaterialSharedAxis`、`configChanges="orientation|screenSize|keyboardHidden"`);所有容器(弹层、整页、全屏、悬浮窗)都把插件内容包在宿主根主题里(设计 §7.5),让 `MaterialTheme.colorScheme` 在插件界面里可用;`editor.panel` / `editor.output` 两种容器在 Task 6 接线,本任务的 `plugin_view_host` 是共用的渲染入口。`UiScope.activity` 只在 `screen` 里非空。
-3. `plugin_view_host`:先显示加载态,`resolve_view` 成功后渲染;插件没有登记这个视图时显示一行「该插件没有提供此界面」并调用 `on_unavailable`;组合期间抛出的异常不用接(交给崩溃归属)。视图从注册表里消失时(插件被停用或出错),所在容器自动关闭:弹层关闭、整页返回、全屏界面结束。
-4. 参数与返回值经 `plugin_view_transfers` 传递(路由和 Intent 只带 token)。`open_screen` 在 Activity 关闭时拿到 `UiScope.close(result)` 的值。
-   `open_sheet` 显示在当前前台 Activity 上(复用 Task 3 的叠加层机制 `plugin_dialog_overlay`),不依赖主界面的导航控制器,所以在编辑器里也能用。
-   `open_page` 用的是主界面的导航控制器。调用时如果前台是编辑器或别的全屏界面(编辑器是独立 Activity,盖在主界面上面),要先把主界面带回前台(Intent 到 `main_activity`,`FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`),等导航控制器绑定后推入插件页面;用一个「待打开的页面」队列实现,`bind` 时把队列里的页面依次推入。
-5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView),`open_web` 打开它。只在 https 或 localhost 地址下放行明文流量以外的限制不做额外处理(清单已允许明文)。
-6. 悬浮窗:新建通用的 `plugin_floating_host.kt` 实现 `show_floating`——用 `WindowManager` 显示一个包在宿主根主题里的 `ComposeView`(内容是 `plugin_view_host`,带可拖动的标题栏和关闭按钮);没有悬浮窗权限时用前台 Activity 引导授权(参照 `runtime/floating_window_manager.kt` 里 `request_permission()` 的做法),拿不到就返回已关闭的句柄。现有的 `floating_window_manager.kt` 是「App 界面」专用的(按 XML 布局加载、按 JSON 协议通信),它会被整个迁进那个插件,不要复用它。
-7. 打开文件 `open_file(file, symbol)`:新建 `editor_file_opener.kt`。编辑器是用 `Intent` 的 `project_name`、`project_path` 两个 extra 启动的(`main_activity.open_editor`),定位文件的现成函数是 `editor_activity` 里私有的 `open_file_at(file_path, line, column)`。做法:前台已经是编辑器 → 通过编辑器登记的回调打开并定位;否则 → 启动编辑器并带上新的两个 extra `open_file_path`、`open_file_symbol`,编辑器加载完后处理它们(参照 `pending_auto_tidy` 的「先记下、界面就绪后再执行」写法)。`symbol` 的定位:在文件文本里找第一个把它当作声明名的位置(依次尝试 `fun <symbol>`、`func <symbol>`、`class <symbol>`、`def <symbol>`、`<symbol> =`/`<symbol>:` 后面跟函数),找不到就找第一处出现这个词的位置,再找不到放到文件开头。项目路径取 `workspace` 当前项目;没有项目时只提示「没有打开的项目」。
-8. `main_plugin_navigator` 在 `main_navigation` 进入时 `bind`、离开时 `unbind`,并在 `plugin_host.init` 里赋给 `plugin_ui_navigator_holder.navigator`。
-9. 插件列表页(UX §3):六种状态卡片;顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入、查看插件日志、重新加载全部插件;空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」。
-10. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**、按类型分组的功能清单、设置区(渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载)。「重新启用」= 清除出错记录 + 启用。
-11. 日志页(路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自两处——该插件的输出通道(`plugin_output_channels`),以及宿主日志文件里标签为 `plugin/<id>` 的行(文件在 `<cacheDir>/logs/log_yyyy-MM-dd_HH.txt`,是现有 `logger_manager` 的写法;只读最近两个小时段的文件,不要扫描全部日志)。
-12. 市场(UX §5):`plugin_marketplace` 解析 `kind` 与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载经 `install_progress_dialog`。
-13. `plugin_card_models.all()` 汇总 `plugin_manager.all()`、`source_of`、`broken_of` 与运行时状态;`contributions` 是各类贡献的数量(键用中文名:命令、界面、工具、项目模板、语言、工具链、设置项、AI 技能)。
+1. 界面依据 UX §2–§5、§8、§10、§11 与设计稿 `docs/design/plugins/plugin-list.html`、`plugin-detail.html`。开工先加载 `ui-conventions` 技能。
+2. 插件列表页(UX §3):六种状态卡片(已启用、已停用、出错已停用、版本不兼容、内置、本地导入);顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入(开发模式)、查看插件日志(先选插件)、重新加载全部插件(调用 `plugin_host.reload_all()`);空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」(`clear_broken` + `set_enabled(true)`)。
+3. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**(清单的 `permissions` 非空时列出对应能力,否则显示通用声明)、按类型分组的功能清单(命令、界面、工具、项目模板、项目类型、语言、工具链、设置项、AI 技能——来自运行时注册表与 `plugin_instance` 的 skills / tools)、设置区(用 `plugin_settings_fields` 渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口,经 `open_page` 打开)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载;内置插件没有卸载)。
+4. 日志页(UX §10,路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自两处——该插件的输出通道(`plugin_output_channels`,错误行用错误色),以及宿主日志文件里标签为 `plugin/<id>` 的行(文件在 `<cacheDir>/logs/log_yyyy-MM-dd_HH.txt`,是现有 `logger_manager` 的写法;只读最近两个小时段的文件,不要扫描全部日志)。
+5. 市场(UX §5):`plugin_marketplace` 解析索引条目新增的可选字段 `kind`(`"code"` | `"data"`,缺省 `data`)与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 高于 `PluginApi.LEVEL` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载与安装经 `install_progress_dialog`。
+6. `plugin_card_models.all()` 汇总 `plugin_manager.all()`、`source_of`、`broken_of` 与运行时状态(`INCOMPATIBLE` → 不兼容);`contributions` 是各类贡献的数量(键用中文名:命令、界面、工具、项目模板、语言、工具链、设置项、AI 技能)。状态判定写成纯函数以便单测。
+7. 本地导入成功后的提示:「已安装 xx(默认停用),在详情里确认后启用」。
 
 **验收:**
-- `plugin_view_transfers`:存取一次后清空;结果等待能被完成;未知 token 取不到值。
 - `plugin_card_model`:六种状态(启用、停用、出错、不兼容、内置、本地导入)的判定;贡献数量统计正确。
-- 编译通过;现有全部单元测试通过;人工按设计稿对照四个页面(自查后写进报告)。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 通过。
+- 人工走查(不截图,对照设计稿与 UX 文档,自查后写进报告):列表页六种状态的卡片、溢出菜单、空状态;详情页的权限声明、功能清单、设置区、出错详情;日志页;市场详情页的安装 / 禁用两种状态。
 
 ---
 
@@ -399,7 +437,7 @@
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/editor_action_dispatcher_test.kt`、`ui/dialogs/editor/tool_dialog_state_test.kt`
 
 **Interfaces:**
-- Consumes:Task 5 的 `plugin_view_host`、`main_plugin_navigator`;Task 3 的 `editor_task_store`、`plugin_output_channels`、`plugin_event_bus`;运行时的 `registry` / `invoke` / `invoke_tool`。
+- Consumes:Task 5 的 `plugin_view_host`、`main_plugin_navigator`;Task 3 的 `editor_task_store`、`plugin_output_channels`、`plugin_event_bus`、`host_icon_registry`、`editor_project_holder`;运行时的 `registry` / `invoke` / `invoke_tool`。
 - Produces(包 `com.jmwl.gostudio.plugins.host`):
   ```kotlin
   object editor_action_dispatcher {
@@ -422,7 +460,7 @@
 
 **实现要求:**
 1. 内置命令(UX §8、设计 §11):把「更多」菜单里现有的每一项(构建、测试、tidy、打包、生成控件声明、项目配置等,以代码现状为准)和工具栏上依赖条件的按钮登记为 `builtin` 命令 + 菜单,处理函数统一转发到 `editor_action_dispatcher`;`editor_activity` 在创建时 `attach` 自己的实现、销毁时 `detach`。`builtin_editor_commands.register()` 在 `plugin_host.init` 里调用。原有针对 App 界面的菜单项这一步先保持原样(Task 12 删除)。
-2. 菜单渲染统一走一个函数:入参 `location` 与 `menu_context`,出参是待显示的命令列表;点击执行 `run_menu_command`。四个位置都接上:`editor.more`、`editor.toolbar`、`fileTree.context`、`project.actions`。宿主项在前、插件项在后,不加角标。`fileTree.context` 需要给 `editor_file_tree_action_sheet` 增加「追加动作」参数,由 app 层从注册表填入。
+2. 菜单渲染统一走一个函数:入参 `location` 与 `menu_context`,出参是待显示的命令列表;点击执行 `run_menu_command`。菜单项、工具栏按钮、工具的图标一律用 Task 3 的 `host_icon_registry.icon(name)`,解析不到用默认图标;删掉 `editor_chrome.kt` 里只有 5 个图标的 `plugin_tool_icon`。四个位置都接上:`editor.more`、`editor.toolbar`、`fileTree.context`、`project.actions`。宿主项在前、插件项在后,不加角标。`fileTree.context` 需要给 `editor_file_tree_action_sheet` 增加「追加动作」参数,由 app 层从注册表填入。
 3. 侧边栏页签:把 `editor_sidebar_tool` 枚举驱动的页签改成「内置页签 + 注册表里容器为 `editor.panel` 的视图」(每插件最多 2 个,超出按 `page` 处理),追加在「终端」之后;选中状态用字符串键;内容用 `plugin_view_host`,`UiScope.project` 是当前项目。
 4. 输出区:容器为 `editor.output` 的视图作为新页签追加在最后(每插件最多 2 个)。日志面板里合并显示插件输出通道的行,每行带「插件名 / 通道名」前缀;插件被停用后这些行保留到面板清空。
 5. 运行按钮:当前项目有活动任务时显示停止,点击执行 `editor_task_store.stop_all_of_project`;现有 Go 构建的停止行为不变。
@@ -545,7 +583,7 @@
 **目标**:工具页的工具链卡片全部来自注册表并支持安装 / 更新 / 卸载;内置工具链以 `builtin` 登记;声明式设置在插件详情、设置页、编辑器设置、项目配置里渲染。
 
 **Files:**
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_toolchain_contributions.kt`、`toolchain_status_store.kt`、`ui/components/plugin_settings_fields.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_toolchain_contributions.kt`、`toolchain_status_store.kt`(`ui/components/plugin_settings_fields.kt` 由 Task 15 创建,本任务复用)
 - Modify: `ui/screens/main/main_tools_screen.kt`、`main_navigation.kt` 与 `main_navigation_state.kt`、`main_activity.kt`(安装任务的触发方式)、`ui/screens/main/main_settings_screen.kt`、`ui/screens/editor/editor_settings_screen.kt` 及 `editor_settings_options.kt`、编辑器的项目配置弹窗、`plugins/host/plugin_toolchains_service.kt`(Task 3 创建)
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/toolchain_status_store_test.kt`
 
@@ -569,9 +607,9 @@
 2. 状态:`toolchain_status_store.refresh()` 对注册表里每个工具链调用 `detect`;`install` / `uninstall` 期间状态为 `INSTALLING`,结束后刷新;`plugin_toolchains_service.states` 改为取这里的状态。
 3. 工具页:三个分组保持现有形态,卡片全部来自注册表(按 `category` 分组);每张卡的状态徽章带版本;按钮逻辑按 UX §9(未安装 → 安装;已安装且有更新 → 更新 + 卸载;已安装无更新 → 卸载);安装走现有进度弹窗与可最小化的后台任务;卸载前居中确认,文案说明依赖它的插件会无法运行。现有的「自定义安装」入口保持不变。
 4. 缺工具链时的引导(UX §9):`ensureInstalled` 发现未安装时,先用底部弹层说明「需要 xx」并提供「安装」,用户同意后走进度界面,安装完成返回 true;取消返回 false。
-5. 声明式设置的渲染组件 `plugin_settings_fields`:布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips(超过 6 项用底部弹层)。改动即时保存。
-6. 三处落点:插件详情页里 `scope = plugin` 的设置(Task 5 已做的一版改用本组件);「编辑器设置」页新增「插件」分组,列出已启用插件里 `scope = editor` 的设置项;编辑器的「项目配置」弹窗新增「插件」分组,列出当前项目类型所属插件里 `scope = project` 的设置项(经 `settings.forProject`)。
-7. 「设置」首页:存在带设置或设置页的已启用插件时显示「插件」分组,每个插件一张入口卡,点进插件详情页。
+5. 声明式设置的渲染组件 `plugin_settings_fields`(Task 15 已创建):布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips(超过 6 项用底部弹层)。改动即时保存。发现它不够用时可以改它,但详情页(Task 15)的用法不能坏。
+6. 两处新落点(插件详情页里 `scope = plugin` 的设置 Task 15 已做):「编辑器设置」页新增「插件」分组,列出已启用插件里 `scope = editor` 的设置项;编辑器的「项目配置」弹窗新增「插件」分组,列出当前项目类型所属插件里 `scope = project` 的设置项(经 `settings.forProject`)。
+7. 「设置」首页:存在带设置或设置页的已启用插件时显示「插件」分组,每个插件一张入口卡,点进插件详情页(`settings.main` 的菜单贡献按 Task 9 第 9 条显示在同一分组)。
 8. `builtin_toolchain_contributions.register()` 在 `plugin_host.init` 里调用。
 9. 另外两个菜单位位接上渲染(复用 Task 6 的菜单渲染函数,没有上下文):`tools.page` 的命令显示为工具页「插件」分组里的卡片(存在时才显示分组标题);`settings.main` 的命令显示为「设置」首页「插件」分组里的卡片。点击执行对应命令。
 
