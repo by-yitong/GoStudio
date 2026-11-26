@@ -145,14 +145,14 @@
   "toolchains": [
     {
       "id": "node", "name": "Node.js", "category": "development", "description": "JavaScript 运行环境",
-      "version": "22", "path": ["usr/local/node/bin"], "env": { "NODE_PATH": "/usr/local/node/lib/node_modules" },
+      "version": "22", "path": ["/usr/local/node/bin"], "env": { "NODE_PATH": "/usr/local/node/lib/node_modules" },
       "requires": [],
-      "detect": { "file": "usr/local/node/bin/node" },
+      "detect": { "file": "/usr/local/node/bin/node" },
       "install": {
         "type": "archive", "url": "https://example/node.tar.gz", "mirrors": ["https://mirror/node.tar.gz"],
-        "sha256": "…", "stripComponents": 1, "target": "usr/local/node"
+        "sha256": "…", "stripComponents": 1, "target": "/usr/local/node"
       },
-      "uninstall": { "type": "delete", "target": "usr/local/node" }
+      "uninstall": { "type": "delete", "target": "/usr/local/node" }
     }
   ],
   "configuration": [
@@ -216,13 +216,13 @@
 
 **toolchains**:
 - `category`:`core`(核心组件)| `languageServer`(语言服务器)| `development`(开发工具),决定它在工具页的哪个分组。
-- `detect` 二选一:`{ "file": "<容器内相对 rootfs 的路径>" }`(文件存在即视为已安装,版本取 `version`)或 `{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }`(第一个捕获组作为已安装版本)。
+- `detect` 二选一:`{ "file": "<容器内绝对路径>" }`(文件存在即视为已安装,版本取 `version`;没写 `version` 则视为已安装、版本未知;路径换算规则同 `target`)或 `{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }`(在容器内执行,最多 10 秒;第一个捕获组作为已安装版本)。
 - `install` 三种配方:
   - `archive`:`url` + 可选 `mirrors`(逐个尝试)+ `sha256`;或 `asset`(插件目录下的相对路径,取自带文件)。`stripComponents` 去掉几层目录,解到 `target`(相对 rootfs)。
   - `apk`:`packages` 数组,经容器内包管理器安装(沿用现有镜像测速与重试)。
   - `script`:`command`,在容器内执行的 shell 命令(环境含全部已安装工具链)。
 - `uninstall` 三种:`delete`(删 `target` 目录)| `apk`(`packages`)| `script`(`command`)。未声明则只能安装不能卸载。
-- `target` 是**容器内**的绝对路径:以 `/home/gostudio/` 开头的对应宿主的 gostudio 目录,以 `/home/` 开头的对应宿主的 home 目录,其余对应容器根文件系统内的路径。
+- `target` 是**容器内**的绝对路径:以 `/home/gostudio/` 开头的对应宿主的 gostudio 目录,以 `/home/` 开头的对应宿主的 home 目录,其余对应容器根文件系统内的路径(不带前导 `/` 的按根文件系统内的相对路径理解)。路径先规范化;解析后不得等于或包含这三个根目录本身。
 - `path` 追加到容器内 PATH;`env` 合并进所有命令的环境;`requires` 声明前置工具链,安装前自动先装。
 
 **configuration**:`scope` 为 `plugin`(插件级,详情页设置区) | `editor`(出现在「编辑器设置」页的插件分组) | `project`(按项目保存,经 `settings.forProject` 读写)。`type`:`boolean` | `string` | `number` | `select`。
@@ -440,8 +440,8 @@ interface FloatingHandle {
 | `views.register` | 登记视图内容。清单里声明的视图 id 必须在这里登记实现;清单里没有的视图 id 也允许登记(只供本插件自己用 `ui.openPage` 等打开)。 |
 | `tools.register` | 同命令:必须是清单里声明的工具 id。处理函数超时抛异常,由宿主显示为失败。 |
 | `events.subscribe` | 订阅事件。清单的 `activationEvents` 里声明过的事件,第一次发生时宿主会先激活插件再派发。 |
-| `processes.run` | 一次性命令:等结束,返回完整输出。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`。`workingDir` 是宿主上的绝对路径(例如 `project.root.absolutePath`);也接受以 `/home/` 开头的容器内路径。 |
-| `processes.start` | 长驻命令:按行读取标准输出/标准错误两个独立通道;`stdin = true` 时可写。`stop()` 只终止这一个进程及其子进程,**不影响任何别的进程**。每路通道的缓冲是有限的(256 行):插件不及时读取时,输出线程会等待,进程写满管道后也随之暂停——这是有意的背压,防止内存无限增长。只关心退出结果的场景用 `run()`;长驻进程要持续读取两路输出,或者改用 `tasks.start`(输出自动进入输出面板)。 |
+| `processes.run` | 一次性命令:等结束,返回完整输出。执行期间持续收集两路输出(输出很多也不会卡住)。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`,输出是超时前已收到的部分。`workingDir` 是宿主上的绝对路径(例如 `project.root.absolutePath`);也接受以 `/home/` 开头的容器内路径。 |
+| `processes.start` | 长驻命令:按行读取标准输出/标准错误两个独立通道;`stdin = true` 时可写。`stop()` 只终止这一个进程及其子进程,**不影响任何别的进程**。每路通道的缓冲是有限的(256 行):插件不及时读取时,输出线程会等待,进程写满管道后也随之暂停——这是有意的背压,防止内存无限增长。只关心退出结果的场景用 `run()`;长驻进程要持续读取两路输出,或者改用 `tasks.start`(输出自动进入输出面板)。`stop()` 的做法:先向 proot 发终止信号(它会带走自己启动的全部进程),500 毫秒后仍存活再强杀,最后按「会话标记」清掉可能残留的本会话进程——每个会话启动时带一个唯一的环境变量 `GOSTUDIO_SESSION_ID`,只处理带有同一个标记的进程。宿主自己的构建、终端、语言服务也用同一套办法停止,全仓不再有按进程名杀进程的做法。 |
 | `processes.guestPath` | 把宿主上的文件路径换算成容器内的路径(供插件把它拼进命令文本);不在容器可见范围内的路径返回 null。 |
 | 进程的公共行为 | 宿主启动任何容器进程之前都先刷新容器内的 DNS 配置(沿用现有 `sandbox_dns`);环境变量 = 全部已安装工具链的环境 + 调用方给的 `env`(后者覆盖同名键)。 |
 | `tasks.start` | 在编辑器里登记一个「任务」:运行按钮变成停止、输出进入输出面板;用户点停止时宿主先调用 `stop`,10 秒后仍未 `finish` 则强制结束。插件停用时宿主对它的全部任务执行同样的流程。 |
@@ -715,6 +715,7 @@ class builtin_contribution_builder {
 - 环境:`PATH = 全部已安装工具链的 path 之和 + 现有 PATH`,`env` 同理合并;构建环境、插件进程、终端、语言服务共用这一套。
 - 「已安装」的判定由宿主执行:工具链带 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在即已安装,版本取 `version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `detect()`。运行时模块只负责把清单里的 `detect` 解析成 `detect_recipe`,自己不碰容器。
 - 工具页卡片全部来自注册表(内置的 Go、gopls、git、gcc 以 `builtin` 身份登记),分组取 `category`。
+- 安装与卸载同一时间只执行一个。下载的归档放在 `gostudio/cache/toolchain/`,已存在且校验和相符就复用。删除目标目录时不跟随软链接。
 - 安装流程统一:进度弹窗(日志 + 进度,可最小化),沿用现有组件;失败可在弹窗里重试。
 
 ### 7.4 事件发布点

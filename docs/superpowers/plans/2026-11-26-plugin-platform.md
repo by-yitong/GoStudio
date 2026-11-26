@@ -100,7 +100,7 @@
 **Files:**
 - Create: `modules/toolchain-runtime/src/main/kotlin/com/jmwl/gostudio/toolchain/runtime/guest_process_runner.kt`
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_installer.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_environment.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor.kt`、`toolchain_detector.kt`、`toolchain_archive_downloader.kt`
-- Modify: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_runtime_provider.kt`、`app/build.gradle.kts`(加 `implementation(project(":modules:plugin-runtime"))`,为了使用 Task 1 的类型)、`modules/toolchain-runtime/build.gradle.kts`(该模块现在没有测试,按 app 模块的写法加 `testImplementation` 的 junit 与 truth)、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_manager.kt`(`project_environment`)
+- Modify: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_runtime_provider.kt`、`modules/toolchain-runtime/src/main/kotlin/com/jmwl/gostudio/toolchain/runtime/proot_shell_runner.kt`(停止方式,见第 8 条)、`app/build.gradle.kts`(加 `implementation(project(":modules:plugin-runtime"))`,为了使用 Task 1 的类型)、`modules/toolchain-runtime/build.gradle.kts`(该模块现在没有测试,按 app 模块的写法加 `testImplementation` 的 junit 与 truth)、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_manager.kt`(`project_environment`)
 - Test: `modules/toolchain-runtime/src/test/.../guest_command_spec_test.kt`;`app/src/test/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor_test.kt`、`toolchain_environment_test.kt`
 
 **Interfaces:**
@@ -157,12 +157,20 @@
    两种配方执行时都通过 `proot_manager`(与现有安装任务同一条路径,自带 DNS 刷新)。
    `uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
 7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表;启动时调用 `toolchain_environment.refresh()` 也由 Task 4 接)。
+8. 停止只影响自己的进程树(设计 §4.1 `processes.start` 行):新增统一的会话停止函数,`guest_process_runner` 与现有的 `proot_shell_runner` 都用它——(a) 关闭 stdin;(b) 向 proot 进程发终止信号(`android.system.Os.kill(pid, OsConstants.SIGTERM)`;proot 收到后会带走它启动的全部进程);(c) 最多等 500 毫秒;(d) 仍存活则 `destroyForcibly()`;(e) 按「会话标记」清掉可能残留的本会话进程:每个会话启动时生成随机 id,以环境变量 `GOSTUDIO_SESSION_ID=<id>` 经 `extra_environment` 进入 guest 环境;清理时遍历 `/proc/<数字>/environ`,内容含该标记的进程一律 `SIGKILL`(跳过自己的 pid;读不到的跳过)。**删除 `proot_shell_runner.kill_build_processes()`(按进程名 `pkill -f go` / `gopls`)**:它会把所有插件进程和 gopls 一起杀掉。现有 Go 构建、取消构建的行为变化只有一点:只终止这次构建自己的进程树,gopls 不再被连带杀掉。
+9. 安装与卸载用一个全局 `Mutex` 串行;`guest_file` 命中但清单没写 `version` 时返回空字符串(已安装、版本未知),不能判为未安装;下载的归档已存在且 sha256 相符就复用;`shell_quote` 在本模块只留一份供各处复用。
 
 **验收:**
 - `guest_command_spec_test`:命令与工作目录的拼装结果(空工作目录回落 `/home`;工作目录、额外环境变量正确进入最终的命令行与环境)。
 - `toolchain_archive_extractor_test`:tar.gz 与 zip 正确解出、去掉指定的目录层、可执行位保留、条目路径含 `..` 时抛异常且目标目录不被破坏。
 - `toolchain_environment_test`:多个工具链的 path 全部前置且顺序稳定;env 合并时后者覆盖;未在已安装缓存里的工具链不贡献;`refresh()` 之前 `installed()` 为空且 snapshot 等于基础环境。目标路径换算(三种前缀)与 `base_environment` 抽取后与改造前逐项相同,各有用例。
 - `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.toolchain.*' :modules:toolchain-runtime:testDebugUnitTest` 通过。
+- `run` 输出很大且带超时:JVM 上用 `sh -c "seq 1 2000"`、超时 5 秒,2 秒内收齐 2000 行且 `timed_out = false`(把进程创建抽成可注入的工厂后在 JVM 上测)。
+- `requires` 成环:互相依赖的两个工具链,安装返回 false 并写「循环依赖」日志,不抛异常。
+- 删除护栏:`delete` 的目标或归档的 `target` 解析后等于三个根目录之一、或带 `..` 逃出目标时拒绝执行。
+- zip 条目没有 unix mode:解出的文件可读(可执行名或 `.sh` 保留可执行位)。
+- `guest_file` 命中但没有 `version`:判为已安装、版本为空字符串。
+- 会话标记:`/proc` 条目内容的匹配逻辑是纯函数,有单测;全仓 `git grep -n pkill` 在 `app/src/main` 与 `modules/*/src/main` 下没有结果。
 
 ---
 
