@@ -327,15 +327,63 @@
 6. `toolchain_contributions.set_provider { plugin_host.toolchain_defs() }`:`toolchain_defs()` = 注册表里全部工具链按 `id` 去重后的列表(内置优先,其后按注册顺序;同一个 `id` 的定义与先登记的不一致时以先登记的为准,并记一条日志)。工具链的安装器与 `ensureInstalled(id)` 都按这个全局 `id` 查找。
 7. `plugin_host` 未初始化时任何调用都安全返回(供单元测试与预览)。
 8. 开工前顺手修两条 Task 3 遗留的小问题(都在 `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/` 与它的测试里):`editor_task_store.kt` 里启动 `stop` 之后的存活检查从 `!job.isActive` 改成 `job.isCancelled`(秒完成的 `stop` 不应被记成「调度器已拒绝任务」);`app/src/test/.../plugin_toolchains_service_test.kt` 在 `setUp` 里覆写了 `toolchain_contributions` 的 provider、`toolchain_installer.paths_provider`、`plugin_dir_of`,要保存旧值并在 `@After` 里还原(避免影响同一 JVM 里后面的测试)。
+9. 运行时 `sync` 的复活规则(审查严重 1;允许本任务修改 `modules/plugin-runtime` 的 `plugin_runtime.sync` 并补用例):条目存在、状态为「未加载」(DISABLED)、清单与版本都没变、且不是 `BROKEN` 时,视为需要重新登记——贡献重新登记、状态回到 `READY`。也就是说「已卸载但仍在启用列表里」的插件,每次 `sync` 都会恢复成可用,不需要用户关一次再开。
+10. `reload(id)` / `reload_all()` 复用 `disable_async` 的流程:停进程 → 停任务 → 卸载 → `sync`(升级按「停用 + 启用」处理,旧实例的进程与任务都要停)。
+11. `plugin_host.sync()`:在宿主作用域里先等所有未完成的收尾任务(`disable_async` 返回的 Job)结束,再调用 `runtime.sync`;不阻塞调用方。这样别的插件出错、用户切换别的插件时,不会抢先卸载一个停止回调还在跑的插件。
+12. `plugin_host.init`:先 `sync()` 一次(已安装的插件立即可用);内置代码插件的释放与随后的 `sync()` 放到宿主作用域里在 `Dispatchers.IO` 上做;读 zip 里的清单用 `java.util.zip.ZipFile`(不要用 `ZipInputStream` 把整个包扫一遍)。释放失败时不要 `set_enabled(true)`、不要记「已释放」。
+13. 安装校验先用现有的宽松解析结果判断:清单没有 `entry` 就直接返回空,不跑严格解析(老的数据包插件行为完全不变——它的清单里可能有严格解析不接受的值,例如 `"min_app_version": "104"`)。
+14. `plugin_manager` 里改状态的操作(`set_enabled`、`save_enabled_state`、`discover`、`uninstall`、state.json 的读写)加同一把锁,保证从非主线程调用(出错回调、崩溃处理的线程)也安全;`save_state` 在锁内写文件;`uninstall` 同时清掉 state.json 里的来源。
+15. 删除本轮新增代码里的注释(仓库规则:新增代码不写注释,靠命名自解释)。
+16. `plugin_host.reset()` 要复位 `code_loader_factory`;`scope` 未初始化时不要凭空创建一个并缓存。
+17. 工具链重复 id 的日志只在首次发现时记一次;崩溃页显示插件名称而不是插件 id。
 
 **验收:**
 - `install_reject_reasons`:合法代码插件返回空;缺 `code.jar`、`api` 过高、引用不存在的命令各返回一条原因;老数据包清单返回空。
 - 内置代码插件:首次释放后目录存在且启用;同版本不重复释放;版本升高后覆盖且数据目录保留。
 - 出错记录:`record_broken` 后 `broken_of` 能读回、`clear_broken` 清除;`state.json` 损坏时按空处理。
 - 启用 / 停用 / 卸载后运行时里的贡献与状态随之变化(用运行时的测试夹具插件验证)。
-- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 全量通过。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 全量通过;`:modules:plugin-runtime:testDebugUnitTest` 通过。
+- 同版本重新导入(只换 `code.jar`)后:插件仍是就绪状态、贡献仍在、执行的是新代码。
+- 「重新加载全部插件」后:所有已启用插件仍是就绪状态、贡献仍在。
+- 停用后立刻重新启用,等收尾任务跑完:仍是就绪状态、贡献仍在。
+- 内置代码插件首次释放(装好运行时之后走 `release`):等异步任务都结束后状态为 `READY`。
+- 升级(`reload`)会停掉旧实例的进程与任务。
+- 老数据包清单(含严格解析不接受的值,例如 `"min_app_version": "104"`)仍能正常安装。
+- 从非主线程调用 `set_enabled(false)` 的同时主线程在开关别的插件:不抛异常、两边状态都正确落盘。
+- `init` 里内置代码插件的释放与解压不在主线程执行(用可注入的执行器断言,或说明如何在真机上验证)。
 
 ---
+
+### Task 16: 插件开发模板、打包任务与冒烟插件
+
+> 执行顺序:紧接 Task 4 之后、Task 5 之前。提前做的原因:真机上要验证「插件代码能不能在 App 里加载」,得先有一个能装进 App 的插件包。
+
+**目标**:外部开发者有一套不依赖本仓库其他模块、一条命令就能打出插件包的模板;用这个模板产出一个最小的冒烟插件,供真机验证。
+
+**Files:**
+- Create: `modules/plugin-api` 构建脚本里新增任务 `exportSdk`(或 `modules/plugin-api/export_sdk.gradle.kts`)
+- Create: `examples/plugins-kotlin/template/**`(独立 Gradle 工程:`settings.gradle.kts`、`build.gradle.kts`、`gradle/libs.versions.toml`、`libs/plugin-api.jar`(由 `exportSdk` 生成,不入库)、`gradle/wrapper/*`、`.gitignore`、`plugin/manifest.json`、`src/main/kotlin/.../smoke_plugin.kt`、`plugin-assets/`)
+- Modify: `AGENTS.md`(写明「先跑 `:modules:plugin-api:exportSdk` 再构建插件」)
+
+**Interfaces:**
+- Consumes:`modules/plugin-api`(导出 jar)。
+- Produces:Gradle 任务 `:modules:plugin-api:exportSdk`(把模块的 `classes.jar` 复制为 `examples/plugins-kotlin/template/libs/plugin-api.jar`);模板工程任务 `buildPlugin` → `dist/<id>-<版本>.zip`。
+
+**实现要求:**
+1. 模板工程不依赖本仓库的其他模块:`compileOnly(files("libs/plugin-api.jar"))`;Kotlin、Compose、coroutines 的版本在模板自带的 `libs.versions.toml` 里锁定为与宿主相同的值(2.3.10、2025.10.01、1.10.2);插件模块 release 不开混淆。
+2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar`(`--min-api 26 --release`,全部 `classes*.dex`)→ 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`。构建时做四项校验:清单合法(模板是独立工程,校验用 `org.json` 实现「必填字段 + `menus` / `actions` / `settingsPages` 引用完整」这些规则,不依赖本仓库模块)、入口类在 dex 里且实现 `GostudioPlugin`、没有把保留清单里的库打进 dex、dex 里没有对图标库 `androidx/compose/material/icons/` 的引用——有就失败并提示「用 ui.icon(名字) 或把图标写成代码」。
+3. 模板里的冒烟插件(id `com.gostudio.smoke`,`loadAtStartup: true`):`onLoad` 把下面几项各写进自己的键值存储一个键:`loaded = 1`、`app_version`(宿主版本名)、`api_level`、`plugin_dir_exists`(自己的安装目录是否存在)、`assets_dir_exists`;再登记一个命令 `smoke`(执行时写 `storage["smoke_command"] = "ok"`)和一个视图 `smoke`(`sheet` 容器,显示一行文字)。这些值用于真机上验证整条加载链路。
+4. 在本机跑通模板的 `./gradlew buildPlugin`,确认 zip 结构正确(`manifest.json`、`code.jar`、`plugin-assets/`)。
+5. `libs/plugin-api.jar` 不入库(`.gitignore`);`AGENTS.md` 里写明构建步骤。
+
+**验收:**
+- `:modules:plugin-api:exportSdk` 生成的 jar 存在。
+- 模板的 `./gradlew buildPlugin` 成功;zip 结构正确;`code.jar` 里没有 `kotlin/`、`kotlinx/coroutines/`、`androidx/compose/`、`com/jmwl/gostudio/pluginapi/`、`androidx/compose/material/icons/` 开头的类。
+- 四项校验各做过一次「故意出错 → 构建失败并给出提示」,把命令与输出写进报告。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 仍通过(本任务不改 App 代码)。
+
+---
+
 ### Task 5: 界面容器与导航
 
 **目标**:实现 `plugin_ui_navigator`——底部弹层、整页、全屏界面、悬浮窗四种容器的承载与打开,网页预览,打开文件并定位。(侧边栏页签与输出区页签两种容器由 Task 6 接线;插件列表、详情等管理界面由 Task 15 做。)
@@ -735,26 +783,22 @@
 
 ---
 
-### Task 13: SDK 模板、示例插件、开发者文档
+### Task 13: 官方示例插件与开发者文档
 
-**目标**:外部开发者有一套能直接用的模板;官方示例覆盖全部插槽;文档齐全。
+**目标**:官方示例覆盖全部插槽;文档齐全;真机验收清单成文。(开发模板与打包任务已提前在 Task 16 完成。)
 
 **Files:**
-- Create: `modules/plugin-api/export_sdk.gradle.kts`(或写在模块构建脚本里的任务 `exportSdk`)
-- Create: `examples/plugins-kotlin/template/**`(独立 Gradle 工程:`settings.gradle.kts`、`build.gradle.kts`、`gradle/libs.versions.toml`、`libs/plugin-api.jar`、`gradle/wrapper/*`、`plugin/manifest.json`、`src/main/kotlin/.../demo_plugin.kt`、`plugin-assets/`)
-- Create: `examples/plugins-kotlin/demo-everything/**`(基于模板)
+- Create: `examples/plugins-kotlin/demo-everything/**`(基于 Task 16 的模板)
 - Create: `docs/plugins/README.md`、`manifest.md`、`extension-points.md`、`services.md`、`threading-and-errors.md`、`compatibility.md`、`publishing.md`、`icons.md`、`acceptance.md`
 - Modify: `README.md`(插件一节的任务 10 已改,这里补链接)
 
 **Interfaces:**
-- Consumes:`modules/plugin-api`(导出 jar)。
-- Produces:Gradle 任务 `:modules:plugin-api:exportSdk` 把 `classes.jar` 复制为 `examples/plugins-kotlin/template/libs/plugin-api.jar`;模板工程任务 `buildPlugin`。
+- Consumes:Task 16 的模板与 `buildPlugin` 任务;`modules/plugin-api`(公开接口如有新增,重新 `exportSdk`)。
+- Produces:示例插件包 `examples/plugins-kotlin/demo-everything/dist/<id>-<版本>.zip`(不入库)。
 
 **实现要求:**
-1. 模板工程不依赖本仓库的其他模块:`compileOnly(files("libs/plugin-api.jar"))`,Kotlin、Compose、coroutines 的版本在模板自带的 `libs.versions.toml` 里锁定为与宿主相同的值(2.3.10、2025.10.01、1.10.2)。
-2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar` → 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`;构建时做四项校验(清单合法、入口类在 dex 里、没有把保留清单里的库打进 dex、dex 里没有对图标库 `androidx/compose/material/icons/` 的引用——有就失败并提示「用 ui.icon(名字) 或把图标写成代码」)。
-3. 官方示例 `com.gostudio.demo.everything` 覆盖:命令与全部六个菜单位置;五种视图容器;带选项的工具;带字段与 `afterCreate` 的项目模板;带动作的项目类型;一门语言(自带一个简单的语法文件);一个工具链(用 `script` 配方在容器内装一个示例命令);三种作用域的设置项;设置页;输出通道;事件订阅;键值存储。
-4. 文档用大白话,面向没接触过本项目的开发者:快速开始(环境、模板、构建、导入 App 验证)、清单字段参考(逐字段:类型、是否必填、含义、示例)、每个扩展区域怎么写(附示例代码)、服务参考、线程与出错规则、兼容性(接口等级、保留清单、宿主升级后插件要重编)、发布流程。`icons.md` 列出宿主图标集的全部名字,并给出「把图标写成代码」的做法。`acceptance.md` 是这次改动的真机验收清单(给项目作者用),必须覆盖下面每一项,每项写明操作步骤与预期现象:
+1. 官方示例 `com.gostudio.demo.everything` 覆盖:命令与全部六个菜单位置;五种视图容器;带选项的工具;带字段与 `afterCreate` 的项目模板;带动作的项目类型;一门语言(自带一个简单的语法文件);一个工具链(用 `script` 配方在容器内装一个示例命令);三种作用域的设置项;设置页;输出通道;事件订阅;键值存储。
+2. 文档用大白话,面向没接触过本项目的开发者:快速开始(环境、模板、构建、导入 App 验证)、清单字段参考(逐字段:类型、是否必填、含义、示例)、每个扩展区域怎么写(附示例代码)、服务参考、线程与出错规则、兼容性(接口等级、保留清单、宿主升级后插件要重编)、发布流程。`icons.md` 列出宿主图标集的全部名字,并给出「把图标写成代码」的做法。`acceptance.md` 是这次改动的真机验收清单(给项目作者用),必须覆盖下面每一项,每项写明操作步骤与预期现象:
    - 基本流程:市场安装 → 自动启用 → 立即可用(不重启);停用 → 入口立即消失、它的后台进程停止;再启用 → 恢复;卸载 → 安装目录与数据目录都删除;本地导入默认停用。
    - 出错:故意让插件加载失败(示例插件带一个开关)→ 只停用该插件、提示一次、详情页显示原因、可一键重新启用;命令执行中抛错 → 只提示、不停用;面板里抛出未捕获异常 → 崩溃页显示「可能由插件「X」引起」,重启后该插件已停用、App 正常。
    - 进程:取消一次 Go 构建,插件的进程和 gopls 都不受影响(`adb shell ps` 前后对比);停止插件任务后没有残留进程;输出超过 256 行的命令带超时执行不会被误判超时;执行期间输出持续进入输出面板。
@@ -764,11 +808,12 @@
    - 设置:`plugin` / `editor` / `project` 三种作用域的设置项在各自界面出现、改动即保存、重启后仍在。
    - 菜单与界面:六个菜单位置、五种界面容器各出现一处且可操作;编辑器原有的菜单、工具栏、文件树长按菜单、运行按钮行为不变;新建项目弹窗里内置模板排在前面、插件模板排在后面。
    - 正式版:用 release 包重复上面「基本流程」与「App 界面」两项(验证正式版的代码保留没有破坏插件)。
-5. 在本机跑通 `demo-everything` 的 `./gradlew buildPlugin`,并确认产出的 zip 能通过运行时的清单校验。
+3. 在本机跑通 `demo-everything` 的 `./gradlew buildPlugin`,并确认产出的 zip 能通过运行时的清单校验。
+4. 公开接口自 Task 16 之后如有新增(后面的任务可能给服务加了成员),刷新模板里的 `libs/plugin-api.jar` 并确认模板仍能构建。
 
 **验收:**
-- `:modules:plugin-api:exportSdk` 生成的 jar 存在。
-- 模板与示例的 `./gradlew buildPlugin` 都成功;两个 zip 结构正确、校验通过。
+- 示例的 `./gradlew buildPlugin` 成功;zip 结构正确、校验通过。
+- 公开接口自 Task 16 之后如有新增,模板里的 `libs/plugin-api.jar` 已刷新,模板仍能构建。
 - 文档文件齐全,链接有效。
 
 ---
