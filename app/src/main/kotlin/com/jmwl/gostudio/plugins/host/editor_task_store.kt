@@ -93,7 +93,7 @@ object editor_task_store {
                 log_safely("任务停止回调无法启动: ${error.message ?: error::class.java.simpleName}")
                 null
             }
-            if (job != null && !job.isActive) {
+            if (job != null && job.isCancelled) {
                 log_safely("任务停止回调无法启动: 插件调度器已拒绝任务")
                 null
             } else {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +22,9 @@ class plugin_toolchains_service_test {
 
     @get:Rule
     val tmp = TemporaryFolder()
+
+    private val previous_paths_provider = toolchain_installer.paths_provider
+    private val previous_plugin_dir_of = toolchain_installer.plugin_dir_of
 
     @Before
     fun setUp() {
@@ -36,6 +40,13 @@ class plugin_toolchains_service_test {
             )
         }
         toolchain_installer.plugin_dir_of = { null }
+    }
+
+    @After
+    fun tearDown() {
+        toolchain_contributions.reset()
+        toolchain_installer.paths_provider = previous_paths_provider
+        toolchain_installer.plugin_dir_of = previous_plugin_dir_of
     }
 
     private fun def_of(
