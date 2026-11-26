@@ -6,6 +6,7 @@ appcompat = "1.7.0"
 composeBom = "2025.10.01"
 lifecycleProcess = "2.8.7"
 commonsCompress = "1.26.0"
+commonsCodec = "1.11"
 xz = "1.9"
 activityCompose = "1.11.0"
 kotlinxCoroutines = "1.7.3"
@@ -32,6 +33,7 @@ androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-toolin
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+commons-codec = { group = "commons-codec", name = "commons-codec", version.ref = "commonsCodec" }
 xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycleProcess" }

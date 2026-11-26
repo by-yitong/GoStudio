@@ -206,6 +206,22 @@ object toolchain_manager {
         )
     }
 
+    fun base_environment(go: go_toolchain_info? = installed_go()): Map<String, String> {
+        val goroot = go?.go_proot_dir ?: PROOT_GO_ROOT
+        val goproxy = goproxy_store.current()
+        return linkedMapOf(
+            "GOSTUDIO_HOME" to PROOT_GOSTUDIO_HOME,
+            "GOROOT" to goroot,
+            "GOPATH" to "/home/go",
+            "GOBIN" to PROOT_GOPATH_BIN,
+            "GOPROXY" to goproxy,
+            "GOSUMDB" to goproxy_store.sumdb_for(goproxy),
+            "GOTOOLCHAIN" to "local",
+            "CGO_ENABLED" to "0",
+            "PATH" to proot_path(go?.go_bin_proot_dir?.let { listOf(it) } ?: emptyList())
+        )
+    }
+
     /**
      * 组装项目构建环境。
      *
@@ -216,21 +232,7 @@ object toolchain_manager {
         val missing = mutableListOf<String>()
         if (go == null) missing += "Go 未安装，请在工具页安装 golang"
 
-        // GOROOT 动态匹配实际安装方式（apt=/usr/lib/go，手动=/usr/local/go）
-        val goroot = go?.go_proot_dir ?: PROOT_GO_ROOT
-        val goproxy = goproxy_store.current()
-        val environment = linkedMapOf(
-            "GOSTUDIO_HOME" to PROOT_GOSTUDIO_HOME,
-            "GOROOT" to goroot,
-            "GOPATH" to "/home/go",
-            "GOBIN" to PROOT_GOPATH_BIN,
-            "GOPROXY" to goproxy,
-            "GOSUMDB" to goproxy_store.sumdb_for(goproxy),
-            // 禁止 go 自动下载新工具链：proot 跑 toolchain 切换会段错误，强制用本地 go。
-            "GOTOOLCHAIN" to "local",
-            "CGO_ENABLED" to "0",
-            "PATH" to proot_path(go?.go_bin_proot_dir?.let { listOf(it) } ?: emptyList())
-        )
+        val environment = toolchain_environment.apply_to(base_environment(go))
         return project_toolchain_environment(
             environment = environment,
             go = go,

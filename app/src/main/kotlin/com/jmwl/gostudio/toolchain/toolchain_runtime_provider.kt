@@ -2,6 +2,8 @@ package com.jmwl.gostudio.toolchain
 
 import android.content.Context
 import android.os.Environment
+import com.jmwl.gostudio.gostudio_application
+import com.jmwl.gostudio.toolchain.runtime.guest_process_runner
 import com.jmwl.gostudio.toolchain.runtime.proot_command_builder
 import com.jmwl.gostudio.toolchain.runtime.proot_shell_runner
 import com.jmwl.gostudio.toolchain.runtime.toolchain_runtime_paths
@@ -41,6 +43,14 @@ object toolchain_runtime_provider {
         return proot_shell_runner(
             paths = paths(),
             path = toolchain_manager.proot_path()
+        )
+    }
+
+    fun guest_runner(): guest_process_runner {
+        return guest_process_runner(
+            paths = paths(),
+            environment = { toolchain_environment.snapshot() },
+            before_start = { sandbox_dns.refresh(gostudio_application.instance) }
         )
     }
 }
