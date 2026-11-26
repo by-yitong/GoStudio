@@ -1,0 +1,652 @@
+# 插件平台实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 把 App 改成「底座 + 插件」:提供插槽与服务,内置功能走同一套注册表,「App 界面」做成内置代码插件,外部开发者可写插件并经 GitHub 市场分发。
+
+**Architecture:** `modules/plugin-api`(公开契约)← `modules/plugin-runtime`(清单解析、注册表、懒激活、崩溃归属)← `app`(宿主服务与各界面接线)。插件 = `manifest.json`(声明式贡献)+ `code.jar`(懒加载的代码)。正式版用 R8 保留规则保证插件依赖的库不改名。
+
+**Tech Stack:** Kotlin 2.3.10、AGP 8.13.0、Compose BOM 2025.10.01、kotlinx-coroutines、DexClassLoader、JUnit4 + Truth。
+
+设计依据(任务卡里只写与该任务有关的部分,细则以设计文档为准):
+- 技术设计:`docs/superpowers/specs/2026-11-26-plugin-platform-design.md`(下称「设计 §x」)
+- 交互与界面:`docs/superpowers/specs/2026-11-26-plugin-platform-ux.md`(下称「UX §x」)
+- 设计稿:`docs/design/plugins/*.html`
+- 仓库约定:`AGENTS.md`
+
+## Global Constraints
+
+- 工作目录 `/home/admins/projects/GoStudio-plugin-platform`,分支 `feat/plugin-platform`。不得改动 `/home/admins/projects/GoStudio` 主仓和任何其他 `GoStudio-*` 目录。
+- 构建命令前缀:`GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew`。同一时间只跑一个 Gradle 构建。不得使用安卓模拟器。
+- 新增代码不写注释(靠命名与结构自解释);需要说明的设计写进 `docs/`。
+- 宿主与内部模块的类名、函数名、文件名全小写下划线;`modules/plugin-api` 的公开类型用 PascalCase。
+- 不新增第三方依赖;版本一律走 `gradle/libs.versions.toml`。
+- `modules/plugin-api` 只增不改;`PluginApi.LEVEL == 1`。
+- 精确字符串(不得改写):
+  - 清单键:`api`、`entry`、`loadAtStartup`、`activationEvents`、`permissions`、`commands`、`menus`、`views`、`tools`、`projectTemplates`、`projectKinds`、`languages`、`toolchains`、`configuration`、`settingsPages`
+  - 菜单位置:`editor.more`、`editor.toolbar`、`fileTree.context`、`project.actions`、`tools.page`、`settings.main`
+  - 视图容器:`sheet`、`page`、`screen`、`editor.panel`、`editor.output`
+  - 事件:`app.started`、`project.opened`、`project.closed`、`file.saved`、`files.changed`、`editor.file.opened`、`editor.file.closed`
+  - 工具链分组:`core`、`languageServer`、`development`;设置作用域:`plugin`、`editor`、`project`
+  - 内置贡献的 owner:`builtin`
+- 插件异常不得冒泡到宿主;插件的进程只经 `guest_process_session` 启停,不得用 `pkill` 处理插件进程。
+- 界面颜色与圆角只用 `app_theme_provider.colors` 和现有三档圆角;强调色是现有 Teal,禁止绿色系、紫色系。
+- 每个任务结束时:`:app:compileDebugKotlin` 通过、任务涉及的单元测试通过、`git status` 干净(已提交)。提交信息用中文,格式 `feat|fix|docs|chore: 一句话`。
+- 单元测试用 JUnit4 + Truth,测试名用反引号中文句子。
+
+---
+
+### Task 1: 契约模块 plugin-api 与运行时模块 plugin-runtime
+
+**目标**:建立公开契约和运行时(清单解析与校验、注册表、懒激活、崩溃归属),全部在 JVM 单元测试里验证。
+
+**Files:**
+- Create: `modules/plugin-api/build.gradle.kts`、`modules/plugin-api/src/main/kotlin/com/jmwl/gostudio/pluginapi/*.kt`
+- Create: `modules/plugin-api/src/test/kotlin/com/jmwl/gostudio/pluginapi/plugin_api_snapshot_test.kt`、`modules/plugin-api/api/plugin-api.dump`
+- Create: `modules/plugin-runtime/build.gradle.kts`、`modules/plugin-runtime/src/main/kotlin/com/jmwl/gostudio/pluginruntime/*.kt`
+- Create: `modules/plugin-runtime/src/test/kotlin/com/jmwl/gostudio/pluginruntime/*_test.kt`(含测试用插件夹具)
+- Modify: `settings.gradle.kts`(include 两个模块)、`gradle/libs.versions.toml`(缺的别名)
+
+**Interfaces:**
+- Produces:设计 §4 的全部公开类型,逐字照抄签名;设计 §5、§5.1 的运行时与注册表类型。
+- 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
+- 运行时内部必须提供:`plugin_manifest_parser.parse(json: String): plugin_manifest_v2`、`plugin_manifest_validator.validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String>`(实现设计 §3.5 的 2–5 条,返回给用户看的原因)、`plugin_code_loader`(接口:`fun load(code_file: File, cache_dir: File): ClassLoader`;默认实现用 `DexClassLoader`,父加载器为宿主类加载器)、`builtin_owner == "builtin"`。
+
+**实现要求:**
+1. 模块代码不得调用 Android 运行时(日志经 `plugin_events_sink` 或注入的输出,保证 JVM 单测可跑)。
+2. `sync` 只解析清单和登记贡献,不加载代码。`activate` 用 `Mutex` 保证并发调用只激活一次;类加载器记录在运行时里供崩溃归属使用。
+3. `on_uncaught` 的归属判定:沿 cause 链(防环)逐帧尝试 `Class.forName(name, false, loader)`,结果类的 `classLoader === loader` 即命中;命中后 `unload` 并回调 `sink.on_broken`。
+4. 命令与工具的异常处理按设计 §5 的 `invoke` / `invoke_tool`。
+5. 注册表排序:内置在前,其后按插件名、清单顺序。`menu(location, context)` 按设计 §3.4 的 `when` 规则过滤。
+6. `loadAtStartup = true` 的插件在 `sync` 时立即激活;清单 `activationEvents` 里的事件第一次发生时,`dispatch` 先激活再派发。`sync` 发现某个已激活插件的版本或清单内容变了:先 `unload` 再按新清单登记。清单 `api` 大于 `PluginApi.LEVEL` 的插件状态为 `INCOMPATIBLE`,不登记贡献、不能激活。
+7. 接口快照测试:反射导出 `com.jmwl.gostudio.pluginapi` 下全部公开类型与成员的一行一条签名文本,排序后与 `api/plugin-api.dump` 逐行比对。
+
+**验收(必须全部通过的用例):**
+- 清单:完整清单解析出全部贡献;未知键被忽略;无 `entry` 的老数据包清单解析后不是代码插件。
+- 校验:缺 `api` 或 `entry`、`menus` 引用不存在的命令、`projectKinds` 引用不存在的命令或模板、`settingsPages` 引用不存在的视图,各返回一条明确原因。
+- 注册表:内置在前;按插件名排序;`menu` 的 `projectKind`、`fileExtensions`、`fileNames` 条件分别生效,无项目或无文件时带对应条件的项不返回。
+- 懒激活:`sync` 后没有任何类被加载;`invoke` 触发激活且再次调用不重复激活;`onLoad` 抛异常后状态为 `BROKEN`、`on_broken` 被调用、贡献被撤下。
+- 卸载:`unload` 后贡献消失、`onUnload` 被调用、再 `invoke` 返回失败。
+- 即时生效:`loadAtStartup` 的插件在 `sync` 后就是已激活;`activationEvents` 声明的事件先触发激活再到达处理函数;`sync` 传入同 id 的新版本后旧实现被卸载、新贡献生效;`api` 过高的插件状态为 `INCOMPATIBLE` 且注册表里没有它的贡献。
+- 崩溃归属:测试插件里 lambda 抛出的异常能归属;宿主类抛出的异常返回 null;异常藏在 cause 链里也能归属。
+- 接口快照:测试通过;临时改一个签名后测试失败(改回)。
+- 命令:`./gradlew :modules:plugin-api:testDebugUnitTest :modules:plugin-runtime:testDebugUnitTest` 全绿。
+
+---
+
+### Task 2: 进程会话与工具链安装器
+
+**目标**:给插件用的「只影响自己」的进程会话,以及按清单配方执行的工具链安装器,并把工具链对 PATH 与环境变量的贡献合并进现有构建环境。
+
+**Files:**
+- Create: `modules/toolchain-runtime/src/main/kotlin/com/jmwl/gostudio/toolchain/runtime/guest_process_runner.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_installer.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_environment.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor.kt`
+- Modify: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_runtime_provider.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_manager.kt`(`project_environment`)
+- Test: `modules/toolchain-runtime/src/test/.../guest_command_spec_test.kt`;`app/src/test/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor_test.kt`、`toolchain_environment_test.kt`
+
+**Interfaces:**
+- Consumes:Task 1 的 `toolchain_def`、`toolchain_recipe`、`toolchain_log`。
+- Produces(包 `com.jmwl.gostudio.toolchain.runtime`):
+  ```kotlin
+  data class toolchain_environment_snapshot(val path: String, val env: Map<String, String>)
+  data class guest_command_spec(val command: String, val working_dir: String? = null, val env: Map<String, String> = emptyMap(), val stdin: Boolean = false, val timeout_millis: Long = 0L)
+  data class guest_command_result(val exit_code: Int, val stdout: String, val stderr: String, val timed_out: Boolean)
+  class guest_process_session {
+      val stdin: java.io.OutputStream?
+      val stdout_lines: kotlinx.coroutines.channels.ReceiveChannel<String>
+      val stderr_lines: kotlinx.coroutines.channels.ReceiveChannel<String>
+      val exit_code: kotlinx.coroutines.flow.StateFlow<Int?>
+      fun stop()
+      suspend fun await_exit(): Int
+  }
+  class guest_process_runner(paths: toolchain_runtime_paths, environment: () -> toolchain_environment_snapshot) {
+      suspend fun run(spec: guest_command_spec): guest_command_result
+      suspend fun start(spec: guest_command_spec): guest_process_session
+  }
+  ```
+  `toolchain_runtime_provider.guest_runner(): guest_process_runner`。
+- Produces(包 `com.jmwl.gostudio.toolchain`):
+  ```kotlin
+  object toolchain_contributions { fun installed(): List<toolchain_def>; fun set_provider(provider: () -> List<toolchain_def>) }
+  object toolchain_environment { fun snapshot(): toolchain_environment_snapshot }
+  object toolchain_installer {
+      suspend fun install(def: toolchain_def, log: toolchain_log): Boolean
+      suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean
+  }
+  ```
+
+**实现要求:**
+1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(`--kill-on-exit`),命令前加 `exec`,让停止时能准确终止目标程序。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。
+2. `run` 用 `start` 实现:收集两路输出直到退出或超时;超时 `stop()` 并返回 `timed_out = true`。输出是原始行,不加前缀、不去缩进。
+3. `toolchain_environment.snapshot()`:PATH = `toolchain_contributions.installed()` 里全部工具链的 `path`(容器内路径)依次前置 + 现有 PATH;env = 各工具链 `env` 合并(后者覆盖同名键)。「已安装」的判定 = `def.detect() != null`。
+4. `toolchain_manager.project_environment` 组装 PATH 与环境时并入 `toolchain_environment.snapshot()` 的结果;现有 Go 的变量保持不变。
+5. `toolchain_archive_extractor.extract(archive: File, target_dir: File, strip_components: Int)`:支持 `.tar.gz`、`.tgz`、`.tar.xz`、`.tar`、`.zip`,用仓库已有的 Apache Commons Compress 与 xz;保留可执行位;解到临时目录成功后原子改名到目标(目标已存在则先删)。防路径穿越。
+6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:`archive`(先装 `requires`;`url` 失败依次试 `mirrors`,`asset` 取插件目录下的文件;校验 `sha256`;解到 `<rootfs>/<target>`)、`apk`(沿用现有镜像测速与 `apk update && apk add`)、`script`(在容器内执行 `command`)。`uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
+7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表)。
+
+**验收:**
+- `guest_command_spec_test`:命令与工作目录的拼装结果(`exec` 前缀、引号转义、空工作目录回落 `/home`)。
+- `toolchain_archive_extractor_test`:tar.gz 与 zip 正确解出、去掉指定的目录层、可执行位保留、条目路径含 `..` 时抛异常且目标目录不被破坏。
+- `toolchain_environment_test`:多个工具链的 path 全部前置且顺序稳定;env 合并时后者覆盖;未安装(探测返回 null)的工具链不贡献。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.toolchain.*'` 通过。
+
+---
+
+### Task 3: 宿主服务
+
+**目标**:实现插件能调用的全部服务(设计 §4.1),不依赖插件管理界面与编辑器接线。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_*_service.kt`(每个服务一个文件)、`plugin_ui_navigator.kt`、`plugin_event_bus.kt`、`editor_task_store.kt`、`plugin_output_channels.kt`
+- Modify: `app/build.gradle.kts`(依赖 `:modules:plugin-api`、`:modules:plugin-runtime`)
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/*_test.kt`
+
+**Interfaces:**
+- Consumes:Task 1 的公开类型;Task 2 的 `guest_process_runner`、`toolchain_installer`、`toolchain_environment`。
+- Produces(包 `com.jmwl.gostudio.plugins.host`,除标注外):
+  ```kotlin
+  class plugin_storage_service(dir: File) : Storage
+  class plugin_settings_service(plugin_id: String, data_dir: File, defs: List<configuration_def>) : Settings
+  class plugin_output_service(plugin_id: String, plugin_name: String) : Output
+  class plugin_logger_impl(plugin_id: String) : PluginLogger
+  class plugin_clipboard_service(context: Context) : Clipboard
+  class plugin_workspace_service(plugin_id: String) : Workspace
+  class plugin_process_service(plugin_id: String, runner: guest_process_runner) : Processes
+  class plugin_tasks_service(plugin_id: String, plugin_name: String) : Tasks
+  class plugin_terminal_service(context: Context) : Terminals
+  class plugin_toolchains_service(context: Context) : Toolchains
+  class plugin_ui_service(plugin_id: String, context: Context) : Ui
+
+  object plugin_process_registry { suspend fun stop_all_of(plugin_id: String) }
+  object plugin_event_bus { suspend fun publish(event: PluginEvent) }
+  object plugin_output_channels {
+      val channels: StateFlow<List<plugin_output_channel>>
+      fun log(plugin_id: String, plugin_name: String, channel: String, line: String, error: Boolean)
+  }
+  data class plugin_output_channel(val key: String, val plugin_id: String, val plugin_name: String, val name: String, val lines: List<String>)
+
+  object editor_task_store {
+      val active: StateFlow<List<editor_task>>
+      suspend fun register(spec: TaskSpec, plugin_id: String, plugin_name: String): plugin_task_handle
+      suspend fun stop_all_of(plugin_id: String)
+      suspend fun stop_all_of_project(project_root: String)
+      suspend fun stop_all()
+  }
+  data class editor_task(val id: Long, val plugin_id: String, val plugin_name: String, val title: String, val project_root: String?, val running: Boolean)
+  class plugin_task_handle : TaskHandle
+
+  interface plugin_ui_navigator {
+      suspend fun open_sheet(owner: String, view_id: String, title: String?, input: Any?): Any?
+      suspend fun open_page(owner: String, view_id: String, input: Any?): Any?
+      suspend fun open_screen(owner: String, view_id: String, input: Any?): Any?
+      suspend fun open_web(url: String, title: String?)
+      fun open_file(file: String, symbol: String?)
+      fun show_floating(owner: String, view_id: String, input: Any?): FloatingHandle
+  }
+  object plugin_ui_navigator_holder { var navigator: plugin_ui_navigator? }
+  ```
+
+**实现要求:**
+1. 存储:内存缓存 + 互斥锁;读改写整体串行;临时文件 + 改名原子落盘到 `<data_dir>/storage.json`。
+2. 设置:按 `defs` 校验键合法;取值先读 `<data_dir>/settings.json`,没有则返回默认值;`scope = project` 的键在未 `forProject` 时抛 `IllegalStateException`;`forProject` 读写 `<项目>/.gostudio/plugins/<插件id>/settings.json`;`changes(key)` 用 `MutableSharedFlow` 发射。
+3. 输出通道:每通道最多保留 1000 行;通道按「插件 id / 通道名」唯一。
+4. 工作区:文件读写规范化路径后必须仍在项目根内;`config(project)` 直接读写 `<项目>/.gostudio/.gostudio-project.json` 的 JSON 树,点路径取值与设值,`save()` 原子写回。
+5. 进程:每次 `start` 都登记到 `plugin_process_registry`,退出后自动移除;`stop_all_of(plugin_id)` 停掉该插件全部会话。`run` 的默认超时 0(不限)。
+6. 任务:`tasks.start` 登记到 `editor_task_store`,`stop` 协程取消与 `finish` 都会让任务离开列表;`stop_all_of*` 先调用插件给的 `stop`,10 秒后仍未结束则强制移除并取消。任务句柄的 `log` / `error` 写入输出区(经 `plugin_output_channels` 的 `tasks` 通道,带插件名前缀)。
+7. 终端:`open` 用 `terminal_activity` 现有的「多页签运行」方式(若当前只支持单命令,就扩展为列表,保持原有调用不变)。
+8. 工具链:`states` 来自 `toolchain_contributions.installed()` 的探测结果与安装中的状态;`ensureInstalled` 未安装时用现有 `install_progress_dialog` 的后台任务机制执行 `toolchain_installer.install`,等待完成后返回结果。
+9. 界面服务:新建 `foreground_activity_tracker`(用 `Application.registerActivityLifecycleCallbacks` 记录当前前台 Activity,在 `plugin_host.init` 里注册)。`toast` / `confirm` / `prompt` / `choose` / `withProgress` 显示在当前前台 Activity 上(没有前台 Activity 时 `confirm` 返回 false、`prompt` / `choose` 返回 null、`withProgress` 仍然执行);弹窗、选择列表用 Material3 / 现有组件,不手搓。导航类方法转给 `plugin_ui_navigator_holder.navigator`(为空时返回 null 并记日志);`saveToDownloads` 写入公共「下载」目录(Android 10 及以上用 `MediaStore`,否则直接写文件);`installApk` 经清单里已有的 FileProvider(`${applicationId}.file_provider`)发起安装;`share` 发系统分享意图。
+10. 事件总线:`publish` 转给运行时的 `dispatch`;运行时未初始化时直接返回。
+
+**验收:**
+- 存储:并发 8 线程各写 25 个键全部落盘;文件损坏时写入被放弃、文件保持原样。
+- 设置:默认值、设值持久化、非法键抛异常、`scope = project` 的键未指定项目时抛异常、`changes` 发射。
+- 工作区:`..` 逃逸被拒;`config` 点路径读写并落盘。
+- 输出通道:超过 1000 行只保留最后 1000 行;通道唯一。
+- 任务:登记与移除;`stop_all_of_plugin` 触发插件的 `stop`;超时强制移除。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.plugins.host.*'` 通过。
+
+---
+
+### Task 4: 宿主引导
+
+**目标**:把运行时接进 App:启停即生效、安装来源与出错记录、内置代码插件释放、崩溃归属接线、插件上下文的创建。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_host.kt`、`plugin_context_factory_impl.kt`、`builtin_code_plugins.kt`
+- Modify: `app/src/main/kotlin/com/jmwl/gostudio/plugins/plugin_manager.kt`、`plugin_manifest.kt`、`gostudio_application.kt`、`app/src/main/kotlin/com/jmwl/gostudio/activity/crash/crash_activity.kt`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/plugin_manager_v2_test.kt`、`builtin_code_plugins_test.kt`
+
+**Interfaces:**
+- Consumes:Task 1 的 `plugin_runtime` 与注册表;Task 2 的 `toolchain_contributions`;Task 3 的全部服务。
+- Produces:
+  ```kotlin
+  // com.jmwl.gostudio.plugins.host
+  object plugin_host {
+      val runtime: plugin_runtime
+      fun init(context: Context)
+      fun sync()
+  }
+  // com.jmwl.gostudio.plugins
+  enum class plugin_install_source { BUILTIN, MARKET, LOCAL }
+  data class plugin_broken_record(val reason: String, val at: Long, val version: String)
+  // plugin_manager 新增:
+  fun set_source(id: String, source: plugin_install_source)
+  fun source_of(id: String): plugin_install_source
+  fun record_broken(id: String, reason: String)
+  fun clear_broken(id: String)
+  fun broken_of(id: String): plugin_broken_record?
+  fun enabled_code_plugins(): List<plugin_source>
+  fun install_reject_reasons(manifest_json: String, dir: File): List<String>
+  // com.jmwl.gostudio.plugins.host
+  object builtin_code_plugins { fun release(context: Context) }
+  ```
+
+**实现要求:**
+1. `plugin_host.init`:创建运行时(数据目录、缓存目录、上下文工厂、事件回调),调用 `builtin_code_plugins.release`,然后 `sync()`。`sync()` = `runtime.sync(plugin_manager.enabled_code_plugins())`。
+2. 上下文工厂:每个插件创建一个 `PluginContext` 实现,把 Task 3 的服务接上(存储目录 `<data_dir>/<id>`);插件作用域 = `CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))`。
+3. `plugin_manager`:
+   - 安装(ZIP、目录、市场三条路径都走 `install` / `install_from_directory`)在现有校验之后增加设计 §3.5:对代码插件调用 `install_reject_reasons`(清单解析 + 引用完整性 + `code.jar` 存在且含 `classes*.dex` + `api` 不超过 `PluginApi.LEVEL`)。
+   - `set_enabled(true)` 先 `sync()`,`set_enabled(false)` / `uninstall` 先 `runtime.unload(id)`、`plugin_process_registry.stop_all_of(id)`、`editor_task_store.stop_all_of(id)`,再 `sync()`。卸载同时删除数据目录与出错记录。
+   - 来源:市场安装成功后 `set_source(id, MARKET)` 并自动启用;本地导入 `set_source(id, LOCAL)`;内置为 `BUILTIN`。来源与出错记录写 `plugins/state.json`,原子写入。
+   - 启动时发现 `api` 超过宿主等级的代码插件,状态显示为不兼容、开关不可用。
+4. `builtin_code_plugins.release`:遍历 `assets/plugins-code/*.zip`,文件名即插件 id;内置标记记录版本;版本不同就解压覆盖安装目录(数据目录不动),保证其启用。
+5. `gostudio_application.onCreate`:在 `plugin_manager` 初始化与内置数据包释放之后调用 `plugin_host.init(this)`;`setup_uncaught_exception_handler` 的处理器第一步调用 `plugin_host.runtime.on_uncaught(error)`,把返回的插件 id 传给崩溃页(`crash_activity` 在堆栈上方显示一行「可能由插件「X」引起,已自动停用」)。App 启动末尾发布 `app.started`。
+6. `toolchain_contributions.set_provider { plugin_host.runtime.registry.toolchains.value }`。
+7. `plugin_host` 未初始化时任何调用都安全返回(供单元测试与预览)。
+
+**验收:**
+- `install_reject_reasons`:合法代码插件返回空;缺 `code.jar`、`api` 过高、引用不存在的命令各返回一条原因;老数据包清单返回空。
+- 内置代码插件:首次释放后目录存在且启用;同版本不重复释放;版本升高后覆盖且数据目录保留。
+- 出错记录:`record_broken` 后 `broken_of` 能读回、`clear_broken` 清除;`state.json` 损坏时按空处理。
+- 启用 / 停用 / 卸载后运行时里的贡献与状态随之变化(用运行时的测试夹具插件验证)。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 全量通过。
+
+---
+### Task 5: 界面容器与插件管理界面
+
+**目标**:实现 `plugin_ui_navigator`(五种界面容器、网页预览、打开文件、悬浮窗),重做插件列表页、详情页、日志页,新增市场详情页与开发者入口,安装即启用。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/main_plugin_navigator.kt`、`plugin_view_host.kt`、`plugin_view_transfers.kt`、`plugin_card_model.kt`、`builtin_web_view.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/activity/plugin_screen_activity.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/plugin_detail_screen.kt`、`plugin_log_screen.kt`、`plugin_market_detail_screen.kt`、`plugin_page_screen.kt`、`ui/dialogs/main/plugin_more_menu.kt`
+- Modify: `ui/screens/main/plugins_screen.kt`、`plugin_market_screen.kt`、`main_navigation.kt`、`plugins/plugin_marketplace.kt`、`app/src/main/AndroidManifest.xml`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model_test.kt`、`plugin_view_transfers_test.kt`
+
+**Interfaces:**
+- Consumes:Task 3 的 `plugin_ui_navigator`、`plugin_ui_navigator_holder`、`plugin_output_channels`、`plugin_settings_service`;Task 4 的 `plugin_host`、`plugin_manager` 新增方法;运行时的 `registry` / `states` / `resolve_view`。
+- Produces(包 `com.jmwl.gostudio.plugins.host`):
+  ```kotlin
+  object main_plugin_navigator : plugin_ui_navigator {
+      fun bind(nav_controller: NavController, scope: CoroutineScope)
+      fun unbind()
+  }
+  @Composable fun plugin_view_host(owner: String, view_id: String, scope: UiScope, on_unavailable: () -> Unit)
+  object plugin_view_transfers {
+      fun put(value: Any?): String
+      fun take(token: String): Any?
+      fun await_result(token: String): CompletableDeferred<Any?>
+      fun complete_result(token: String, result: Any?)
+  }
+  data class plugin_card_model(
+      val id: String, val name: String, val version: String, val author: String, val description: String,
+      val source: plugin_install_source, val enabled: Boolean, val broken: plugin_broken_record?,
+      val incompatible: Boolean, val contributions: Map<String, Int>
+  )
+  object plugin_card_models { fun all(): List<plugin_card_model> }
+  ```
+
+**实现要求:**
+1. 界面依据 UX §3–§5、§8、§10、§11 与设计稿 `docs/design/plugins/`。开工先加载 `ui-conventions` 技能。
+2. 容器(设计 §3.4、UX §7):`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(清单里登记,主题与编辑器一致),内容是 `plugin_view_host`,带返回按钮和标题;`editor.panel` / `editor.output` 两种容器在 Task 6 接线,本任务的 `plugin_view_host` 是共用的渲染入口。`UiScope.activity` 只在 `screen` 里非空。
+3. `plugin_view_host`:先显示加载态,`resolve_view` 成功后渲染;插件没有登记这个视图时显示一行「该插件没有提供此界面」并调用 `on_unavailable`;组合期间抛出的异常不用接(交给崩溃归属)。视图从注册表里消失时(插件被停用或出错),所在容器自动关闭:弹层关闭、整页返回、全屏界面结束。
+4. 参数与返回值经 `plugin_view_transfers` 传递(路由和 Intent 只带 token)。`open_screen` 在 Activity 关闭时拿到 `UiScope.close(result)` 的值。
+5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView),`open_web` 打开它。只在 https 或 localhost 地址下放行明文流量以外的限制不做额外处理(清单已允许明文)。
+6. 悬浮窗:`show_floating` 用 `runtime/floating_window_manager.kt` 显示 `plugin_view_host`;没有悬浮窗权限时用前台 Activity 引导授权,拿不到就返回已关闭的句柄。
+7. 打开文件:`open_file(file, symbol)` 沿用编辑器现有的「打开文件并定位」方式(在编辑器里查找现成入口);没有打开中的编辑器时用当前项目打开它。
+8. `main_plugin_navigator` 在 `main_navigation` 进入时 `bind`、离开时 `unbind`,并在 `plugin_host.init` 里赋给 `plugin_ui_navigator_holder.navigator`。
+9. 插件列表页(UX §3):六种状态卡片;顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入、查看插件日志、重新加载全部插件;空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」。
+10. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**、按类型分组的功能清单、设置区(渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载)。「重新启用」= 清除出错记录 + 启用。
+11. 日志页(路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自该插件的输出通道与 logger 文件里标签为 `plugin/<id>` 的行。
+12. 市场(UX §5):`plugin_marketplace` 解析 `kind` 与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载经 `install_progress_dialog`。
+13. `plugin_card_models.all()` 汇总 `plugin_manager.all()`、`source_of`、`broken_of` 与运行时状态;`contributions` 是各类贡献的数量(键用中文名:命令、界面、工具、项目模板、语言、工具链、设置项、AI 技能)。
+
+**验收:**
+- `plugin_view_transfers`:存取一次后清空;结果等待能被完成;未知 token 取不到值。
+- `plugin_card_model`:六种状态(启用、停用、出错、不兼容、内置、本地导入)的判定;贡献数量统计正确。
+- 编译通过;现有全部单元测试通过;人工按设计稿对照四个页面(自查后写进报告)。
+
+---
+
+### Task 6: 编辑器扩展接线
+
+**目标**:编辑器的菜单、工具栏、文件树长按菜单、运行按钮旁的动作列表改为从注册表渲染;接上侧边栏页签与输出区页签两种容器;工具弹窗通用化;输出通道显示;发布编辑器事件。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_editor_commands.kt`、`editor_action_dispatcher.kt`、`editor_plugin_events.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/editor/editor_plugin_menus.kt`、`editor_plugin_views.kt`
+- Modify: `ui/screens/editor/editor_chrome.kt`、`editor_screen.kt`、`editor_sidebar.kt`、`editor_output_panel.kt`、`activity/editor_activity.kt`、`ui/dialogs/editor/editor_tool_dialog.kt`、`modules/project-file-tree/src/main/kotlin/com/jmwl/gostudio/ui/dialogs/editor/editor_file_tree_dialogs.kt`(及调用它的地方)、`plugins/plugin_manager.kt`(工具弹窗状态文件)
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/editor_action_dispatcher_test.kt`、`ui/dialogs/editor/tool_dialog_state_test.kt`
+
+**Interfaces:**
+- Consumes:Task 5 的 `plugin_view_host`、`main_plugin_navigator`;Task 3 的 `editor_task_store`、`plugin_output_channels`、`plugin_event_bus`;运行时的 `registry` / `invoke` / `invoke_tool`。
+- Produces(包 `com.jmwl.gostudio.plugins.host`):
+  ```kotlin
+  object editor_action_dispatcher {
+      fun attach(host: suspend (String, CommandArgs) -> Unit)
+      fun detach()
+      suspend fun run(key: String, args: CommandArgs)
+  }
+  object builtin_editor_commands { fun register() }
+  object editor_plugin_events {
+      fun project_opened(project: ProjectHandle)
+      fun project_closed(project: ProjectHandle)
+      fun file_saved(project: ProjectHandle, file: String)
+      fun files_changed(project: ProjectHandle, files: List<String>)
+      fun file_opened(project: ProjectHandle, file: String)
+      fun file_closed(project: ProjectHandle, file: String)
+  }
+  suspend fun run_menu_command(def: command_def, args: CommandArgs)
+  fun tool_dialog_state_file(plugin_id: String, tool_id: String): File
+  ```
+
+**实现要求:**
+1. 内置命令(UX §8、设计 §11):把「更多」菜单里现有的每一项(构建、测试、tidy、打包、生成控件声明、项目配置等,以代码现状为准)和工具栏上依赖条件的按钮登记为 `builtin` 命令 + 菜单,处理函数统一转发到 `editor_action_dispatcher`;`editor_activity` 在创建时 `attach` 自己的实现、销毁时 `detach`。`builtin_editor_commands.register()` 在 `plugin_host.init` 里调用。原有针对 App 界面的菜单项这一步先保持原样(Task 12 删除)。
+2. 菜单渲染统一走一个函数:入参 `location` 与 `menu_context`,出参是待显示的命令列表;点击执行 `run_menu_command`。四个位置都接上:`editor.more`、`editor.toolbar`、`fileTree.context`、`project.actions`。宿主项在前、插件项在后,不加角标。`fileTree.context` 需要给 `editor_file_tree_action_sheet` 增加「追加动作」参数,由 app 层从注册表填入。
+3. 侧边栏页签:把 `editor_sidebar_tool` 枚举驱动的页签改成「内置页签 + 注册表里容器为 `editor.panel` 的视图」(每插件最多 2 个,超出按 `page` 处理),追加在「终端」之后;选中状态用字符串键;内容用 `plugin_view_host`,`UiScope.project` 是当前项目。
+4. 输出区:容器为 `editor.output` 的视图作为新页签追加在最后(每插件最多 2 个)。日志面板里合并显示插件输出通道的行,每行带「插件名 / 通道名」前缀;插件被停用后这些行保留到面板清空。
+5. 运行按钮:当前项目有活动任务时显示停止,点击执行 `editor_task_store.stop_all_of_project`;现有 Go 构建的停止行为不变。
+6. 工具弹窗:标题用工具名;输入框占位文字「输入内容…」;按钮「运行」;按 `tool_def.fields` 渲染选项并把取值(字符串,开关转 `true` / `false`)传给处理函数;结果显示与复制不变;错误显示原因。工具列表 = 数据包工具(现状)+ 注册表工具,都排在「更多」菜单。
+7. 工具弹窗的上次输入与选项改存到独立文件 `plugin_manager` 插件目录下的 `tool-state/<插件id>__<工具id>.json`,不再写 `config.json`;首次读取时兼容 `config.json` 里的旧值。这是修复「工具弹窗覆盖掉插件存储」的缺陷,数据包工具同样受益。
+8. 事件(UX 无关,设计 §7.4):在 `editor_activity` 对应位置调用 `editor_plugin_events`,内部经 `plugin_event_bus.publish` 发出;`files.changed` 用现有文件监听的防抖结果。
+9. 编辑器里的菜单上下文:`project_kind` 来自当前项目的类型(Task 7 之前先传项目配置里的 `template`),`file` 是当前文件或被长按的文件。
+
+**验收:**
+- `editor_action_dispatcher`:attach 后 run 能到达宿主;detach 后 run 不抛异常。
+- 工具状态文件:读写互不干扰;旧 `config.json` 的值能读出一次且不再写回 `config.json`。
+- 编译通过;现有全部单元测试通过。
+
+---
+
+### Task 7: 项目模板与项目类型
+
+**目标**:新建项目弹窗与创建流程改为注册表驱动;项目类型决定运行按钮与动作列表;内置模板与默认 `go` 类型以 `builtin` 登记。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/project/project_template_engine.kt`、`project_kind_resolver.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_project_contributions.kt`
+- Modify: `project/project_manager.kt`、`ui/dialogs/main/new_project_dialog.kt`、`ui/screens/main/main_navigation.kt` 与 `main_activity.kt`(创建项目的调用链)、`ui/screens/editor/editor_chrome.kt`、`activity/editor_activity.kt`、`ui/screens/main/main_screen.kt`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/project/project_template_engine_test.kt`、`project_kind_resolver_test.kt`
+
+**Interfaces:**
+- Consumes:运行时的 `registry.project_templates` / `project_kinds` / `invoke`;Task 2 的 `guest_process_runner`;Task 6 的 `run_menu_command`。
+- Produces(包 `com.jmwl.gostudio.project`):
+  ```kotlin
+  data class template_render_result(val created_files: Int, val after_create_ok: Boolean, val message: String? = null)
+  object project_template_engine {
+      fun render_values(project_name: String, def: project_template_def, field_values: Map<String, String>): Map<String, String>
+      suspend fun create(project_dir: File, def: project_template_def, values: Map<String, String>,
+                         factory: (suspend (File, Map<String, String>) -> Unit)?, log: (String) -> Unit): template_render_result
+      fun validate_fields(def: project_template_def, values: Map<String, String>): Map<String, String>
+  }
+  object project_kind_resolver { fun resolve(project_dir: File, config_template: String?): project_kind_def }
+  ```
+  包 `com.jmwl.gostudio.plugins.host`:`object builtin_project_contributions { fun register() }`。
+
+**实现要求:**
+1. 拷目录:整目录拷贝到项目根;文件名和 1MB 以内的 UTF-8 文本文件内容里替换占位符 `{{projectName}}` 与各字段 id 的 `{{<id>}}`;二进制文件原样拷贝。
+2. `after_create` 命令在项目根依次执行(环境含全部已安装工具链);任一失败则 `after_create_ok = false` 并带原因,项目保留。
+3. 字段校验:`required` 非空、`pattern` 匹配、`select` 的值在选项内;返回「字段 id → 原因」。
+4. 内置贡献:hello、cli、database、gin、gorm 五个模板用现有生成函数登记(生成内容逐字不变,含 `go.mod`);`http`、`http-request`、`webapi` 这三个代码里有、弹窗里没有的模板同样登记但标为不显示(给 `project_template_def` 的内置登记加一个 `hidden` 参数,不出现在弹窗、仍能被 `projectKinds.template` 引用);默认类型 `go`(无动作)。
+5. `project_manager.create_project`:不再按 `template_id` 分支,改为查注册表 → 内置 factory 或目录模板 → 写项目配置(`template` = 模板 id,`app` 段为空)。App 界面模板这一步先保持现状(Task 11、Task 12 迁移):在注册表里临时登记一个指向现有生成函数的内置模板,保证弹窗与创建流程统一走注册表。
+6. 新建项目弹窗(UX §8、设计稿 `new-project-dialog.html`):模板网格全部来自注册表(隐藏的除外),插件模板排在内置之后;第二步按 `fields` 渲染(文本、单选 chips、开关;单选超过 6 项用底部弹层选择);校验不通过不能创建;选了插件模板时在「已选择模板」下方显示一行「由插件 xx 提供」。
+7. 项目类型判定按设计 §3.4 的顺序。
+8. 运行按钮与动作列表(设计 §7.1、UX 相关部分):类型有 `run` 则点击执行该命令,否则保持现状;类型声明了其他动作或 `project.actions` 有菜单项时,在运行按钮旁显示下拉入口(顺序:run 之外的动作在前、菜单贡献在后),每一项执行对应命令。
+9. 项目列表的图标按项目类型的 `icon` 解析;解析不到用默认图标。
+10. 编辑器里菜单上下文的 `project_kind` 改为取 `project_kind_resolver` 判定出的类型 id(Task 6 里临时传的 `template` 换掉)。
+
+**验收:**
+- `project_template_engine_test`:占位符出现在文件名与内容里都会被替换;二进制文件不被改动;`after_create` 失败时结果带原因。
+- `project_kind_resolver_test`:`template` 命中优先于标记文件;只有标记文件全部存在才命中;都不命中返回 `go`。
+- 五个内置模板创建出的项目文件与改造前逐字一致(用现有生成函数的输出直接比对)。
+- 编译通过;现有全部单元测试通过。
+
+---
+
+### Task 8: 语言支持
+
+**目标**:语法高亮、注释符、语言服务改为由注册表驱动;Go 语言以 `builtin` 登记;插件可以带语法文件与语言服务。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/language_registry_host.kt`、`builtin_language_contributions.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/lsp/guest_language_server.kt`(通用语言服务定义与连接)
+- Modify: `gostudio_application.kt`(`get_language_scope_name`、`init_textmate`)、`activity/editor_activity.kt`(`apply_textmate_language` 与语言服务装配)、`editor_path_helpers.kt`(`is_go_file` 的各处使用)、`modules/editor-core` 的注释符辅助
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/language_registry_host_test.kt`
+
+**Interfaces:**
+- Consumes:运行时的 `registry.languages`(含 `language_def`、`lsp_spec`)。
+- Produces(包 `com.jmwl.gostudio.plugins.host`):
+  ```kotlin
+  object language_registry_host {
+      fun install_all()
+      fun language_for(file_name: String): language_def?
+      fun scope_name_for(file_name: String): String?
+      fun line_comment_for(file_name: String): String?
+      fun block_comment_for(file_name: String): List<String>?
+  }
+  object builtin_language_contributions { fun register() }
+  ```
+  `language_def` 的内置登记允许附带一个可选的 `lsp_project_factory`,用于提供带额外能力的语言服务装配(Go 用它接现有的 gopls 装配);插件语言用通用装配。需要因此在 `modules/plugin-runtime` 的 `language_def` 末尾加一个带默认值的字段 `val lsp_project_factory: ((lsp_host) -> lsp_project_handle)? = null`(新增字段带默认值,并更新接口快照)。`lsp_host` 提供项目根路径、当前文件、编辑器视图接入所需的宿主对象;`lsp_project_handle` 提供 `attach(file: String)`、`dispose()` 与诊断列表读取。
+
+**实现要求:**
+1. 语言匹配(设计 §7.2):先 `file_names` 精确匹配,再 `extensions` 小写匹配;都不命中返回 null,编辑器按纯文本处理(不再默认当成 Go)。
+2. 语法文件:向 TextMate 的 `FileProviderRegistry` 登记一个按插件目录解析文件的 `FileResolver`;语言登记时加载 `grammar`(可带 `configuration`);语言被撤下时其 scope 不再返回(已打开的文件在重开后变为纯文本)。
+3. 注释符:切换行注释、块注释按 `line_comment_for` / `block_comment_for` 取;没有的语言不提供切换。
+4. 通用语言服务:用 `sora-editor-lsp` 现有的 `CustomLanguageServerDefinition` 与 `StreamConnectionProvider`,按 `lsp_spec` 在容器内启动命令(环境含全部已安装工具链),每种语言一个连接,编辑器打开该语言的文件时接入、关闭时按现有方式释放。`requires_toolchain` 未安装时不启动。现有「补全 / 悬浮 / 格式化」等编辑器设置对所有语言服务一样生效。
+5. Go 的登记:语法文件用现有 `textmate` 资产;注释符 `//` 与 `/* */`;语言服务用 `command_provider` 返回现有 gopls 启动命令,并通过 `lsp_project_factory` 接现有的 `gopls_lsp_project`(错误面板、悬浮翻译、跳转定义保持原样)。
+6. 清理特判:决定「这个文件有没有语言支持 / 要不要启动语言服务 / 格式化」的地方改为问 `language_registry_host`;`is_go_file` 只保留给确实只有 Go 才适用的逻辑(例如 go.mod 触发的模块刷新)。
+7. `language_registry_host.install_all()` 在 `plugin_host.init` 里调用,并订阅 `registry.languages` 的变化。
+
+**验收:**
+- `language_registry_host_test`:`file_names` 优先于 `extensions`;扩展名大小写不敏感;未登记的扩展名返回 null;撤下语言后不再命中。
+- 编译通过;现有全部单元测试通过。
+
+---
+### Task 9: 工具链界面与声明式设置
+
+**目标**:工具页的工具链卡片全部来自注册表并支持安装 / 更新 / 卸载;内置工具链以 `builtin` 登记;声明式设置在插件详情、设置页、编辑器设置、项目配置里渲染。
+
+**Files:**
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_toolchain_contributions.kt`、`toolchain_status_store.kt`、`ui/components/plugin_settings_fields.kt`
+- Modify: `ui/screens/main/main_tools_screen.kt`、`main_navigation.kt` 与 `main_navigation_state.kt`、`main_activity.kt`(安装任务的触发方式)、`ui/screens/main/main_settings_screen.kt`、`ui/screens/editor/editor_settings_screen.kt` 及 `editor_settings_options.kt`、编辑器的项目配置弹窗、`plugins/host/plugin_toolchains_service.kt`(Task 3 创建)
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/toolchain_status_store_test.kt`
+
+**Interfaces:**
+- Consumes:运行时的 `registry.toolchains`、`registry.configurations`、`registry.settings_pages`;Task 2 的 `toolchain_installer`;Task 3 的 `plugin_toolchains_service`。
+- Produces(包 `com.jmwl.gostudio.plugins.host`):
+  ```kotlin
+  object builtin_toolchain_contributions { fun register() }
+  object toolchain_status_store {
+      val states: StateFlow<List<toolchain_state>>
+      suspend fun install(id: String, on_log: (String) -> Unit, on_progress: (Int) -> Unit): Boolean
+      suspend fun uninstall(id: String, on_log: (String) -> Unit): Boolean
+      fun refresh()
+  }
+  data class toolchain_state(val id: String, val status: ToolchainStatus, val installed_version: String?)
+  @Composable fun plugin_settings_fields(plugin_id: String, defs: List<configuration_def>, settings: Settings, on_changed: () -> Unit = {})
+  ```
+
+**实现要求:**
+1. 内置工具链登记(UX §9、设计 §7.3):go(`core`)、gopls(`languageServer`)、git(`core`)、gcc 与 garble(`development`),安装与卸载函数调用现有 `toolchain_install_tasks.kt` 里的函数;版本取现有探测逻辑。
+2. 状态:`toolchain_status_store.refresh()` 对注册表里每个工具链调用 `detect`;`install` / `uninstall` 期间状态为 `INSTALLING`,结束后刷新;`plugin_toolchains_service.states` 改为取这里的状态。
+3. 工具页:三个分组保持现有形态,卡片全部来自注册表(按 `category` 分组);每张卡的状态徽章带版本;按钮逻辑按 UX §9(未安装 → 安装;已安装且有更新 → 更新 + 卸载;已安装无更新 → 卸载);安装走现有进度弹窗与可最小化的后台任务;卸载前居中确认,文案说明依赖它的插件会无法运行。现有的「自定义安装」入口保持不变。
+4. 缺工具链时的引导(UX §9):`ensureInstalled` 发现未安装时,先用底部弹层说明「需要 xx」并提供「安装」,用户同意后走进度界面,安装完成返回 true;取消返回 false。
+5. 声明式设置的渲染组件 `plugin_settings_fields`:布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips(超过 6 项用底部弹层)。改动即时保存。
+6. 三处落点:插件详情页里 `scope = plugin` 的设置(Task 5 已做的一版改用本组件);「编辑器设置」页新增「插件」分组,列出已启用插件里 `scope = editor` 的设置项;编辑器的「项目配置」弹窗新增「插件」分组,列出当前项目类型所属插件里 `scope = project` 的设置项(经 `settings.forProject`)。
+7. 「设置」首页:存在带设置或设置页的已启用插件时显示「插件」分组,每个插件一张入口卡,点进插件详情页。
+8. `builtin_toolchain_contributions.register()` 在 `plugin_host.init` 里调用。
+9. 另外两个菜单位位接上渲染(复用 Task 6 的菜单渲染函数,没有上下文):`tools.page` 的命令显示为工具页「插件」分组里的卡片(存在时才显示分组标题);`settings.main` 的命令显示为「设置」首页「插件」分组里的卡片。点击执行对应命令。
+
+**验收:**
+- `toolchain_status_store_test`:探测结果与状态映射;安装中状态;失败后回到未安装。
+- 编译通过;现有全部单元测试通过。
+
+---
+
+### Task 10: 正式版保护
+
+**目标**:正式版打包保留插件依赖的库;发版时自动检查。
+
+**Files:**
+- Modify: `app/proguard-rules.pro`、`.github/workflows/release.yml`
+- Create: `scripts/check_plugin_abi.sh`、`scripts/check_plugin_abi_test.sh`(用构造的映射文件自测)
+- Modify: `README.md`(「插件系统」一节改写)
+
+**Interfaces:**
+- Consumes:设计 §9.2 的保留清单。
+- Produces:`scripts/check_plugin_abi.sh <mapping.txt> [<apk>]`,退出码 0 表示通过。第二个参数可选,给了就对 APK 里的 dex 做类存在性检查(用 Android SDK build-tools 里的 `dexdump`;找不到工具就跳过这部分并打印提示)。
+
+**实现要求:**
+1. 保留规则(原样写入,放在文件末尾,上方用一行 `# ===== 插件 ABI:以下包不得改名、裁剪、内联改签名(改这里必须同步 docs/plugins/compatibility.md)=====` 标出):
+   ```
+   -keep class com.jmwl.gostudio.pluginapi.** { *; }
+   -keep class kotlin.** { *; }
+   -keep class kotlinx.coroutines.** { *; }
+   -keep class !androidx.compose.material.icons.**,androidx.compose.** { *; }
+   -keep class com.google.android.material.** { *; }
+   -keep class androidx.appcompat.** { *; }
+   -keep class androidx.core.** { *; }
+   -keep class androidx.activity.** { *; }
+   -keep class androidx.lifecycle.** { *; }
+   ```
+2. 检查脚本:遍历映射文件里「原名 → 新名」的每一行,原名以保留清单任一包名开头的,新名必须与原名完全相同,且不能是 `R8$$REMOVED$$` 开头;发现违例逐条打印并以 1 退出。APK 检查:解出全部 `classes*.dex`,确认以下类存在且没有混淆后的同名包类:`Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;`、`Lkotlin/jvm/internal/Intrinsics;`、`Landroidx/compose/runtime/Composer;`、`Lcom/google/android/material/button/MaterialButton;`、`Landroidx/appcompat/app/AppCompatActivity;`。
+3. 发版工作流:`assembleRelease` 之后增加一步运行 `bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/*.apk`。
+4. README:说明插件分「数据包插件」和「Kotlin 插件」;Kotlin 插件会在 App 内运行代码、拥有 App 的全部权限;开发文档入口指向 `docs/plugins/`。
+
+**验收:**
+- `scripts/check_plugin_abi_test.sh`:用 master 现有映射文件(改名过的)跑脚本必须失败;用本分支构建出的映射文件必须通过。
+- 本分支 `./gradlew :app:assembleRelease` 成功;脚本对新映射文件与 APK 通过。
+- 记录 release 包体积并写进报告。
+
+---
+
+### Task 11: 「App 界面」插件——迁移代码并产出插件包
+
+**目标**:把 App 界面的全部实现迁到独立模块 `plugins/app-ui`,改成只用插件公开接口,产出可安装的插件 zip。本任务结束时 App 里的旧实现还在、照常可用。
+
+**Files:**
+- Create: `plugins/app-ui/build.gradle.kts`、`plugins/app-ui/plugin/manifest.json`、`plugins/app-ui/src/main/kotlin/com/gostudio/appui/**`、`plugins/app-ui/src/test/kotlin/com/gostudio/appui/**`
+- Create(用 `git mv` 迁移):`plugins/app-ui/plugin-assets/template/**`(原 `app/src/main/assets/templates/app-ui/**`)、`plugins/app-ui/plugin-assets/apkpack/**`(原 `app/src/main/assets/apkpack/**`)
+- Modify: `settings.gradle.kts`(include `:plugins:app-ui`)、`gradle/libs.versions.toml`(缺的别名)
+- Test: 迁移过来的 JVM 单测(布局解析等)+ 新增的清单校验测试
+
+**Interfaces:**
+- Consumes:`modules/plugin-api` 的全部公开类型(compileOnly)。
+- Produces:Gradle 任务 `:plugins:app-ui:buildPluginZip` → `plugins/app-ui/build/plugin-dist/com.gostudio.appui-<版本>.zip`,内含 `manifest.json`、`code.jar`(多 dex)、`assets/`。清单内容按设计 §12.2。
+
+**实现要求:**
+1. 模块只 `compileOnly(project(":modules:plugin-api"))`、compose BOM 下的 runtime / ui / foundation / material3、`kotlinx-coroutines-core`、`com.google.android.material:material`、`androidx.appcompat`、`androidx.core`;其余依赖自己 `implementation` 后打进 dex。**不得依赖 `:app`。**
+2. 迁移范围(设计 §12.3):`runtime/` 包里除 `floating_window_manager.kt` 以外的全部文件,`designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
+3. 适配插件接口,逐项对照:
+   - 进程:`runtime_bridge` 改用 `processes.start(stdin = true)`,从两个行通道读、往 `stdin` 写;停止用 `ProcessHandle.stop()`。
+   - 构建:Go 构建用 `tasks.start`,输出进输出面板,停止按钮可中断。
+   - 运行界面:`runtime_host_activity` 改写为 `runtime` 视图里的界面控制器,在 `screen` 容器里运行;窗口标志、权限申请、Activity 结果、返回键、`startActivity`、关闭,全部经 `UiScope.activity`、`UiScope.close` 完成。
+   - 设计器:`designer` 视图;原 `setResult` 改为 `UiScope.close(result)`;`design` 命令接住结果后调用 `ui.openFile(入口文件, symbol = 事件函数名)`,保持「跳到事件函数」的行为。
+   - 悬浮窗:`floating_window_manager` 不迁;改用 `ui.showFloating`。
+   - 打包与导出:APK 打包、二进制 Manifest 编辑、so 构建支持迁入插件;壳模板、NDK sysroot、默认签名材料从 `plugin.dir` 下的 `assets/apkpack/` 读;生成的 APK 先写到 `plugin.dataDir`,再按用户选择调用 `ui.installApk` 或 `ui.saveToDownloads` / `ui.share`。
+   - 项目配置的 `app` 段:经 `workspace.config(project)` 读写。
+   - 工具链:so 构建需要的 zig 与 NDK sysroot 在清单的 `toolchains` 里声明(sysroot 用 `asset` 方式安装)。
+   - SDK 自动升级:订阅 `project.opened`,比对插件自带模板里的 `sdk_version.txt` 与项目里的副本,逻辑保持。
+   - 项目模板:现有模板字符串与 SDK 目录改成 `plugin-assets/template/` 下的文件 + 占位符,字段 `appName`、`packageName`;生成内容与现在等价。
+4. 入口类 `com.gostudio.appui.app_ui_plugin`:`onLoad` 里登记全部命令、视图与事件订阅。
+5. `buildPluginZip`:release 编译 → 用 Android SDK build-tools 的 `d8`(`--min-api 26 --release`)把 classes.jar 打成 `code.jar`(全部 `classes*.dex`)→ 与清单、`plugin-assets/` 一起压成 zip。构建时校验:清单能被 `modules/plugin-runtime` 的解析器接受(校验代码放在 `plugins/app-ui/buildSrc` 或直接在任务里用 `org.json` 实现);入口类在 dex 里;dex 里没有 `Lkotlin/`、`Lkotlinx/coroutines/`、`Landroidx/compose/`、`Lcom/jmwl/gostudio/pluginapi/` 开头的类。
+6. 不改 App 模块里的任何现有实现(那是 Task 12 的事)。
+
+**验收:**
+- `./gradlew :plugins:app-ui:buildPluginZip` 成功,产出的 zip 结构正确。
+- `unzip -l` 能看到 `manifest.json`、`code.jar`、`assets/`;`code.jar` 内只有 `classes*.dex`。
+- 把清单交给运行时的解析与校验,返回空错误列表。
+- 模块单元测试通过;`:app:compileDebugKotlin` 通过;App 行为没有变化。
+
+---
+
+### Task 12: 「App 界面」插件——接入宿主并移除旧实现
+
+**目标**:插件 zip 在构建期生成并打进 APK,首次启动自动释放并启用;App 里的旧实现全部删除。
+
+**Files:**
+- Create: `plugins/app-ui/build_and_bundle.gradle.kts` 里与 App 资产合并的接线(可写在 `plugins/app-ui/build.gradle.kts` 与 `app/build.gradle.kts`)
+- Modify: `app/build.gradle.kts`(资产目录加上生成的 `plugins-code/`,`merge*Assets` 依赖 `:plugins:app-ui:buildPluginZip`)、`app/src/main/AndroidManifest.xml`、`activity/editor_activity.kt`、`ui/screens/editor/editor_chrome.kt`、`project/project_manager.kt`、`ui/dialogs/main/new_project_dialog.kt`、`ui/screens/main/main_screen.kt`、`plugins/host/builtin_editor_commands.kt`、`builtin_project_contributions.kt`、`.gitignore`
+- Delete: `app/src/main/kotlin/com/jmwl/gostudio/runtime/` 里已迁走的文件、`designer/` 包、`app/src/main/assets/apkpack/`、`app/src/main/assets/templates/app-ui/`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/builtin_code_plugins_test.kt`(扩展用例)
+
+**Interfaces:**
+- Consumes:Task 11 的插件 zip 与 Gradle 任务;Task 4 的 `builtin_code_plugins.release`。
+- Produces:APK 的 `assets/plugins-code/com.gostudio.appui.zip`(构建期生成,不入库)。
+
+**实现要求:**
+1. 资产接线:`:plugins:app-ui:buildPluginZip` 把 zip 输出到 `plugins/app-ui/build/plugin-dist/`;App 的 `android.sourceSets.main.assets` 增加这个生成目录的映射(目标路径 `plugins-code/`),并让资产合并任务依赖它。`plugins/app-ui/build/` 已被忽略,不提交二进制。
+2. 删除 App 里的旧实现:清单里的 `runtime_host_activity` 与 `layout_designer_activity`;`editor_activity` 里 App 界面的运行、打包、设计器启动、SDK 升级、生成控件声明;`project_manager` 里 App 界面的模板字符串与建项目分支;`new_project_dialog` 的 App 界面专属表单;`main_screen` 的 App 界面图标特判;Task 6、Task 7 里为过渡保留的 App 界面内置命令与内置模板登记。
+3. 确认全仓没有残留对已删类的引用;`shell` 模块保持不变(壳模板 APK 的来源)。
+4. 内置代码插件首次释放:版本取自插件清单;旧版本 App 升级上来时,原来由 App 直接提供的 App 界面功能,在新版本里由这个插件提供,用户不需要任何操作。
+5. 释放用例:首次释放、同版本不重复、版本升高覆盖且数据目录保留、zip 损坏时跳过并记日志。
+
+**验收:**
+- `./gradlew :app:assembleDebug` 成功;`unzip -l app/build/outputs/apk/debug/app-debug.apk | grep plugins-code` 能看到插件 zip。
+- 全部单元测试通过。
+- `git grep -n "app-ui" -- app/src/main` 的结果里只剩项目配置模型(`project_app_config`、`template` 取值)这类必须保留的数据层引用,列进报告。
+
+---
+
+### Task 13: SDK 模板、示例插件、开发者文档
+
+**目标**:外部开发者有一套能直接用的模板;官方示例覆盖全部插槽;文档齐全。
+
+**Files:**
+- Create: `modules/plugin-api/export_sdk.gradle.kts`(或写在模块构建脚本里的任务 `exportSdk`)
+- Create: `examples/plugins-kotlin/template/**`(独立 Gradle 工程:`settings.gradle.kts`、`build.gradle.kts`、`gradle/libs.versions.toml`、`libs/plugin-api.jar`、`gradle/wrapper/*`、`plugin/manifest.json`、`src/main/kotlin/.../demo_plugin.kt`、`plugin-assets/`)
+- Create: `examples/plugins-kotlin/demo-everything/**`(基于模板)
+- Create: `docs/plugins/README.md`、`manifest.md`、`extension-points.md`、`services.md`、`threading-and-errors.md`、`compatibility.md`、`publishing.md`、`acceptance.md`
+- Modify: `README.md`(插件一节的任务 10 已改,这里补链接)
+
+**Interfaces:**
+- Consumes:`modules/plugin-api`(导出 jar)。
+- Produces:Gradle 任务 `:modules:plugin-api:exportSdk` 把 `classes.jar` 复制为 `examples/plugins-kotlin/template/libs/plugin-api.jar`;模板工程任务 `buildPlugin`。
+
+**实现要求:**
+1. 模板工程不依赖本仓库的其他模块:`compileOnly(files("libs/plugin-api.jar"))`,Kotlin、Compose、coroutines 的版本在模板自带的 `libs.versions.toml` 里锁定为与宿主相同的值(2.3.10、2025.10.01、1.10.2)。
+2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar` → 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`;构建时做与 Task 11 相同的三项校验(清单合法、入口类在 dex 里、没有把保留清单里的库打进 dex)。
+3. 官方示例 `com.gostudio.demo.everything` 覆盖:命令与全部六个菜单位置;五种视图容器;带选项的工具;带字段与 `afterCreate` 的项目模板;带动作的项目类型;一门语言(自带一个简单的语法文件);一个工具链(用 `script` 配方在容器内装一个示例命令);三种作用域的设置项;设置页;输出通道;事件订阅;键值存储。
+4. 文档用大白话,面向没接触过本项目的开发者:快速开始(环境、模板、构建、导入 App 验证)、清单字段参考(逐字段:类型、是否必填、含义、示例)、每个扩展区域怎么写(附示例代码)、服务参考、线程与出错规则、兼容性(接口等级、保留清单、宿主升级后插件要重编)、发布流程。`acceptance.md` 是这次改动的真机验收清单(给项目作者用)。
+5. 在本机跑通 `demo-everything` 的 `./gradlew buildPlugin`,并确认产出的 zip 能通过运行时的清单校验。
+
+**验收:**
+- `:modules:plugin-api:exportSdk` 生成的 jar 存在。
+- 模板与示例的 `./gradlew buildPlugin` 都成功;两个 zip 结构正确、校验通过。
+- 文档文件齐全,链接有效。
+
+---
+
+### Task 14: 测试补全与整体审查
+
+**目标**:补齐关键用例;对整个分支做代码审查与界面走查;修掉发现的问题;出最终构建结果。
+
+**Files:**
+- Modify/Test: 按审查结论修改;新增或补充 `app/src/test/**`、`modules/*/src/test/**`
+
+**Interfaces:**
+- Consumes:前 13 个任务的全部产出。
+- Produces:测试补全提交、修复提交、`docs/plugins/acceptance.md` 的最终版。
+
+**实现要求:**
+1. 测试补全,至少覆盖:清单解析的边界(空清单、类型错误、数组里有非法项)、`when` 条件组合、懒激活的并发、停用后贡献撤下与界面数据流变化、存储与设置的持久化、项目文件逃逸、模板占位符、项目类型判定、崩溃归属的 lambda 与 cause 链、内置代码插件释放、工具状态文件、卡片状态判定。
+2. 整体代码审查(对照设计文档与 `AGENTS.md` 的硬规则)与界面走查(对照 `docs/design/plugins/` 与 UX 文档;不截图,读组合函数核对)。
+3. 修复:一次派发修完审查结论里的严重和重要问题,再做一次定向复查。
+4. 最终验证并写进报告:`./gradlew :app:testDebugUnitTest`、`:modules:plugin-api:testDebugUnitTest`、`:modules:plugin-runtime:testDebugUnitTest` 全绿;`:app:assembleDebug`、`:app:assembleRelease` 成功;`bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/app-release-unsigned.apk` 通过;release 包体积。
+
+**验收:**
+- 上述命令全部通过,结果与数字写进报告。
+- 审查结论逐条有处理结果(已修 / 遗留并说明原因)。
+
+---

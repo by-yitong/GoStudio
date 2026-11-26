@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="GoStudio 工具页设计稿:统一工具链卡片,插件声明的工具链并入宿主既有分组">
+<title>工具页的工具链卡片 · GoStudio</title>
+<style>
+/* Hallmark · v2.0.0 · gostudio-plugin-mock · mode: app screen · theme: GoStudio Teal (source: app/src/main/kotlin/com/jmwl/gostudio/ui/theme/color.kt dark palette) · genre: modern-minimal */
+/* critique: self-run against Floor; no photo material — UI mock, drawn surfaces are the content */
+/* waive 13 word-count (app screen), waive 44b/12 hero (not a marketing page), waive 9 sentence-case labels (Chinese UI, per host app voice) */
+/* waive 54 group-label: host app grouped-list idiom (main_tools_group_title), not a marketing eyebrow */
+:root{
+  --backdrop:#0e0f11;
+  --paper:#161719;
+  --surface:#232428;
+  --surface-2:#2b2c31;
+  --pressed:#34353b;
+  --ink:#e9e9ec;
+  --ink-2:#a0a1aa;
+  --muted:#6f7079;
+  --accent:#5ccfe6;
+  --on-accent:#0f1a1c;
+  --accent-tint:rgba(92,207,230,.14);
+  --warn:#ffb340;
+  --warn-tint:rgba(255,179,64,.14);
+  --shadow-1:0 1px 2px rgba(0,0,0,.35),0 4px 16px rgba(0,0,0,.22);
+  --r-card:12px;
+  --r-ctl:8px;
+  --r-chip:6px;
+  --font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--backdrop);color:var(--ink);font-family:var(--font-ui);font-size:14px;line-height:1.5}
+.stage{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:40px 24px;box-sizing:border-box}
+.caption{margin:0;color:var(--ink-2);font-size:13px}
+.screen{width:390px;max-width:100%;background:var(--paper);border-radius:24px;box-shadow:var(--shadow-1);overflow-x:clip;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:8px;padding:16px 16px 12px}
+.topbar h1{margin:0;font-size:17px;font-weight:600;flex:1;min-width:0;overflow-wrap:break-word;text-wrap:balance}
+.icon-btn{width:36px;height:36px;flex:none;border:none;border-radius:50%;background:transparent;color:var(--ink-2);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.body{padding:4px 16px 28px;display:flex;flex-direction:column;gap:12px}
+.group-label{margin:12px 0 2px;padding:0 4px;font-size:12px;font-weight:500;color:var(--accent)}
+.card{background:var(--surface);
+  color:var(--ink);border-radius:var(--r-card);box-shadow:var(--shadow-1);padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.card-head{display:flex;align-items:center;gap:12px}
+.icon-box{width:30px;height:30px;flex:none;border-radius:var(--r-ctl);background:var(--accent-tint);color:var(--accent);display:flex;align-items:center;justify-content:center}
+.title-block{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.title-row h2{margin:0;font-size:14px;font-weight:600;overflow-wrap:break-word;min-width:0;text-wrap:balance}
+.badge{font-size:10px;padding:4px 8px;border-radius:var(--r-chip);font-weight:500}
+.badge.ok{color:var(--accent);background:var(--accent-tint)}
+.badge.no{color:var(--ink-2);background:var(--surface-2)}
+.badge.up{color:var(--warn);background:var(--warn-tint)}
+.card-desc{margin:0;font-size:11px;line-height:1.5;color:var(--ink-2);overflow-wrap:break-word}
+.card-src{margin:0;font-size:11px;color:var(--muted)}
+.card-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px}
+.btn{height:34px;border:none;border-radius:var(--r-ctl);font:inherit;font-size:12px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:0 16px}
+.btn-primary{background:var(--accent);color:var(--on-accent)}
+.btn:active{opacity:.85}
+button[disabled]{opacity:.4;cursor:not-allowed}
+.btn-text{background:none;color:var(--ink-2);padding:8px 12px}
+button:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+@media (prefers-reduced-motion: reduce){*{transition-duration:.01ms!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main class="stage">
+  <p class="caption">工具页:宿主工具链在前,插件声明的工具链并入对应分组</p>
+  <section class="screen" aria-label="开发工具页">
+    <header class="topbar">
+      <button class="icon-btn" type="button" aria-label="返回">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      </button>
+      <h1>开发工具</h1>
+    </header>
+    <div class="body">
+      <p class="group-label">核心组件</p>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>Go 工具链</h2><span class="badge ok">已安装 · 1.22</span></div>
+            <p class="card-desc">Go 编译器、gopls 与 git,一键安装全部</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-text" type="button">卸载</button>
+        </div>
+      </article>
+
+      <p class="group-label">语言服务器</p>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>gopls</h2><span class="badge ok">已安装</span></div>
+            <p class="card-desc">Go 语言服务器:补全、诊断、跳转、格式化</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-text" type="button">卸载</button>
+        </div>
+      </article>
+
+      <p class="group-label">开发工具</p>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6M18 9a9 9 0 0 1-9 9"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>git</h2><span class="badge up">可更新</span></div>
+            <p class="card-desc">版本控制,go get 与依赖拉取所需</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-text" type="button">卸载</button>
+          <button class="btn btn-primary" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+            更新
+          </button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>garble</h2><span class="badge no">未安装</span></div>
+            <p class="card-desc">Go 代码混淆工具</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-primary" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+            安装
+          </button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L15 12l-3-3 2.7-2.7z"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>gcc(cgo 编译器)</h2><span class="badge no">未安装</span></div>
+            <p class="card-desc">编译调用 C 库的项目时安装</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-primary" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+            安装
+          </button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="icon-box" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg></span>
+          <div class="title-block">
+            <div class="title-row"><h2>Node.js</h2><span class="badge ok">已安装 · 20.11</span></div>
+            <p class="card-desc">JavaScript 运行环境,前端项目构建与预览所需</p>
+            <p class="card-src">由插件 Web 开发套件 提供</p>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-text" type="button">卸载</button>
+        </div>
+      </article>
+    </div>
+  </section>
+</main>
+</body>
+</html>

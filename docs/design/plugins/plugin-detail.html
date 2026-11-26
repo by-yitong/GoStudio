@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="GoStudio 插件详情页设计稿:权限声明置顶、功能清单、自动渲染的设置区与启停卸载操作">
+<title>插件详情页 · GoStudio</title>
+<style>
+/* Hallmark · v2.0.0 · gostudio-plugin-mock · mode: app screen · theme: GoStudio Teal (source: app/src/main/kotlin/com/jmwl/gostudio/ui/theme/color.kt dark palette) · genre: modern-minimal */
+/* critique: self-run against Floor; no photo material — UI mock, drawn surfaces are the content */
+/* waive 13 word-count (app screen), waive 44b/12 hero (not a marketing page), waive 9 sentence-case labels (Chinese UI, per host app voice) */
+/* waive 54 group-label: host app grouped-list idiom (capability groups mirror plugin detail dialog), not a marketing eyebrow */
+:root{
+  --backdrop:#0e0f11;
+  --paper:#161719;
+  --surface:#232428;
+  --surface-2:#2b2c31;
+  --pressed:#34353b;
+  --ink:#e9e9ec;
+  --ink-2:#a0a1aa;
+  --muted:#6f7079;
+  --accent:#5ccfe6;
+  --on-accent:#0f1a1c;
+  --accent-tint:rgba(92,207,230,.14);
+  --danger:#ff6b63;
+  --danger-tint:rgba(255,107,99,.14);
+  --warn:#ffb340;
+  --warn-tint:rgba(255,179,64,.14);
+  --shadow-1:0 1px 2px rgba(0,0,0,.35),0 4px 16px rgba(0,0,0,.22);
+  --r-card:12px;
+  --r-ctl:8px;
+  --r-chip:6px;
+  --r-pill:999px;
+  --font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--backdrop);color:var(--ink);font-family:var(--font-ui);font-size:14px;line-height:1.5}
+.stage{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:40px 24px;box-sizing:border-box}
+.caption{margin:0;color:var(--ink-2);font-size:13px}
+.screen{width:390px;max-width:100%;background:var(--paper);border-radius:24px;box-shadow:var(--shadow-1);overflow-x:clip;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:8px;padding:16px 16px 12px}
+.topbar h1{margin:0;font-size:17px;font-weight:600;flex:1;min-width:0;overflow-wrap:break-word;text-wrap:balance}
+.icon-btn{width:36px;height:36px;flex:none;border:none;border-radius:50%;background:transparent;color:var(--ink-2);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.body{padding:0 16px;display:flex;flex-direction:column;gap:20px}
+.head-block{display:flex;gap:12px;align-items:flex-start;padding-top:4px}
+.icon-box{width:52px;height:52px;flex:none;border-radius:12px;background:var(--accent-tint);display:flex;align-items:center;justify-content:center;color:var(--accent)}
+.head-block h2{margin:0 0 4px;font-size:18px;font-weight:600;overflow-wrap:break-word;min-width:0;text-wrap:balance}
+.meta-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.meta{font-size:11px;color:var(--ink-2);font-family:var(--font-mono)}
+.badge{font-size:10px;padding:2px 8px;border-radius:var(--r-chip);color:var(--ink-2);background:var(--surface-2)}
+.badge.third{color:var(--accent);background:var(--accent-tint)}
+.desc{margin:0;font-size:13px;color:var(--ink-2)}
+.perm-card{background:var(--danger-tint);border-radius:var(--r-card);padding:12px 16px;display:flex;gap:12px}
+.perm-card svg{flex:none;margin-top:2px;color:var(--danger)}
+.perm-card h3{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--danger)}
+.perm-card p{margin:0;font-size:12px;line-height:1.55;color:var(--ink)}
+.group{display:flex;flex-direction:column;gap:8px}
+.group-label{margin:0;padding:0 4px;font-size:12px;font-weight:500;color:var(--ink-2)}
+.cap-row{display:flex;align-items:center;gap:12px;padding:4px}
+.cap-row .cap-text{flex:1;min-width:0;overflow-wrap:break-word}
+.cap-row h4{margin:0;font-size:14px;font-weight:500;color:var(--ink)}
+.cap-row p{margin:0;font-size:11px;color:var(--ink-2)}
+.badge.ok{color:var(--accent);background:var(--accent-tint)}
+.badge.miss{color:var(--ink-2);background:var(--surface-2)}
+.setting-row{display:flex;align-items:center;gap:12px;padding:8px 4px}
+.setting-row span{flex:1;min-width:0;font-size:14px;color:var(--ink);overflow-wrap:break-word}
+.switch{width:44px;height:26px;flex:none;border:none;padding:2px;border-radius:var(--r-pill);background:var(--surface-2);cursor:pointer;display:flex;align-items:center}
+.switch .thumb{width:22px;height:22px;border-radius:50%;background:var(--ink-2);transition:transform .18s ease,background-color .18s ease}
+.switch[aria-checked="true"]{background:var(--accent)}
+.switch[aria-checked="true"] .thumb{background:var(--on-accent);transform:translateX(18px)}
+.action-bar{display:flex;flex-direction:column;gap:12px;padding:20px 16px 28px}
+.btn-primary{height:44px;border:none;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.btn-primary:active{background:var(--pressed)}
+.btn-row{display:flex;justify-content:center;gap:24px}
+.btn-text{background:none;border:none;padding:8px 4px;font:inherit;font-size:13px;color:var(--ink-2);border-radius:var(--r-ctl);cursor:pointer}
+.btn-text:active,.switch:active{opacity:.8}
+.btn-text.danger{color:var(--danger)}
+button:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+button[disabled]{opacity:.4;cursor:not-allowed}
+@media (prefers-reduced-motion: reduce){*{transition-duration:.01ms!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main class="stage">
+  <p class="caption">插件详情页(子页面),权限声明置顶(深色)</p>
+  <section class="screen" aria-label="插件详情页">
+    <header class="topbar">
+      <button class="icon-btn" type="button" aria-label="返回">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      </button>
+      <h1>插件详情</h1>
+    </header>
+    <div class="body">
+      <div class="head-block">
+        <span class="icon-box" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        </span>
+        <div style="min-width:0">
+          <h2>Web 开发套件</h2>
+          <div class="meta-row"><span class="meta">v1.4.2</span><span class="badge third">第三方</span><span class="meta">gs-contrib</span></div>
+        </div>
+      </div>
+
+      <p class="desc">提供 React 网站项目模板、全屏网页预览与 Node.js 运行环境,让 GoStudio 直接开发前端项目。</p>
+
+      <div class="perm-card">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
+        <div>
+          <h3>权限声明</h3>
+          <p>此插件在 App 内运行,拥有 App 的全部权限:读写项目文件、访问网络、执行命令。仅安装可信来源的插件。</p>
+        </div>
+      </div>
+
+      <div class="group">
+        <p class="group-label">界面</p>
+        <div class="cap-row">
+          <div class="cap-text"><h4>网页预览</h4><p>全屏页面,从「更多」菜单打开</p></div>
+        </div>
+        <div class="cap-row">
+          <div class="cap-text"><h4>NPM 脚本</h4><p>编辑器输出区页签</p></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <p class="group-label">项目模板</p>
+        <div class="cap-row">
+          <div class="cap-text"><h4>React 网站</h4><p>框架可选 React、Vue、Svelte</p></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <p class="group-label">工具链</p>
+        <div class="cap-row">
+          <div class="cap-text"><h4>Node.js</h4><p>JavaScript 运行环境</p></div>
+          <span class="badge ok">已安装</span>
+        </div>
+      </div>
+
+      <div class="group">
+        <p class="group-label">设置</p>
+        <div class="setting-row">
+          <span>创建项目时自动安装依赖</span>
+          <button class="switch" role="switch" aria-checked="true" aria-label="创建项目时自动安装依赖"><span class="thumb"></span></button>
+        </div>
+        <div class="setting-row">
+          <span>预览自动刷新</span>
+          <button class="switch" role="switch" aria-checked="false" aria-label="预览自动刷新"><span class="thumb"></span></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="action-bar">
+      <button class="btn-primary" type="button">停用</button>
+      <div class="btn-row">
+        <button class="btn-text" type="button">重新加载</button>
+        <button class="btn-text danger" type="button">卸载</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+document.querySelectorAll('.switch').forEach(function(s){
+  s.addEventListener('click',function(){
+    s.setAttribute('aria-checked', s.getAttribute('aria-checked')==='true' ? 'false' : 'true');
+  });
+});
+</script>
+</body>
+</html>
