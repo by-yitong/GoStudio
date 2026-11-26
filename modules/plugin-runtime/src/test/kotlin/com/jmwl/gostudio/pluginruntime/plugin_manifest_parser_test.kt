@@ -72,7 +72,10 @@ class plugin_manifest_parser_test {
         assertThat(kind.template).isEqualTo("demo-site")
         assertThat(kind.markers).containsExactly("demo.config.json")
         assertThat(kind.actions).containsExactlyEntriesIn(
-            mapOf("run" to "run", "build" to "build", "preview" to "preview", "pack" to "pack", "design" to "design")
+            mapOf(
+                "run" to "run", "build" to "build", "preview" to "preview",
+                "pack" to "pack", "design" to "design", "futureAction" to "build",
+            )
         )
 
         val language = manifest.languages.single()
@@ -230,6 +233,20 @@ class plugin_manifest_parser_test {
         ).contains("配方类型不认识")
     }
 
+    @Test
+    fun `工具链 env 的值不是字符串时给出带位置的原因`() {
+        assertThat(
+            parse_error(
+                """
+                {
+                  "id": "a", "name": "n", "version": "1.0.0",
+                  "toolchains": [ { "id": "node", "name": "Node", "env": { "NODE_PATH": 3 } } ]
+                }
+                """.trimIndent()
+            )
+        ).contains("toolchains[\"node\"].env[\"NODE_PATH\"] 应为字符串")
+    }
+
     private fun parse_error(json: String): String {
         val error = runCatching { plugin_manifest_parser.parse(json) }.exceptionOrNull()
         assertThat(error).isNotNull()
@@ -285,7 +302,7 @@ class plugin_manifest_parser_test {
             {
               "id": "demo-site", "title": "Demo 站点", "template": "demo-site", "icon": "Web",
               "markers": ["demo.config.json"],
-              "actions": { "run": "run", "build": "build", "preview": "preview", "pack": "pack", "design": "design" }
+              "actions": { "run": "run", "build": "build", "preview": "preview", "pack": "pack", "design": "design", "futureAction": "build" }
             }
           ],
           "languages": [

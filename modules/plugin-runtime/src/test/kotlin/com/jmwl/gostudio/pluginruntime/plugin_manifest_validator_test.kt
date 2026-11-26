@@ -91,6 +91,43 @@ class plugin_manifest_validator_test {
         assertThat(reasons.single()).contains("语义化版本")
     }
 
+    @Test
+    fun `未知的视图 container 返回带位置的原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"views": [ { "id": "dashboard", "title": "看板", "container": "floating" } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("视图「dashboard」的 container「floating」无法识别")
+    }
+
+    @Test
+    fun `actions 里有五个动作之外的键返回带位置的原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"projectKinds": [ { "id": "demo", "title": "Demo", "actions": { "deploy": "build" } } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("项目类型「demo」的 actions 里有无法识别的动作「deploy」")
+    }
+
+    @Test
+    fun `delete 配方缺少 target 返回带位置的原因`() {
+        val install_reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "node", "name": "Node", "install": { "type": "delete", "target": "" } } ]}""")
+            )
+        )
+        assertThat(install_reasons.single()).contains("工具链「node」的 install 配方缺少 target")
+
+        val uninstall_reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "node", "name": "Node", "uninstall": { "type": "delete" } } ]}""")
+            )
+        )
+        assertThat(uninstall_reasons.single()).contains("工具链「node」的 uninstall 配方缺少 target")
+    }
+
     private fun base_json(api: Int = 1): JSONObject {
         val json = JSONObject()
         json.put("id", "com.example.demo")

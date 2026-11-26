@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -97,6 +98,64 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `onUnload 抛异常时卸载仍然完成`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(unload_boom_source()))
+            assertThat(harness.runtime.invoke(UNLOAD_BOOM_ID, "hi", command_args()).isSuccess).isTrue()
+
+            harness.runtime.unload(UNLOAD_BOOM_ID)
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.runtime.is_loaded(UNLOAD_BOOM_ID)).isFalse()
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.runtime.invoke(UNLOAD_BOOM_ID, "hi", command_args()).isFailure).isTrue()
+        }
+    }
+
+    @Test
+    fun `onUnload 在插件自己的线程上执行`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            harness.runtime.unload(DEMO_ID)
+
+            assertThat(harness.factory.logs.any { it.startsWith("i:unload-thread:plugin-$DEMO_ID") }).isTrue()
+        }
+    }
+
+    @Test
+    fun `同一插件的回调串行执行且都在插件线程上`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(serial_source()))
+
+            val results = coroutineScope {
+                listOf(
+                    async { harness.runtime.invoke(SERIAL_ID, "work", command_args("word" to "a")) },
+                    async { harness.runtime.invoke(SERIAL_ID, "work", command_args("word" to "b")) },
+                ).awaitAll()
+            }
+
+            assertThat(results).hasSize(2)
+            assertThat(results.all { it.isSuccess }).isTrue()
+            val work_logs = harness.factory.logs.filter { it.startsWith("i:work:") }
+            val first_is_a = work_logs[0].startsWith("i:work:start:a")
+            assertThat(work_logs.size).isEqualTo(4)
+            if (first_is_a) {
+                assertThat(work_logs[0]).startsWith("i:work:start:a:plugin-$SERIAL_ID")
+                assertThat(work_logs[1]).isEqualTo("i:work:end:a")
+                assertThat(work_logs[2]).startsWith("i:work:start:b:plugin-$SERIAL_ID")
+                assertThat(work_logs[3]).isEqualTo("i:work:end:b")
+            } else {
+                assertThat(work_logs[0]).startsWith("i:work:start:b:plugin-$SERIAL_ID")
+                assertThat(work_logs[1]).isEqualTo("i:work:end:b")
+                assertThat(work_logs[2]).startsWith("i:work:start:a:plugin-$SERIAL_ID")
+                assertThat(work_logs[3]).isEqualTo("i:work:end:a")
+            }
+        }
+    }
+
+    @Test
     fun `loadAtStartup 的插件在 sync 后就是已激活`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(startup_source(load_at_startup = true)))
@@ -155,7 +214,7 @@ class plugin_runtime_test {
 
             await_until { harness.runtime.registry.commands.value.singleOrNull()?.title == "问候2" }
             await_until { !harness.runtime.is_loaded(DEMO_ID) }
-            assertThat(harness.factory.logs).contains("i:onUnload")
+            await_until { harness.factory.logs.contains("i:onUnload") }
             assertThat(harness.runtime.states.value.single().version).isEqualTo("2.0.0")
 
             val reactivated = harness.runtime.invoke(DEMO_ID, "hello", command_args())
@@ -181,11 +240,14 @@ class plugin_runtime_test {
     fun `sync 移除不在列表里的插件并撤下贡献`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(demo_source(), startup_source(load_at_startup = false)))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
 
             harness.runtime.sync(listOf(startup_source(load_at_startup = false)))
 
             assertThat(harness.runtime.registry.commands.value.map { it.owner }).containsExactly(STARTUP_ID)
             assertThat(harness.runtime.states.value.map { it.id }).containsExactly(STARTUP_ID)
+            await_until { harness.factory.logs.contains("i:onUnload") }
+            assertThat(harness.runtime.is_loaded(DEMO_ID)).isFalse()
         }
     }
 
@@ -218,6 +280,21 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `多个插件时异常归属到正确的插件`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source(), crash_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+            val error = harness.runtime.invoke(CRASH_ID, "boom", command_args()).exceptionOrNull()!!
+
+            val owner = harness.runtime.on_uncaught(error)
+
+            assertThat(owner).isEqualTo(CRASH_ID)
+            assertThat(harness.runtime.states.value.first { it.id == CRASH_ID }.status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.runtime.states.value.first { it.id == DEMO_ID }.status).isEqualTo(plugin_status.ACTIVE)
+        }
+    }
+
+    @Test
     fun `藏在 cause 链里的异常也能归属`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(crash_source()))
@@ -228,6 +305,19 @@ class plugin_runtime_test {
 
             assertThat(owner).isEqualTo(CRASH_ID)
             assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+        }
+    }
+
+    @Test
+    fun `cause 链成环时返回 null`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+            val first = IllegalStateException("a")
+            val second = IllegalStateException("b", first)
+            first.initCause(second)
+
+            assertThat(harness.runtime.on_uncaught(second)).isNull()
         }
     }
 
@@ -269,6 +359,25 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `卸载导致的取消不调用 on_user_error`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(serial_source()))
+            assertThat(harness.runtime.is_loaded(SERIAL_ID)).isFalse()
+
+            val result = coroutineScope {
+                val pending = async { harness.runtime.invoke(SERIAL_ID, "slow", command_args("word" to "a")) }
+                await_until { harness.factory.logs.any { it.startsWith("i:slow:start:a") } }
+                harness.runtime.unload(SERIAL_ID)
+                pending.await()
+            }
+
+            assertThat(result.isFailure).isTrue()
+            assertThat(harness.sink.user_errors).isEmpty()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+        }
+    }
+
+    @Test
     fun `invoke 不存在的命令返回失败且不停用`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(demo_source()))
@@ -283,13 +392,14 @@ class plugin_runtime_test {
     }
 
     @Test
-    fun `invoke_tool 超时返回失败且不停用插件`() {
+    fun `invoke_tool 超时以普通失败返回且不停用插件`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(slow_tool_source()))
 
             val result = harness.runtime.invoke_tool(SLOW_ID, "slow", "输入", emptyMap())
 
             assertThat(result.isFailure).isTrue()
+            assertThat(result.exceptionOrNull()).isNotInstanceOf(kotlinx.coroutines.CancellationException::class.java)
             assertThat(harness.sink.user_errors).isNotEmpty()
             assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.ACTIVE)
         }
@@ -313,6 +423,16 @@ class plugin_runtime_test {
             harness.runtime.sync(listOf(demo_source()))
 
             assertThat(harness.runtime.resolve_view(DEMO_ID, "panel")).isNotNull()
+        }
+    }
+
+    @Test
+    fun `清单外的视图 id 可以登记并解析`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+
+            assertThat(harness.runtime.resolve_view(DEMO_ID, "private-view")).isNotNull()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.ACTIVE)
         }
     }
 
@@ -421,6 +541,226 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `一个事件处理卡住时其他插件仍收到事件且调用不被拖住`() {
+        runtime_test { harness ->
+            harness.runtime.dispatch_timeout_millis = 200
+            activation_gate.reopen("load")
+            activation_gate.reopen("event")
+            harness.runtime.sync(listOf(gated_source(), demo_source()))
+            activation_gate.open("load")
+            assertThat(harness.runtime.invoke(GATE_ID, "hi", command_args()).isSuccess).isTrue()
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+            harness.factory.logs.clear()
+
+            harness.runtime.dispatch(PluginEvent("project.opened", null, emptyMap()))
+
+            assertThat(harness.factory.logs).contains("i:event:project.opened")
+            assertThat(harness.sink.user_errors.any { it.first == GATE_ID && it.third.contains("事件处理超时") }).isTrue()
+            assertThat(harness.runtime.states.value.all { it.status == plugin_status.ACTIVE }).isTrue()
+        }
+    }
+
+    @Test
+    fun `onLoad 期间调用方被取消时状态保持 READY 且不上报`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source()))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(GATE_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+                job.cancel()
+                job.join()
+            }
+            activation_gate.open("load")
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.sink.broken).isEmpty()
+            assertThat(harness.runtime.is_loaded(GATE_ID)).isFalse()
+
+            assertThat(harness.runtime.activate(GATE_ID).id).isEqualTo(GATE_ID)
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.ACTIVE)
+        }
+    }
+
+    @Test
+    fun `onLoad 超时按加载失败处理`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.on_load_timeout_millis = 200
+            harness.runtime.sync(listOf(gated_source()))
+
+            val error = runCatching { harness.runtime.activate(GATE_ID) }.exceptionOrNull()
+            activation_gate.open("load")
+
+            assertThat(error).isNotNull()
+            assertThat(error!!.message).contains("onLoad 超时")
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+            assertThat(harness.sink.broken.single().third).contains("超时")
+        }
+    }
+
+    @Test
+    fun `一个插件的 onLoad 卡住时另一个插件仍能激活`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source(), demo_source()))
+
+            coroutineScope {
+                launch {
+                    try {
+                        harness.runtime.activate(GATE_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+
+                assertThat(harness.runtime.activate(DEMO_ID).id).isEqualTo(DEMO_ID)
+                assertThat(harness.runtime.is_loaded(DEMO_ID)).isTrue()
+
+                activation_gate.open("load")
+            }
+            await_until { harness.runtime.is_loaded(GATE_ID) }
+            assertThat(harness.runtime.states.value.all { it.status == plugin_status.ACTIVE }).isTrue()
+        }
+    }
+
+    @Test
+    fun `激活过程中被 sync 移除会丢弃加载结果`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source()))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(GATE_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+                harness.runtime.sync(emptyList())
+                activation_gate.open("load")
+                job.join()
+            }
+
+            assertThat(harness.runtime.states.value).isEmpty()
+            assertThat(harness.runtime.is_loaded(GATE_ID)).isFalse()
+            assertThat(harness.sink.broken).isEmpty()
+            assertThat(harness.runtime.invoke(GATE_ID, "hi", command_args()).isFailure).isTrue()
+        }
+    }
+
+    @Test
+    fun `激活过程中被 unload 会丢弃加载结果`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source()))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(GATE_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+                harness.runtime.unload(GATE_ID)
+                activation_gate.open("load")
+                job.join()
+            }
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.runtime.is_loaded(GATE_ID)).isFalse()
+            assertThat(harness.sink.broken).isEmpty()
+            assertThat(harness.runtime.invoke(GATE_ID, "hi", command_args()).isFailure).isTrue()
+        }
+    }
+
+    @Test
+    fun `激活过程中清单被换掉会丢弃加载结果`() {
+        runtime_test { harness ->
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source(version = "1.0.0")))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(GATE_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+                harness.runtime.sync(listOf(gated_source(version = "2.0.0")))
+                activation_gate.open("load")
+                job.join()
+            }
+
+            val state = harness.runtime.states.value.single()
+            assertThat(state.version).isEqualTo("2.0.0")
+            assertThat(state.status).isEqualTo(plugin_status.READY)
+            assertThat(harness.runtime.is_loaded(GATE_ID)).isFalse()
+            assertThat(harness.sink.broken).isEmpty()
+
+            assertThat(harness.runtime.invoke(GATE_ID, "hi", command_args()).isSuccess).isTrue()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.ACTIVE)
+        }
+    }
+
+    @Test
+    fun `sync 解析失败标记 BROKEN 且不重复上报、clear_broken 后恢复`() {
+        runtime_test { harness ->
+            val bad_source = plugin_source("com.example.bad", "坏清单", "1.0.0", File("/tmp/plugins/bad"), "{ 这不是 JSON")
+            harness.runtime.sync(listOf(bad_source))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+            assertThat(harness.sink.broken.single().third).contains("清单解析失败")
+
+            harness.runtime.sync(listOf(bad_source))
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+
+            harness.runtime.clear_broken("com.example.bad")
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.sink.broken).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `BROKEN 的插件 sync 不重新登记不重复上报、clear_broken 后恢复登记`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(broken_source()))
+            assertThat(harness.runtime.invoke(BROKEN_ID, "hello", command_args()).isFailure).isTrue()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+
+            harness.runtime.sync(listOf(broken_source()))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.runtime.invoke(BROKEN_ID, "hello", command_args()).isFailure).isTrue()
+            assertThat(harness.sink.broken).hasSize(1)
+
+            harness.runtime.clear_broken(BROKEN_ID)
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.runtime.registry.commands.value.map { it.id }).containsExactly("hello")
+
+            assertThat(harness.runtime.invoke(BROKEN_ID, "hello", command_args()).isFailure).isTrue()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(2)
+        }
+    }
+
+    @Test
     fun `is_loaded 反映激活状态`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(demo_source()))
@@ -446,7 +786,7 @@ class plugin_runtime_test {
             factory = factory,
             sink = sink,
             scope = runtime_scope,
-            code_loader = test_fixture_code_loader,
+            code_loader = test_fixture_code_loader { id -> ENTRY_CLASSES.getValue(id) },
         )
 
         init {
@@ -465,7 +805,7 @@ class plugin_runtime_test {
     }
 
     private fun on_load_count(harness: harness): Int =
-        harness.factory.logs.count { it == "i:onLoad" }
+        harness.factory.logs.count { it == "i:onLoad" || it == "i:onLoad:start" }
 
     private suspend fun await_until(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MILLIS
@@ -501,6 +841,41 @@ class plugin_runtime_test {
             name = "启动插件",
             entry = "com.jmwl.gostudio.pluginruntime.fixtures.startup_plugin",
             load_at_startup = load_at_startup,
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun unload_boom_source(): plugin_source = source(
+        plugin_json(
+            id = UNLOAD_BOOM_ID,
+            name = "卸载爆炸插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.unload_boom_plugin",
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun serial_source(): plugin_source = source(
+        plugin_json(
+            id = SERIAL_ID,
+            name = "串行插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.serial_plugin",
+            commands = """[{"id":"work","title":"干活","icon":"Build"},{"id":"slow","title":"慢活","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun gated_source(version: String = "1.0.0"): plugin_source = source(
+        plugin_json(
+            id = GATE_ID,
+            name = "门控插件",
+            version = version,
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.gated_plugin",
+            activation_events = listOf("project.opened"),
             commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
             views = "[]",
             tools = "[]",
@@ -605,11 +980,28 @@ class plugin_runtime_test {
         const val DEMO_ENTRY = "com.jmwl.gostudio.pluginruntime.fixtures.demo_plugin"
         const val BROKEN_ID = "com.example.broken"
         const val STARTUP_ID = "com.example.startup"
+        const val UNLOAD_BOOM_ID = "com.example.unload-boom"
+        const val SERIAL_ID = "com.example.serial"
+        const val GATE_ID = "com.example.gated"
         const val CRASH_ID = "com.example.crash"
         const val SLOW_ID = "com.example.slow"
         const val EVENT_ID = "com.example.event"
         const val UNIMPLEMENTED_ID = "com.example.unimplemented"
         const val EXTRA_ID = "com.example.extra"
         const val AWAIT_TIMEOUT_MILLIS = 10_000L
+
+        val ENTRY_CLASSES = mapOf(
+            DEMO_ID to DEMO_ENTRY,
+            BROKEN_ID to "com.jmwl.gostudio.pluginruntime.fixtures.broken_plugin",
+            STARTUP_ID to "com.jmwl.gostudio.pluginruntime.fixtures.startup_plugin",
+            UNLOAD_BOOM_ID to "com.jmwl.gostudio.pluginruntime.fixtures.unload_boom_plugin",
+            SERIAL_ID to "com.jmwl.gostudio.pluginruntime.fixtures.serial_plugin",
+            GATE_ID to "com.jmwl.gostudio.pluginruntime.fixtures.gated_plugin",
+            CRASH_ID to "com.jmwl.gostudio.pluginruntime.fixtures.crash_plugin",
+            SLOW_ID to "com.jmwl.gostudio.pluginruntime.fixtures.slow_tool_plugin",
+            EVENT_ID to "com.jmwl.gostudio.pluginruntime.fixtures.event_plugin",
+            UNIMPLEMENTED_ID to "com.jmwl.gostudio.pluginruntime.fixtures.unimplemented_plugin",
+            EXTRA_ID to "com.jmwl.gostudio.pluginruntime.fixtures.extra_registration_plugin",
+        )
     }
 }

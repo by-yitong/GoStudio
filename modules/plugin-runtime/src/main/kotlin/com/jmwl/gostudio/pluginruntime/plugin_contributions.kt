@@ -39,7 +39,14 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
             install = null,
             uninstall = null,
             install_recipe = toolchain.install,
-            uninstall_recipe = toolchain.uninstall)
+            uninstall_recipe = toolchain.uninstall,
+            detect_recipe = toolchain.detect?.let { detect ->
+                if (detect.file != null) {
+                    toolchain_detect_recipe.guest_file(detect.file)
+                } else {
+                    toolchain_detect_recipe.guest_command(detect.command ?: emptyList(), detect.output_pattern ?: "")
+                }
+            })
     }
     for (configuration in manifest.configurations) {
         publication.configurations += configuration_def(manifest.id, configuration.key, configuration.title,

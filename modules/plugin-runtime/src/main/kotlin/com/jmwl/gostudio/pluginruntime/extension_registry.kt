@@ -25,7 +25,20 @@ data class toolchain_def(val id: String, val owner: String, val name: String, va
                          val version: String?, val path: List<String>, val env: Map<String, String>, val requires: List<String>,
                          val detect: () -> String?, val install: (suspend (toolchain_log) -> Boolean)?,
                          val uninstall: (suspend (toolchain_log) -> Boolean)?,
-                         val install_recipe: toolchain_recipe?, val uninstall_recipe: toolchain_recipe?)
+                         val install_recipe: toolchain_recipe?, val uninstall_recipe: toolchain_recipe?,
+                         val detect_recipe: toolchain_detect_recipe? = null)
+sealed interface toolchain_detect_recipe {
+    val file: String?
+    val argv: List<String>
+    val output_pattern: String
+    data class guest_file(override val file: String) : toolchain_detect_recipe {
+        override val argv: List<String> get() = emptyList()
+        override val output_pattern: String get() = ""
+    }
+    data class guest_command(override val argv: List<String>, override val output_pattern: String) : toolchain_detect_recipe {
+        override val file: String get() = ""
+    }
+}
 sealed interface toolchain_recipe {
     val target: String
     data class archive(val url: String?, val mirrors: List<String>, val asset: String?, val sha256: String?,

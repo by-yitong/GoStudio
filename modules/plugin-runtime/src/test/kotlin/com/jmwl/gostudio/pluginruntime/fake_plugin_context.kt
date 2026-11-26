@@ -123,3 +123,22 @@ internal class host_caused_exception(cause: Throwable) : RuntimeException("å®¿ä¸
 internal object host_exception_wrapper {
     fun wrap(cause: Throwable): RuntimeException = host_caused_exception(cause)
 }
+
+internal object activation_gate {
+    private val gates = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+
+    fun reopen(name: String) {
+        gates[name] = kotlinx.coroutines.CompletableDeferred()
+    }
+
+    fun deferred(name: String): kotlinx.coroutines.CompletableDeferred<Unit> =
+        gates.computeIfAbsent(name) { kotlinx.coroutines.CompletableDeferred() }
+
+    suspend fun await(name: String) {
+        deferred(name).await()
+    }
+
+    fun open(name: String) {
+        deferred(name).complete(Unit)
+    }
+}

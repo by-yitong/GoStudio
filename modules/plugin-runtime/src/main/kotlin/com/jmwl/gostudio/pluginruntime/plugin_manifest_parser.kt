@@ -101,7 +101,7 @@ object plugin_manifest_parser {
         val actions_json = optional_object(json, "actions")
         val actions = buildMap {
             if (actions_json != null) {
-                for (key in ACTION_KEYS) {
+                for (key in actions_json.keys()) {
                     val value = optional_string(actions_json, key)
                     if (value != null) put(key, value)
                 }
@@ -136,25 +136,28 @@ object plugin_manifest_parser {
         },
     )
 
-    private fun parse_toolchain(json: JSONObject): manifest_toolchain = manifest_toolchain(
-        id = required_string(json, "id"),
-        name = required_string(json, "name"),
-        category = optional_string(json, "category") ?: "development",
-        description = optional_string(json, "description") ?: "",
-        version = optional_string(json, "version"),
-        path = optional_string_list(json, "path"),
-        env = optional_string_map(json, "env"),
-        requires = optional_string_list(json, "requires"),
-        detect = optional_object(json, "detect")?.let { detect ->
-            manifest_toolchain_detect(
-                file = optional_string(detect, "file"),
-                command = optional_string_list(detect, "command").takeIf { it.isNotEmpty() },
-                output_pattern = optional_string(detect, "outputPattern"),
-            )
-        },
-        install = optional_object(json, "install")?.let { parse_recipe(it) },
-        uninstall = optional_object(json, "uninstall")?.let { parse_recipe(it) },
-    )
+    private fun parse_toolchain(json: JSONObject): manifest_toolchain {
+        val id = required_string(json, "id")
+        return manifest_toolchain(
+            id = id,
+            name = required_string(json, "name"),
+            category = optional_string(json, "category") ?: "development",
+            description = optional_string(json, "description") ?: "",
+            version = optional_string(json, "version"),
+            path = optional_string_list(json, "path"),
+            env = optional_string_map(json, "env", "toolchains[\"$id\"]"),
+            requires = optional_string_list(json, "requires"),
+            detect = optional_object(json, "detect")?.let { detect ->
+                manifest_toolchain_detect(
+                    file = optional_string(detect, "file"),
+                    command = optional_string_list(detect, "command").takeIf { it.isNotEmpty() },
+                    output_pattern = optional_string(detect, "outputPattern"),
+                )
+            },
+            install = optional_object(json, "install")?.let { parse_recipe(it) },
+            uninstall = optional_object(json, "uninstall")?.let { parse_recipe(it) },
+        )
+    }
 
     private fun parse_recipe(json: JSONObject): toolchain_recipe {
         val type = optional_string(json, "type") ?: ""
@@ -247,10 +250,14 @@ object plugin_manifest_parser {
         }
     }
 
-    private fun optional_string_map(json: JSONObject, key: String): Map<String, String> {
+    private fun optional_string_map(json: JSONObject, key: String, position: String): Map<String, String> {
         val value = optional_object(json, key) ?: return emptyMap()
         return buildMap {
-            for (name in value.keys()) put(name, value.optString(name))
+            for (name in value.keys()) {
+                val item = value.opt(name)
+                if (item !is String) throw plugin_manifest_error("清单的 $position.$key[\"$name\"] 应为字符串")
+                put(name, item)
+            }
         }
     }
 
@@ -275,8 +282,6 @@ object plugin_manifest_parser {
         is JSONObject, is JSONArray -> value.toString()
         else -> value
     }
-
-    private val ACTION_KEYS = listOf("run", "build", "preview", "pack", "design")
 }
 
 class plugin_manifest_error(message: String) : IllegalArgumentException(message)
