@@ -21,7 +21,7 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
     for (template in manifest.project_templates) {
         publication.project_templates += project_template_def(manifest.id, template.id, template.title, template.icon,
             template.description, template.fields.map { form_field_def_of(it) },
-            template.directory?.let { File(source.dir, it) }, template.after_create)
+            template.directory?.let { File(source.dir, it) }, template.after_create, template.config)
     }
     for (kind in manifest.project_kinds) {
         publication.project_kinds += project_kind_def(manifest.id, kind.id, kind.title, kind.template, kind.icon,

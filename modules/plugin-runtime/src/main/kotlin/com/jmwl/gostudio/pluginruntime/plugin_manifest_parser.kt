@@ -87,15 +87,19 @@ object plugin_manifest_parser {
         label = optional_string(json, "label") ?: required_string(json, "value"),
     )
 
-    private fun parse_project_template(json: JSONObject): manifest_project_template = manifest_project_template(
-        id = required_string(json, "id"),
-        title = required_string(json, "title"),
-        icon = optional_string(json, "icon") ?: "",
-        description = optional_string(json, "description") ?: "",
-        fields = object_array(json, "fields") { parse_form_field(it) },
-        directory = optional_string(json, "directory"),
-        after_create = optional_string_list(json, "afterCreate"),
-    )
+    private fun parse_project_template(json: JSONObject): manifest_project_template {
+        val id = required_string(json, "id")
+        return manifest_project_template(
+            id = id,
+            title = required_string(json, "title"),
+            icon = optional_string(json, "icon") ?: "",
+            description = optional_string(json, "description") ?: "",
+            fields = object_array(json, "fields") { parse_form_field(it) },
+            directory = optional_string(json, "directory"),
+            after_create = optional_string_list(json, "afterCreate"),
+            config = optional_string_map(json, "config", "projectTemplates[\"$id\"]"),
+        )
+    }
 
     private fun parse_project_kind(json: JSONObject): manifest_project_kind {
         val actions_json = optional_object(json, "actions")
@@ -251,7 +255,9 @@ object plugin_manifest_parser {
     }
 
     private fun optional_string_map(json: JSONObject, key: String, position: String): Map<String, String> {
-        val value = optional_object(json, key) ?: return emptyMap()
+        if (!json.has(key) || json.isNull(key)) return emptyMap()
+        val value = json.opt(key)
+        if (value !is JSONObject) throw plugin_manifest_error("清单的 $position.$key 应为对象")
         return buildMap {
             for (name in value.keys()) {
                 val item = value.opt(name)

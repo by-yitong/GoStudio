@@ -19,6 +19,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -72,6 +73,7 @@ private class plugin_entry(
     val view_impls = HashMap<String, @Composable (UiScope) -> Unit>()
     val tool_impls = HashMap<String, suspend (String, Map<String, String>) -> String>()
     val event_subscriptions = HashMap<String, MutableList<suspend (PluginEvent) -> Unit>>()
+    val handler_mutex = Mutex()
 }
 
 class plugin_runtime(
@@ -108,21 +110,38 @@ class plugin_runtime(
             registry.remove(entry.id)
             unload_in_background(entry)
         }
+        val parse_failures = mutableListOf<Pair<plugin_source, String>>()
+        val parsed = LinkedHashMap<String, Pair<plugin_source, plugin_manifest_v2>>()
+        val all_template_ids = registry.project_templates.value.map { it.id }.toMutableSet()
         for (source in sources) {
-            val existing = synchronized(lock) { entries[source.id] }
-            if (existing?.status == plugin_status.BROKEN) continue
+            val frozen = synchronized(lock) { entries[source.id]?.status == plugin_status.BROKEN }
+            if (frozen) continue
             val manifest = try {
                 plugin_manifest_parser.parse(source.manifest)
             } catch (error: Throwable) {
-                sync_parse_failed(source, error)
+                parse_failures += source to "清单解析失败:${error_message(error)}"
                 continue
             }
-            val current = existing ?: synchronized(lock) { entries[source.id] }
-            val incompatible = manifest.api != null && manifest.api > PluginApi.LEVEL
+            parsed[source.id] = source to manifest
+            all_template_ids += manifest.project_templates.map { it.id }
+        }
+        for ((source, reason) in parse_failures) {
+            sync_invalid(source, placeholder_manifest(source), reason)
+        }
+        for ((source, manifest) in parsed.values) {
+            if (manifest.api != null && manifest.api > PluginApi.LEVEL) {
+                sync_incompatible(source, manifest, synchronized(lock) { entries[source.id] })
+                continue
+            }
+            val reasons = plugin_manifest_validator.validate(manifest, all_template_ids)
+            if (reasons.isNotEmpty()) {
+                sync_invalid(source, placeholder_manifest(source), "清单校验失败:" + reasons.joinToString(";"))
+                continue
+            }
+            val existing = synchronized(lock) { entries[source.id] }
             when {
-                incompatible -> sync_incompatible(source, manifest, current)
-                current == null -> sync_new(source, manifest)
-                current.version != source.version || current.source.manifest != source.manifest -> sync_changed(source, manifest, current)
+                existing == null -> sync_new(source, manifest)
+                existing.version != source.version || existing.source.manifest != source.manifest -> sync_changed(source, manifest, existing)
                 else -> {}
             }
         }
@@ -187,11 +206,11 @@ class plugin_runtime(
         } catch (error: Throwable) {
             return Result.failure(error)
         }
-        val (handler, plugin_scope_snapshot) = synchronized(lock) {
-            entry.command_impls[id] to entry.plugin_scope
+        val (handler, plugin_scope_snapshot, declared) = synchronized(lock) {
+            Triple(entry.command_impls[id], entry.plugin_scope, entry.manifest.commands.any { it.id == id })
         }
         if (handler == null) {
-            if (entry.manifest.commands.any { it.id == id }) {
+            if (declared) {
                 mark_broken(entry, "命令「$id」在清单里声明了但没有实现", run_on_unload = true)
                 return Result.failure(IllegalStateException("插件「${entry.name}」的命令「$id」没有实现"))
             }
@@ -199,7 +218,7 @@ class plugin_runtime(
         }
         val plugin_scope = plugin_scope_snapshot ?: return Result.failure(IllegalStateException("插件作用域不存在"))
         return guarded(owner) {
-            run_handler_in_scope(plugin_scope, null) { handler(args) }
+            run_handler_in_scope(entry, plugin_scope, null) { handler(args) }
         }
     }
 
@@ -221,11 +240,11 @@ class plugin_runtime(
         } catch (error: Throwable) {
             return Result.failure(error)
         }
-        val (handler, plugin_scope_snapshot) = synchronized(lock) {
-            entry.tool_impls[id] to entry.plugin_scope
+        val (handler, plugin_scope_snapshot, declared) = synchronized(lock) {
+            Triple(entry.tool_impls[id], entry.plugin_scope, entry.manifest.tools.any { it.id == id })
         }
         if (handler == null) {
-            if (entry.manifest.tools.any { it.id == id }) {
+            if (declared) {
                 mark_broken(entry, "工具「$id」在清单里声明了但没有实现", run_on_unload = true)
                 return Result.failure(IllegalStateException("插件「${entry.name}」的工具「$id」没有实现"))
             }
@@ -235,7 +254,7 @@ class plugin_runtime(
         val timeout = registry.tools.value.firstOrNull { it.owner == owner && it.id == id }
             ?.timeout_millis ?: DEFAULT_TOOL_TIMEOUT_MILLIS
         return guarded(owner) {
-            run_handler_in_scope(plugin_scope, timeout) { handler(input, options) }
+            run_handler_in_scope(entry, plugin_scope, timeout) { handler(input, options) }
         }
     }
 
@@ -250,50 +269,54 @@ class plugin_runtime(
         } catch (error: Throwable) {
             return null
         }
-        val content = synchronized(lock) { entry.view_impls[id] }
-        if (content == null && entry.manifest.views.any { it.id == id }) {
+        val (content, declared) = synchronized(lock) {
+            entry.view_impls[id] to entry.manifest.views.any { it.id == id }
+        }
+        if (content == null && declared) {
             mark_broken(entry, "视图「$id」在清单里声明了但没有实现", run_on_unload = true)
         }
         return content
     }
 
     suspend fun dispatch(event: PluginEvent) {
-        val lazy_ids = synchronized(lock) {
-            entries.values
-                .filter { it.status == plugin_status.READY && it.loaded == null && event.name in it.manifest.activation_events }
-                .map { it.id }
-        }
-        coroutineScope {
-            for (plugin_id in lazy_ids) {
-                launch {
-                    try {
-                        activate(plugin_id)
-                    } catch (cancellation: CancellationException) {
-                        if (!currentCoroutineContext().isActive) throw cancellation
-                    } catch (error: Throwable) {
-                    }
-                }
-            }
-        }
-        val deliveries = synchronized(lock) {
+        val targets = synchronized(lock) {
             entries.values.mapNotNull { entry ->
-                val handlers = entry.event_subscriptions[event.name]?.toList()
-                if (handlers.isNullOrEmpty() || entry.plugin_scope == null) null
-                else Triple(entry.id, entry.plugin_scope!!, handlers)
+                val handlers = entry.event_subscriptions[event.name]?.toList().orEmpty()
+                val lazy = entry.status == plugin_status.READY && entry.loaded == null &&
+                    event.name in entry.manifest.activation_events
+                if (!lazy && handlers.isEmpty()) null else Triple(entry, lazy, handlers)
             }
         }
         coroutineScope {
-            for ((plugin_id, plugin_scope, handlers) in deliveries) {
+            for ((entry, needs_activation, handlers) in targets) {
                 launch {
-                    for (handler in handlers) {
+                    var plugin_scope = synchronized(lock) { entry.plugin_scope }
+                    if (needs_activation) {
                         try {
-                            run_handler_in_scope(plugin_scope, dispatch_timeout_millis) { handler(event) }
+                            activate(entry.id)
+                        } catch (cancellation: CancellationException) {
+                            if (!currentCoroutineContext().isActive) throw cancellation
+                            return@launch
+                        } catch (error: Throwable) {
+                            return@launch
+                        }
+                        plugin_scope = synchronized(lock) { entry.plugin_scope } ?: return@launch
+                    }
+                    val current_handlers = if (needs_activation) {
+                        synchronized(lock) { entry.event_subscriptions[event.name]?.toList().orEmpty() }
+                    } else {
+                        handlers
+                    }
+                    val scope = plugin_scope ?: return@launch
+                    for (handler in current_handlers) {
+                        try {
+                            run_handler_in_scope(entry, scope, dispatch_timeout_millis) { handler(event) }
                         } catch (timeout: TimeoutCancellationException) {
-                            report_user_error(plugin_id, "事件处理超时")
+                            report_user_error(entry.id, "事件处理超时")
                         } catch (cancellation: CancellationException) {
                             if (!currentCoroutineContext().isActive) throw cancellation
                         } catch (error: Throwable) {
-                            report_user_error(plugin_id, error_message(error))
+                            report_user_error(entry.id, error_message(error))
                         }
                     }
                 }
@@ -435,22 +458,24 @@ class plugin_runtime(
         unload_in_background(entry.id, entry.name, instance, dispatcher)
     }
 
-    private fun sync_parse_failed(source: plugin_source, error: Throwable) {
-        val manifest = plugin_manifest_v2(
-            id = source.id, name = source.name, version = source.version,
-            description = null, author = null, category = null, min_app_version = 0,
-            api = null, entry = null, load_at_startup = false,
-            activation_events = emptyList(), permissions = emptyList(),
-            commands = emptyList(), menus = emptyList(), views = emptyList(), tools = emptyList(),
-            project_templates = emptyList(), project_kinds = emptyList(), languages = emptyList(),
-            toolchains = emptyList(), configurations = emptyList(), settings_pages = emptyList(),
-        )
+    private fun sync_invalid(source: plugin_source, manifest: plugin_manifest_v2, reason: String) {
         val entry = synchronized(lock) {
             entries.getOrPut(source.id) { plugin_entry(source.id, source.name, source.version, source, manifest) }
         }
-        if (entry.status == plugin_status.BROKEN) return
-        mark_broken(entry, "清单解析失败:${error_message(error)}", run_on_unload = true)
+        val already_broken = synchronized(lock) { entry.status == plugin_status.BROKEN }
+        if (already_broken) return
+        mark_broken(entry, reason, run_on_unload = true)
     }
+
+    private fun placeholder_manifest(source: plugin_source): plugin_manifest_v2 = plugin_manifest_v2(
+        id = source.id, name = source.name, version = source.version,
+        description = null, author = null, category = null, min_app_version = 0,
+        api = null, entry = null, load_at_startup = false,
+        activation_events = emptyList(), permissions = emptyList(),
+        commands = emptyList(), menus = emptyList(), views = emptyList(), tools = emptyList(),
+        project_templates = emptyList(), project_kinds = emptyList(), languages = emptyList(),
+        toolchains = emptyList(), configurations = emptyList(), settings_pages = emptyList(),
+    )
 
     private fun apply_new_manifest(source: plugin_source, manifest: plugin_manifest_v2, entry: plugin_entry) {
         synchronized(lock) {
@@ -618,11 +643,17 @@ class plugin_runtime(
         var failure: Throwable? = null
     }
 
-    private suspend fun <T> run_handler_in_scope(plugin_scope: CoroutineScope, timeout_millis: Long?, block: suspend () -> T): T {
+    private suspend fun <T> run_handler_in_scope(
+        entry: plugin_entry,
+        plugin_scope: CoroutineScope,
+        timeout_millis: Long?,
+        block: suspend () -> T,
+    ): T {
         val outcome = handler_outcome<T>()
+        plugin_scope.coroutineContext.ensureActive()
         val job = plugin_scope.launch {
             try {
-                outcome.result = block()
+                entry.handler_mutex.withLock { outcome.result = block() }
             } catch (cancellation: CancellationException) {
                 outcome.failure = cancellation
             } catch (error: Throwable) {
@@ -640,8 +671,9 @@ class plugin_runtime(
             throw error
         }
         outcome.failure?.let { failure -> throw failure }
+        val result = outcome.result ?: throw CancellationException("插件作用域已取消")
         @Suppress("UNCHECKED_CAST")
-        return outcome.result as T
+        return result as T
     }
 
     private suspend fun <T> guarded(owner: String, block: suspend () -> T): Result<T> = try {

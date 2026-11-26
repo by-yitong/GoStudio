@@ -1,8 +1,10 @@
 package com.jmwl.gostudio.pluginapi
 
+import androidx.compose.ui.graphics.vector.ImageVector
 import java.io.File
 
 interface Ui {
+    fun icon(name: String): ImageVector?
     fun toast(message: String)
     suspend fun confirm(title: String, message: String, confirmText: String = "确定", cancelText: String? = "取消"): Boolean
     suspend fun prompt(title: String, message: String = "", initial: String = ""): String?

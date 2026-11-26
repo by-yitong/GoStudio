@@ -57,6 +57,7 @@ class plugin_manifest_parser_test {
         assertThat(template.title).isEqualTo("Demo 站点")
         assertThat(template.directory).isEqualTo("assets/site-template")
         assertThat(template.after_create).containsExactly("npm install")
+        assertThat(template.config).containsExactlyEntriesIn(mapOf("demo.framework" to "{{framework}}"))
         assertThat(template.fields).hasSize(2)
         val select_field = template.fields[0]
         assertThat(select_field.type).isEqualTo("select")
@@ -234,6 +235,31 @@ class plugin_manifest_parser_test {
     }
 
     @Test
+    fun `模板 config 值不是字符串或不是对象时给出带位置的原因`() {
+        assertThat(
+            parse_error(
+                """
+                {
+                  "id": "a", "name": "n", "version": "1.0.0",
+                  "projectTemplates": [ { "id": "demo", "title": "D",
+                    "config": { "app.name": 3 } } ]
+                }
+                """.trimIndent()
+            )
+        ).contains("projectTemplates[\"demo\"].config[\"app.name\"] 应为字符串")
+        assertThat(
+            parse_error(
+                """
+                {
+                  "id": "a", "name": "n", "version": "1.0.0",
+                  "projectTemplates": [ { "id": "demo", "title": "D", "config": "x" } ]
+                }
+                """.trimIndent()
+            )
+        ).contains("projectTemplates[\"demo\"].config 应为对象")
+    }
+
+    @Test
     fun `工具链 env 的值不是字符串时给出带位置的原因`() {
         assertThat(
             parse_error(
@@ -289,7 +315,8 @@ class plugin_manifest_parser_test {
           "projectTemplates": [
             {
               "id": "demo-site", "title": "Demo 站点", "icon": "Web", "description": "一句话描述",
-              "directory": "assets/site-template",
+                  "directory": "assets/site-template",
+                  "config": { "demo.framework": "{{framework}}" },
               "fields": [
                 { "id": "framework", "title": "框架", "type": "select", "default": "react",
                   "options": [ { "value": "react", "label": "React" }, { "value": "vue", "label": "Vue" } ] },

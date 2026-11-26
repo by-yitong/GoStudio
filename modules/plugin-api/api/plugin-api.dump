@@ -49,6 +49,7 @@ fun com.jmwl.gostudio.pluginapi.PluginLogger.e(message: String, error: Throwable
 fun com.jmwl.gostudio.pluginapi.PluginLogger.i(message: String): Unit
 fun com.jmwl.gostudio.pluginapi.PluginLogger.w(message: String): Unit
 fun com.jmwl.gostudio.pluginapi.ProcessHandle.stop(): Unit
+fun com.jmwl.gostudio.pluginapi.Processes.guestPath(hostPath: String): String
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.get(key: String): Object
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.save(): Boolean
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.set(key: String, value: Object): Unit
@@ -64,6 +65,7 @@ fun com.jmwl.gostudio.pluginapi.TaskHandle.finish(success: Boolean): Unit
 fun com.jmwl.gostudio.pluginapi.Terminals.open(title: String, sessions: List<TerminalSpec>): Unit
 fun com.jmwl.gostudio.pluginapi.Tools.register(id: String, handler: Function3<? super String, ? super Map<String, String>, ? super Continuation<? super String>, ?>): Unit
 fun com.jmwl.gostudio.pluginapi.Ui.Progress.update(message: String, percent: Integer): Unit
+fun com.jmwl.gostudio.pluginapi.Ui.icon(name: String): ImageVector
 fun com.jmwl.gostudio.pluginapi.Ui.openFile(file: String, symbol: String): Unit
 fun com.jmwl.gostudio.pluginapi.Ui.saveToDownloads(file: File): Boolean
 fun com.jmwl.gostudio.pluginapi.Ui.share(file: File, mimeType: String): Unit

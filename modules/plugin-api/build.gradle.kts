@@ -32,9 +32,13 @@ android {
 dependencies {
     compileOnly(platform(libs.androidx.compose.bom))
     compileOnly(libs.androidx.compose.runtime)
+    compileOnly(libs.androidx.ui)
+    compileOnly(libs.androidx.ui.graphics)
     compileOnly(libs.kotlinx.coroutines.core)
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.google.truth:truth:1.4.5")
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.runtime)
+    testImplementation(libs.androidx.ui)
+    testImplementation(libs.androidx.ui.graphics)
 }

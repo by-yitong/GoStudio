@@ -67,6 +67,7 @@ data class manifest_project_template(
     val fields: List<manifest_form_field>,
     val directory: String?,
     val after_create: List<String>,
+    val config: Map<String, String>,
 )
 
 data class manifest_project_kind(

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.OutputStream
 
 interface Processes {
+    fun guestPath(hostPath: String): String?
     suspend fun run(spec: ProcessSpec): ProcessResult
     suspend fun start(spec: ProcessSpec): ProcessHandle
 }

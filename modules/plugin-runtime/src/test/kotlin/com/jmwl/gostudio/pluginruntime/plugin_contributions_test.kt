@@ -50,6 +50,7 @@ class plugin_contributions_test {
         assertThat(template.title).isEqualTo("Demo 站点")
         assertThat(template.directory).isEqualTo(File("/tmp/plugins/com.example.demo/assets/site-template"))
         assertThat(template.after_create).containsExactly("npm install")
+        assertThat(template.config).containsExactlyEntriesIn(mapOf("demo.framework" to "{{framework}}"))
         assertThat(template.fields).hasSize(2)
         assertThat(template.fields[0].options.map { it.value }).containsExactly("react", "vue").inOrder()
         assertThat(template.key).isEqualTo("com.example.demo/demo-site")
@@ -138,6 +139,31 @@ class plugin_contributions_test {
     }
 
     @Test
+    fun `没写 config 的模板是空映射、内置登记的 config 进入注册表`() {
+        val plugin_source_manifest = """
+            {
+              "id": "com.example.demo",
+              "name": "示例插件",
+              "version": "1.0.0",
+              "projectTemplates": [ { "id": "plain", "title": "普通模板" } ]
+            }
+        """.trimIndent()
+        val source = plugin_source("com.example.demo", "示例插件", "1.0.0", File("/tmp/plugins/com.example.demo"), plugin_source_manifest)
+        val registry = extension_registry()
+        registry.publish(registry_publication_of(source, plugin_manifest_parser.parse(source.manifest)))
+        assertThat(registry.project_templates.value.single().config).isEmpty()
+
+        registry.add_builtin("builtin") {
+            project_template(
+                "go-basic", "Go 项目", "Go", "基本模板",
+                config = mapOf("go.module" to "{{projectName}}"),
+            ) { _, _ -> }
+        }
+        assertThat(registry.project_templates.value.single { it.owner == "builtin" }.config)
+            .containsExactlyEntriesIn(mapOf("go.module" to "{{projectName}}"))
+    }
+
+    @Test
     fun `升级发布替换同插件全部贡献`() {
         val registry = extension_registry()
         val source = plugin_source(
@@ -190,6 +216,7 @@ class plugin_contributions_test {
                 {
                   "id": "demo-site", "title": "Demo 站点", "icon": "Web", "description": "一句话描述",
                   "directory": "assets/site-template",
+      "config": { "demo.framework": "{{framework}}" },
                   "fields": [
                     { "id": "framework", "title": "框架", "type": "select", "default": "react",
                       "options": [ { "value": "react", "label": "React" }, { "value": "vue", "label": "Vue" } ] },

@@ -13,7 +13,8 @@ data class view_def(val owner: String, val id: String, val title: String, val ic
 data class tool_def(val owner: String, val id: String, val name: String, val icon: String, val description: String,
                     val fields: List<form_field_def>, val timeout_millis: Long) { val key: String get() = "$owner/$id" }
 data class project_template_def(val owner: String, val id: String, val title: String, val icon: String, val description: String,
-                                val fields: List<form_field_def>, val directory: File?, val after_create: List<String>) { val key: String get() = "$owner/$id" }
+                                val fields: List<form_field_def>, val directory: File?, val after_create: List<String>,
+                                val config: Map<String, String>) { val key: String get() = "$owner/$id" }
 data class project_kind_def(val owner: String, val id: String, val title: String, val template: String?, val icon: String?,
                             val markers: List<String>, val actions: Map<String, String>)
 data class language_def(val owner: String, val id: String, val name: String, val extensions: List<String>, val file_names: List<String>,
@@ -118,8 +119,9 @@ class builtin_contribution_builder internal constructor(private val owner: Strin
     }
 
     fun project_template(id: String, title: String, icon: String, description: String, fields: List<form_field_def> = emptyList(),
-                         after_create: List<String> = emptyList(), factory: suspend (File, Map<String, String>) -> Unit) {
-        project_templates += project_template_def(owner, id, title, icon, description, fields, null, after_create)
+                         after_create: List<String> = emptyList(), config: Map<String, String> = emptyMap(),
+                         factory: suspend (File, Map<String, String>) -> Unit) {
+        project_templates += project_template_def(owner, id, title, icon, description, fields, null, after_create, config)
         template_factories[id] = factory
     }
 

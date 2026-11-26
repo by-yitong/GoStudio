@@ -11,6 +11,7 @@ class serial_plugin : GostudioPlugin {
         context.commands.register("work") { args ->
             val word = args.params["word"] ?: ""
             context.logger.i("work:start:$word:${Thread.currentThread().name}")
+            delay(150)
             context.logger.i("work:end:$word")
         }
         context.commands.register("slow") { args ->

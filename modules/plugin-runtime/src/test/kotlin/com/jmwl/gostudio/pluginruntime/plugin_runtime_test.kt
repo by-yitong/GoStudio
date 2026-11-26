@@ -212,10 +212,10 @@ class plugin_runtime_test {
 
             harness.runtime.sync(listOf(demo_source(version = "2.0.0", command_title = "问候2")))
 
-            await_until { harness.runtime.registry.commands.value.singleOrNull()?.title == "问候2" }
-            await_until { !harness.runtime.is_loaded(DEMO_ID) }
-            await_until { harness.factory.logs.contains("i:onUnload") }
+            assertThat(harness.runtime.registry.commands.value.single().title).isEqualTo("问候2")
             assertThat(harness.runtime.states.value.single().version).isEqualTo("2.0.0")
+            assertThat(harness.runtime.is_loaded(DEMO_ID)).isFalse()
+            await_until { harness.factory.logs.contains("i:onUnload") }
 
             val reactivated = harness.runtime.invoke(DEMO_ID, "hello", command_args())
             assertThat(reactivated.isSuccess).isTrue()
@@ -372,6 +372,29 @@ class plugin_runtime_test {
             }
 
             assertThat(result.isFailure).isTrue()
+            assertThat(harness.sink.user_errors).isEmpty()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+        }
+    }
+
+    @Test
+    fun `排队中的处理函数在插件被卸载后以失败结束且不提示`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(serial_source()))
+            assertThat(harness.runtime.invoke(SERIAL_ID, "work", command_args("word" to "warm")).isSuccess).isTrue()
+            harness.factory.logs.clear()
+
+            val results = coroutineScope {
+                val holding = async { harness.runtime.invoke(SERIAL_ID, "slow", command_args("word" to "h")) }
+                await_until { harness.factory.logs.any { it.startsWith("i:slow:start:h") } }
+                val queued = async { harness.runtime.invoke(SERIAL_ID, "work", command_args("word" to "q")) }
+                withContext(Dispatchers.IO) { Thread.sleep(100) }
+                harness.runtime.unload(SERIAL_ID)
+                holding.await() to queued.await()
+            }
+
+            assertThat(results.first.isFailure).isTrue()
+            assertThat(results.second.isFailure).isTrue()
             assertThat(harness.sink.user_errors).isEmpty()
             assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
         }
@@ -761,6 +784,80 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `校验不过的插件标记 BROKEN 且只上报一次、clear_broken 后恢复`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(invalid_ref_source()))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+            assertThat(harness.sink.broken.single().third).contains("清单校验失败")
+            assertThat(harness.sink.broken.single().third).contains("菜单")
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+
+            harness.runtime.sync(listOf(invalid_ref_source()))
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+
+            harness.runtime.clear_broken(INVALID_ID)
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.sink.broken).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `模板可引用同一批 sync 里其他插件声明的模板`() {
+        runtime_test { harness ->
+            val template_source = source(
+                plugin_json(
+                    id = TEMPLATE_ID,
+                    name = "模板插件",
+                    entry = "com.jmwl.gostudio.pluginruntime.fixtures.startup_plugin",
+                    commands = "[]",
+                    views = "[]",
+                    tools = "[]",
+                    templates = """[{"id":"shared","title":"共享模板","icon":"Web"}]""",
+                )
+            )
+            val kind_source = source(
+                plugin_json(
+                    id = KIND_ID,
+                    name = "类型插件",
+                    entry = "com.jmwl.gostudio.pluginruntime.fixtures.startup_plugin",
+                    commands = "[]",
+                    views = "[]",
+                    tools = "[]",
+                    kinds = """[{"id":"k","title":"K","template":"shared"}]""",
+                )
+            )
+
+            harness.runtime.sync(listOf(kind_source, template_source))
+
+            assertThat(harness.sink.broken).isEmpty()
+            assertThat(harness.runtime.states.value.map { it.status })
+                .containsExactly(plugin_status.READY, plugin_status.READY)
+            assertThat(harness.runtime.registry.project_templates.value.map { it.id }).containsExactly("shared")
+            assertThat(harness.runtime.registry.project_kinds.value.map { it.id }).containsExactly("k")
+        }
+    }
+
+    @Test
+    fun `懒激活卡住的插件不拖住其他插件的事件派发`() {
+        runtime_test { harness ->
+            harness.runtime.on_load_timeout_millis = 200
+            activation_gate.reopen("load")
+            harness.runtime.sync(listOf(gated_source(), demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+            harness.factory.logs.clear()
+
+            harness.runtime.dispatch(PluginEvent("project.opened", null, emptyMap()))
+
+            assertThat(harness.factory.logs).contains("i:event:project.opened")
+            assertThat(harness.runtime.states.value.first { it.id == DEMO_ID }.status).isEqualTo(plugin_status.ACTIVE)
+            assertThat(harness.runtime.states.value.first { it.id == GATE_ID }.status).isEqualTo(plugin_status.BROKEN)
+        }
+    }
+
+    @Test
     fun `is_loaded 反映激活状态`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(demo_source()))
@@ -938,6 +1035,21 @@ class plugin_runtime_test {
         )
     )
 
+    private fun invalid_ref_source(): plugin_source = source(
+        plugin_json(
+            id = INVALID_ID,
+            name = "坏引用插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.demo_plugin",
+            commands = "[]",
+            views = "[]",
+            tools = "[]",
+        ).let { json ->
+            val obj = JSONObject(json)
+            obj.put("menus", JSONArray("""[{"location":"editor.more","command":"ghost"}]"""))
+            obj.toString()
+        }
+    )
+
     private fun plugin_json(
         id: String = DEMO_ID,
         name: String = "示例插件",
@@ -949,6 +1061,8 @@ class plugin_runtime_test {
         commands: String = """[{"id":"hello","title":"问候","icon":"Build"}]""",
         views: String = """[{"id":"panel","title":"面板","icon":"Dashboard","container":"editor.panel"}]""",
         tools: String = """[{"id":"echo","name":"回声","icon":"Notes","description":"原样返回"}]""",
+        templates: String = "[]",
+        kinds: String = "[]",
     ): String {
         val json = JSONObject()
         json.put("id", id)
@@ -961,6 +1075,8 @@ class plugin_runtime_test {
         json.put("commands", JSONArray(commands))
         json.put("views", JSONArray(views))
         json.put("tools", JSONArray(tools))
+        json.put("projectTemplates", JSONArray(templates))
+        json.put("projectKinds", JSONArray(kinds))
         return json.toString()
     }
 
@@ -988,6 +1104,9 @@ class plugin_runtime_test {
         const val EVENT_ID = "com.example.event"
         const val UNIMPLEMENTED_ID = "com.example.unimplemented"
         const val EXTRA_ID = "com.example.extra"
+        const val INVALID_ID = "com.example.invalid"
+        const val TEMPLATE_ID = "com.example.tpl"
+        const val KIND_ID = "com.example.kind"
         const val AWAIT_TIMEOUT_MILLIS = 10_000L
 
         val ENTRY_CLASSES = mapOf(
