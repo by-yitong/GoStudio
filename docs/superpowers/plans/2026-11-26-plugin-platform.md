@@ -61,6 +61,10 @@
 5. 注册表排序:内置在前,其后按插件名、清单顺序。`menu(location, context)` 按设计 §3.4 的 `when` 规则过滤。
 6. `loadAtStartup = true` 的插件在 `sync` 时立即激活;清单 `activationEvents` 里的事件第一次发生时,`dispatch` 先激活再派发。`sync` 发现某个已激活插件的版本或清单内容变了:先 `unload` 再按新清单登记。清单 `api` 大于 `PluginApi.LEVEL` 的插件状态为 `INCOMPATIBLE`,不登记贡献、不能激活。
 7. 接口快照测试:反射导出 `com.jmwl.gostudio.pluginapi` 下全部公开类型与成员的一行一条签名文本,排序后与 `api/plugin-api.dump` 逐行比对。
+8. 超时与线程(设计 §4.2、§5):`onLoad` 最多 30 秒,事件处理最多 30 秒,`onUnload` 最多 5 秒且在插件自己的线程上执行;工具超时以普通失败返回(不是协程取消)。每个插件一把激活锁;事件向各插件并行派发,一个插件卡住不影响其他插件。
+9. 健壮性:`onUnload` 抛异常只记日志,卸载一定走完(状态回到未加载、线程关闭);`onLoad` 期间调用方被取消时只做清理、状态保持 `READY`、把取消继续抛出;激活完成时在锁内复核「仍在列表里、清单没变、没被停用」,不满足就丢弃刚加载的实例并报错。新增 `fun clear_broken(plugin_id: String)`:`BROKEN` 的插件在它被调用之前,`sync` 不会重新登记、不会重新激活、不会重复上报;清单或版本变化时 `sync` 返回前贡献就已经是新清单的(旧实例卸载在后台完成)。
+10. 登记规则:命令、工具必须是清单里声明的 id,否则登记时抛异常;视图和事件订阅不受此限。
+11. 校验补充(设计 §3.5 第 6 条):未知的视图 `container`、`projectKinds[].actions` 里五个动作之外的键、`delete` 配方缺少 `target`、`toolchains[].env` 的值不是字符串,各返回一条带位置的原因。
 
 **验收(必须全部通过的用例):**
 - 清单:完整清单解析出全部贡献;未知键被忽略;无 `entry` 的老数据包清单解析后不是代码插件。
@@ -70,6 +74,13 @@
 - 卸载:`unload` 后贡献消失、`onUnload` 被调用、再 `invoke` 返回失败。
 - 即时生效:`loadAtStartup` 的插件在 `sync` 后就是已激活;`activationEvents` 声明的事件先触发激活再到达处理函数;`sync` 传入同 id 的新版本后旧实现被卸载、新贡献生效;`api` 过高的插件状态为 `INCOMPATIBLE` 且注册表里没有它的贡献。
 - 崩溃归属:测试插件里 lambda 抛出的异常能归属;宿主类抛出的异常返回 null;异常藏在 cause 链里也能归属。
+- 卸载健壮性:`onUnload` 抛异常时卸载仍然完成、状态为未加载、再 `invoke` 失败;`onUnload` 在插件自己的线程上执行(断言线程名);同一插件的回调串行执行。
+- 取消:`onLoad` 期间调用方被取消 → 状态保持 `READY`、不调用 `on_broken`。
+- 并发:激活过程中被 `sync` 移除、被 `unload`、或清单被换掉 → 加载结果被丢弃,不留线程与实例;一个插件的 `onLoad` 卡住时另一个插件仍能激活;一个事件处理卡住时另一个插件仍收到事件。
+- 出错保持:`BROKEN` 的插件 `sync` 后仍是 `BROKEN`、不重复调用 `on_broken`;`clear_broken` 后恢复登记。
+- 登记规则:清单外的命令 id、工具 id 登记时抛异常;清单外的视图 id 可以登记。
+- 贡献映射:清单里的菜单、项目模板、项目类型、语言、工具链、设置项、设置页都逐项映射进注册表。
+- 校验补充:未知 `container`、`actions` 里的未知键、`delete` 缺 `target`、`env` 非字符串,各返回一条带位置的原因。
 - 接口快照:测试通过;临时改一个签名后测试失败(改回)。
 - 命令:`./gradlew :modules:plugin-api:testDebugUnitTest :modules:plugin-runtime:testDebugUnitTest` 全绿。
 

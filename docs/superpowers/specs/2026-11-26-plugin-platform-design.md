@@ -231,6 +231,7 @@
 3. `menus[].command` 必须能在本插件 `commands` 里找到;`projectKinds[].actions.*` 同理;`settingsPages[].view` 必须能在 `views` 里找到。
 4. `projectKinds[].template` 若非空,必须能在全部已登记模板里找到。
 5. `id` 与目录名一致、`version` 为语义化版本(沿用现有规则)。
+6. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`;`projectKinds[].actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`toolchains[].env` 的值不是字符串。
 
 ## 4. 公开接口(plugin-api,等级 1)
 
@@ -427,9 +428,9 @@ interface FloatingHandle {
 | 服务 | 语义 |
 |---|---|
 | `scope` | 插件专属协程作用域:单线程串行(同一插件的回调不会并发),停用时取消。**禁止插件自建线程和常驻静态状态。** |
-| `commands.register` | 登记清单里声明的命令的实现。同一个 `id` 后登记的覆盖先登记的。登记了清单里没有的 id 视为插件错误(onLoad 失败)。 |
-| `views.register` | 同上,登记清单里声明的视图内容。 |
-| `tools.register` | 同上。处理函数超时抛异常,由宿主显示为失败。 |
+| `commands.register` | 登记清单里声明的命令的实现。同一个 `id` 后登记的覆盖先登记的。登记了清单里没有的命令 id 视为插件错误(onLoad 失败)。 |
+| `views.register` | 登记视图内容。清单里声明的视图 id 必须在这里登记实现;清单里没有的视图 id 也允许登记(只供本插件自己用 `ui.openPage` 等打开)。 |
+| `tools.register` | 同命令:必须是清单里声明的工具 id。处理函数超时抛异常,由宿主显示为失败。 |
 | `events.subscribe` | 订阅事件。清单的 `activationEvents` 里声明过的事件,第一次发生时宿主会先激活插件再派发。 |
 | `processes.run` | 一次性命令:等结束,返回完整输出。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`。 |
 | `processes.start` | 长驻命令:按行读取标准输出/标准错误两个独立通道;`stdin = true` 时可写。`stop()` 只终止这一个进程及其子进程,**不影响任何别的进程**。 |
@@ -451,7 +452,7 @@ interface FloatingHandle {
 
 ### 4.2 线程规则
 
-1. `onLoad` / `onUnload` / 命令处理 / 工具处理 / 事件处理都在 `scope` 里执行(后台单线程),可以挂起,不得阻塞等待。
+1. `onLoad` / `onUnload` / 命令处理 / 工具处理 / 事件处理都在 `scope` 里执行(后台单线程),可以挂起,不得阻塞等待。`onLoad` 最多 30 秒,事件处理最多 30 秒,工具处理最多 `timeoutMs`,`onUnload` 最多 5 秒;超时按出错处理。
 2. 视图内容(`@Composable`)在主线程执行。
 3. 除 `storage`、`settings`、`output`、`logger`、`toast` 这几个明确设计为可从任意线程调用的同步接口外,其余一律是挂起函数或返回不可变数据。
 
@@ -490,6 +491,7 @@ class plugin_runtime(
     suspend fun unload(plugin_id: String)
     fun on_uncaught(error: Throwable): String?
     fun is_loaded(plugin_id: String): Boolean
+    fun clear_broken(plugin_id: String)
 
     fun register_command_impl(owner: String, id: String, handler: suspend (CommandArgs) -> Unit)
     fun register_view_impl(owner: String, id: String, content: @Composable (UiScope) -> Unit)
@@ -508,16 +510,17 @@ data class plugin_state(
 
 | 成员 | 语义 |
 |---|---|
-| `sync(sources)` | 传入「当前已启用且安装校验通过」的全部代码插件。运行时解析清单,登记声明式贡献;不在列表里的插件立即撤下全部贡献并卸载。可重复调用。 |
-| `activate` | 懒加载且幂等:加载 `code.jar` → 实例化 `entry` → `factory.create` 造上下文 → `onLoad`。任一步失败:标记 `BROKEN`、`sink.on_broken`、抛异常。清单声明但没有实现的命令/视图,在第一次用到时同样按加载失败处理。 |
+| `sync(sources)` | 传入「当前已启用且安装校验通过」的全部代码插件。运行时解析清单,登记声明式贡献;不在列表里的插件立即撤下全部贡献并卸载。某个插件的清单或版本变了:`sync` 返回前贡献就已经是新清单的,旧实例的卸载在后台完成。已处于 `BROKEN` 的插件在宿主调用 `clear_broken` 之前不会被重新登记、不会被重新激活,也不会重复上报。可重复调用。 |
+| `activate` | 懒加载且幂等:加载 `code.jar` → 实例化 `entry` → `factory.create` 造上下文 → `onLoad`(最多 30 秒)。任一步失败:标记 `BROKEN`、`sink.on_broken`、抛异常。调用方在 `onLoad` 期间被取消时:只做清理,状态保持 `READY`,把取消继续抛出,不算加载失败。加载完成时复核「该插件仍在列表里、清单没变、没被停用」,不满足就丢弃刚加载的实例并报错。清单声明但没有实现的命令/视图,在第一次用到时同样按加载失败处理。每个插件一把激活锁,一个插件加载慢不影响别的插件。 |
 | `invoke` | `owner == "builtin"` 时执行内置命令的处理函数;否则先激活插件再执行。异常被捕获:记日志 + `sink.on_user_error`,返回失败,**不停用插件**。 |
-| `invoke_tool` | 同上,另加超时(`timeoutMs`,默认 60000)。 |
+| `invoke_tool` | 同上,另加超时(`timeoutMs`,默认 60000);超时以普通失败返回(不是协程取消)。 |
 | `resolve_view` | 先激活插件,返回该视图的内容函数;找不到返回 null。 |
-| `dispatch` | 把事件派发给所有已订阅的插件;清单 `activationEvents` 含该事件的插件会先被激活。单个插件的处理失败不影响其他插件(按命令异常处理)。 |
-| `unload` | 取消插件作用域 → 调 `onUnload`(最多 5 秒)→ 丢弃实现登记。实例与类加载器不再使用(彻底释放要等下次启动)。 |
+| `dispatch` | 把事件派发给所有已订阅的插件;清单 `activationEvents` 含该事件的插件会先被激活。各插件并行派发,每个处理函数最多 30 秒;单个插件的失败或超时不影响其他插件(按命令异常处理)。 |
+| `unload` | 取消插件作用域 → 在插件自己的线程上调用 `onUnload`(最多 5 秒;抛异常只记日志)→ 关闭该线程 → 丢弃实现登记。任何情况下卸载都会走完,状态回到未加载。实例与类加载器不再使用(彻底释放要等下次启动)。 |
 | `on_uncaught` | 崩溃归属:沿异常的 cause 链逐层扫描栈帧,只要有一帧的类是**某个已加载插件的类加载器定义的**,就返回该插件 id 并立即 `unload` + 标记 `BROKEN` + `sink.on_broken`。判定方法:`Class.forName(name, false, loader).classLoader === loader`。 |
 | `is_loaded` | 插件当前是否处于已激活状态。 |
-| `register_command_impl` / `register_view_impl` / `register_tool_impl` / `register_event_subscription` | 宿主实现 `PluginContext` 里的 `commands` / `views` / `tools` / `events` 时,把插件登记的实现转交运行时保管的通道。登记了清单里没有的 id 会抛异常(导致 `onLoad` 失败)。 |
+| `clear_broken` | 宿主在用户点「重新启用」时调用:清除出错标记,之后 `sync` 才会重新登记、才允许激活。 |
+| `register_command_impl` / `register_view_impl` / `register_tool_impl` / `register_event_subscription` | 宿主实现 `PluginContext` 里的 `commands` / `views` / `tools` / `events` 时,把插件登记的实现转交运行时保管的通道。命令和工具登记了清单里没有的 id 会抛异常(导致 `onLoad` 失败);视图和事件订阅不受此限。 |
 
 `plugin_code_loader` 是加载 `code.jar` 的接口(`fun load(code_file: File, cache_dir: File): ClassLoader`),默认实现 `dex_plugin_code_loader` 用 `DexClassLoader`;单元测试注入别的实现。
 
@@ -644,7 +647,7 @@ class builtin_contribution_builder {
 
 | 情形 | 处理 |
 |---|---|
-| 加载失败(`code.jar` 坏、入口类不存在、`onLoad` 抛异常、声明的贡献没有实现) | 标记 `BROKEN` 并自动停用;记日志;详情页显示原因;用户可「重新启用」 |
+| 加载失败(`code.jar` 坏、入口类不存在、`onLoad` 抛异常或超过 30 秒、声明的贡献没有实现) | 标记 `BROKEN` 并自动停用;记日志;详情页显示原因;用户可「重新启用」 |
 | 未捕获异常且归属到某插件(崩溃) | 标记 `BROKEN` + 自动停用 + 卸载;App 的崩溃处理照常进行;崩溃页与下次的插件列表显示是哪个插件 |
 | 命令 / 工具 / 事件处理抛异常或超时 | 记日志 + 提示「插件「X」出错:原因」;**不停用** |
 | 后台进程意外退出 | 通道关闭、`exitCode` 更新;由插件自行处理 |
