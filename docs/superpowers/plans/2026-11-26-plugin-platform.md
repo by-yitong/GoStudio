@@ -324,10 +324,10 @@
 **目标**:实现 `plugin_ui_navigator`(五种界面容器、网页预览、打开文件、悬浮窗),重做插件列表页、详情页、日志页,新增市场详情页与开发者入口,安装即启用。
 
 **Files:**
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/main_plugin_navigator.kt`、`plugin_view_host.kt`、`plugin_view_transfers.kt`、`plugin_card_model.kt`、`builtin_web_view.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/main_plugin_navigator.kt`、`plugin_view_host.kt`、`plugin_view_transfers.kt`、`plugin_card_model.kt`、`builtin_web_view.kt`、`plugin_floating_host.kt`、`editor_file_opener.kt`
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/activity/plugin_screen_activity.kt`
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/main/plugin_detail_screen.kt`、`plugin_log_screen.kt`、`plugin_market_detail_screen.kt`、`plugin_page_screen.kt`、`ui/dialogs/main/plugin_more_menu.kt`
-- Modify: `ui/screens/main/plugins_screen.kt`、`plugin_market_screen.kt`、`main_navigation.kt`、`plugins/plugin_marketplace.kt`、`app/src/main/AndroidManifest.xml`
+- Modify: `ui/screens/main/plugins_screen.kt`、`plugin_market_screen.kt`、`main_navigation.kt`、`plugins/plugin_marketplace.kt`、`app/src/main/AndroidManifest.xml`、`activity/editor_activity.kt`(只加「按 extra 打开文件并定位」这一处,别的不要动——Task 6 还会大改这个文件)
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model_test.kt`、`plugin_view_transfers_test.kt`
 
 **Interfaces:**
@@ -361,8 +361,8 @@
    `open_sheet` 显示在当前前台 Activity 上(复用 Task 3 的叠加层机制 `plugin_dialog_overlay`),不依赖主界面的导航控制器,所以在编辑器里也能用。
    `open_page` 用的是主界面的导航控制器。调用时如果前台是编辑器或别的全屏界面(编辑器是独立 Activity,盖在主界面上面),要先把主界面带回前台(Intent 到 `main_activity`,`FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`),等导航控制器绑定后推入插件页面;用一个「待打开的页面」队列实现,`bind` 时把队列里的页面依次推入。
 5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView),`open_web` 打开它。只在 https 或 localhost 地址下放行明文流量以外的限制不做额外处理(清单已允许明文)。
-6. 悬浮窗:`show_floating` 用 `runtime/floating_window_manager.kt` 显示 `plugin_view_host`;没有悬浮窗权限时用前台 Activity 引导授权,拿不到就返回已关闭的句柄。
-7. 打开文件:`open_file(file, symbol)` 沿用编辑器现有的「打开文件并定位」方式(在编辑器里查找现成入口);没有打开中的编辑器时用当前项目打开它。
+6. 悬浮窗:新建通用的 `plugin_floating_host.kt` 实现 `show_floating`——用 `WindowManager` 显示一个包在宿主根主题里的 `ComposeView`(内容是 `plugin_view_host`,带可拖动的标题栏和关闭按钮);没有悬浮窗权限时用前台 Activity 引导授权(参照 `runtime/floating_window_manager.kt` 里 `request_permission()` 的做法),拿不到就返回已关闭的句柄。现有的 `floating_window_manager.kt` 是「App 界面」专用的(按 XML 布局加载、按 JSON 协议通信),它会被整个迁进那个插件,不要复用它。
+7. 打开文件 `open_file(file, symbol)`:新建 `editor_file_opener.kt`。编辑器是用 `Intent` 的 `project_name`、`project_path` 两个 extra 启动的(`main_activity.open_editor`),定位文件的现成函数是 `editor_activity` 里私有的 `open_file_at(file_path, line, column)`。做法:前台已经是编辑器 → 通过编辑器登记的回调打开并定位;否则 → 启动编辑器并带上新的两个 extra `open_file_path`、`open_file_symbol`,编辑器加载完后处理它们(参照 `pending_auto_tidy` 的「先记下、界面就绪后再执行」写法)。`symbol` 的定位:在文件文本里找第一个把它当作声明名的位置(依次尝试 `fun <symbol>`、`func <symbol>`、`class <symbol>`、`def <symbol>`、`<symbol> =`/`<symbol>:` 后面跟函数),找不到就找第一处出现这个词的位置,再找不到放到文件开头。项目路径取 `workspace` 当前项目;没有项目时只提示「没有打开的项目」。
 8. `main_plugin_navigator` 在 `main_navigation` 进入时 `bind`、离开时 `unbind`,并在 `plugin_host.init` 里赋给 `plugin_ui_navigator_holder.navigator`。
 9. 插件列表页(UX §3):六种状态卡片;顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入、查看插件日志、重新加载全部插件;空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」。
 10. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**、按类型分组的功能清单、设置区(渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载)。「重新启用」= 清除出错记录 + 启用。
@@ -608,13 +608,13 @@
 
 **实现要求:**
 1. 模块只 `compileOnly(project(":modules:plugin-api"))`、compose BOM 下的 runtime / ui / foundation / material3、`kotlinx-coroutines-core`、`com.google.android.material:material`、`androidx.appcompat`、`androidx.core`;其余依赖自己 `implementation` 后打进 dex。**不得依赖 `:app`。**
-2. 迁移范围(设计 §12.3):`runtime/` 包里除 `floating_window_manager.kt`(悬浮窗,宿主服务)与 `build_exporter.kt`(通用导出,宿主服务 `ui.saveToDownloads` 复用)以外的全部文件,`designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
+2. 迁移范围(设计 §12.3):`runtime/` 包里除 `build_exporter.kt`(通用导出,留在宿主,`ui.saveToDownloads` 复用)以外的全部文件——包括 `floating_window_manager.kt`,它是「App 界面」专用的悬浮窗(按 XML 布局加载),跟着 `runtime_layout_loader` 一起迁;以及 `designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
 3. 适配插件接口,逐项对照:
    - 进程:`runtime_bridge` 改用 `processes.start(stdin = true)`,从两个行通道读、往 `stdin` 写;停止用 `ProcessHandle.stop()`。
    - 构建:Go 构建用 `tasks.start`,输出进输出面板,停止按钮可中断。
    - 运行界面:`runtime_host_activity` 改写为 `runtime` 视图里的界面控制器,在 `screen` 容器里运行;窗口标志、权限申请、Activity 结果、返回键、`startActivity`、关闭,全部经 `UiScope.activity`、`UiScope.close` 完成。
    - 设计器:`designer` 视图;原 `setResult` 改为 `UiScope.close(result)`;`design` 命令接住结果后调用 `ui.openFile(入口文件, symbol = 事件函数名)`,保持「跳到事件函数」的行为。
-   - 悬浮窗:`floating_window_manager` 不迁;改用 `ui.showFloating`。
+   - 悬浮窗:`floating_window_manager` 随插件迁入,行为保持不变(它依赖 `runtime_layout_loader`,并按 JSON 协议响应 Go 侧的 `set_text` / `move` / `close`);它需要一个 Activity,用 `UiScope.activity`(运行界面)或前台 Activity。
    - 打包与导出:APK 打包、二进制 Manifest 编辑、so 构建支持迁入插件;壳模板、NDK sysroot、默认签名材料从 `plugin.dir` 下的 `assets/apkpack/` 读;生成的 APK 先写到 `plugin.dataDir`,再按用户选择调用 `ui.installApk` 或 `ui.saveToDownloads` / `ui.share`。
    - 项目配置的 `app` 段:建项目时由模板的 `config` 字段写入(`app.app_name`、`app.package_name`,默认值规则与现状一致);打包时经 `workspace.config(project)` 读取。
    - 工具链:so 构建需要的 zig 与 NDK sysroot 在清单的 `toolchains` 里声明(sysroot 用 `asset` 方式安装,`target: "/home/gostudio/.ndk-sysroot"`;zig 用 `apk` 配方;装之前用 `toolchains.ensureInstalled`)。zig 全局缓存放插件数据目录下的 `.cache/zig`,容器内路径经 `processes.guestPath` 取。不再自己调 `sandbox_dns`(宿主起进程前统一刷新)。

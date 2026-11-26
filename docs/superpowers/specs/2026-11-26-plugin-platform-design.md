@@ -857,7 +857,7 @@ com.android.apksig.**(已有规则)
 | `runtime/` 包:布局加载器、进程桥、覆盖层、视频控件、主题运行时、APK 打包、二进制 Manifest 编辑、so 构建支持、导出器 | 移入插件 |
 | `runtime/runtime_host_activity.kt` | 改写为插件 `runtime` 视图里的界面控制器:用 `UiScope.activity` 完成窗口标志、权限申请、Activity 结果、返回键(经 `onBackPressedDispatcher`)、`startActivity`、`finish` → `UiScope.close` |
 | `designer/layout_designer_activity.kt` 及弹层 | 移入插件,作为 `designer` 视图;原来的 `setResult` → `UiScope.close(result)`,由 `design` 命令接住后调用 `ui.openFile(main.go, symbol = 事件函数名)` |
-| `runtime/floating_window_manager.kt` | **留在宿主**,成为 `ui.showFloating` 的实现 |
+| `runtime/floating_window_manager.kt` | 移入插件:它是「App 界面」专用的(按 XML 布局加载悬浮窗、按 JSON 协议通信),行为保持不变。宿主另有一个通用的悬浮窗承载(`plugins/host/plugin_floating_host.kt`)实现 `ui.showFloating`,给其他插件用 |
 | `runtime/build_exporter.kt` | **留在宿主**(通用的「导出到下载」),成为 `ui.saveToDownloads` 的实现;编辑器里其他导出也继续用它 |
 | `assets/apkpack/*`(壳模板 APK、NDK sysroot、签名材料)| 移到 `plugins/app-ui/plugin-assets/apkpack/` |
 | `assets/templates/app-ui/*`(Go SDK)| 移到 `plugin-assets/template/gostudio/` |

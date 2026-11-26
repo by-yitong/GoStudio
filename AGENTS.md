@@ -23,7 +23,7 @@ app/                         宿主(App 本体)
     plugins/                 插件安装、启停、市场、数据包工具
     plugins/host/            插件服务在宿主侧的实现、事件总线、内置贡献登记
     toolchain/               工具链注册、安装器、环境合并
-    runtime/floating_window_manager.kt   悬浮窗(宿主服务 ui.showFloating 的实现)
+    runtime/build_exporter.kt   导出到「下载」(ui.saveToDownloads 复用)
 modules/plugin-api/          插件公开契约:只有接口和数据类
 modules/plugin-runtime/      清单解析、注册表、懒激活、崩溃归属
 modules/toolchain-runtime/   proot 命令、进程会话
