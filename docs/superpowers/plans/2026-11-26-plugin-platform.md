@@ -404,7 +404,7 @@
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/plugin_card_model_test.kt`
 
 **Interfaces:**
-- Consumes:Task 4 的 `plugin_host`、`plugin_manager` 新增方法(`set_source`、`source_of`、`broken_of`、`clear_broken`、`set_enabled`、`uninstall`、`install`、`install_from_directory`、`reload_all`);Task 3 的 `plugin_output_channels`、`plugin_settings_service`、`plugin_dialog_overlay`;Task 5 的 `main_plugin_navigator` 与 `plugin_view_transfers`(插件的自定义设置页经 `open_page` 打开);运行时的 `registry` / `states`。
+- Consumes:Task 4 的 `plugin_host`(`status_of(id)`、`reload_all()`、`runtime.states` / `runtime.registry`)、`plugin_manager` 新增方法(`set_source`、`source_of`、`broken_of`、`set_enabled`(重新启用时内部自动清除出错记录)、`uninstall`、`install`、`install_from_directory`、`plugin_install_source`);Task 3 的 `plugin_output_channels`、`plugin_settings_service`、`plugin_dialog_overlay`;Task 5 的 `main_plugin_navigator` 与 `plugin_view_transfers`(插件的自定义设置页经 `open_page` 打开);运行时的 `registry` / `states`。
 - Produces(包 `com.jmwl.gostudio.plugins.host`):
   ```kotlin
   data class plugin_card_model(
@@ -421,7 +421,7 @@
 2. 插件列表页(UX §3):六种状态卡片(已启用、已停用、出错已停用、版本不兼容、内置、本地导入);顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入(开发模式)、查看插件日志(先选插件)、重新加载全部插件(调用 `plugin_host.reload_all()`);空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」(`clear_broken` + `set_enabled(true)`)。
 3. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**(清单的 `permissions` 非空时列出对应能力,否则显示通用声明)、按类型分组的功能清单(命令、界面、工具、项目模板、项目类型、语言、工具链、设置项、AI 技能——来自运行时注册表与 `plugin_instance` 的 skills / tools)、设置区(用 `plugin_settings_fields` 渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口,经 `open_page` 打开)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载;内置插件没有卸载)。
 4. 日志页(UX §10,路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自两处——该插件的输出通道(`plugin_output_channels`,错误行用错误色),以及宿主日志文件里标签为 `plugin/<id>` 的行(文件在 `<cacheDir>/logs/log_yyyy-MM-dd_HH.txt`,是现有 `logger_manager` 的写法;只读最近两个小时段的文件,不要扫描全部日志)。
-5. 市场(UX §5):`plugin_marketplace` 解析索引条目新增的可选字段 `kind`(`"code"` | `"data"`,缺省 `data`)与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 高于 `PluginApi.LEVEL` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载与安装经 `install_progress_dialog`。
+5. 市场(UX §5):`plugin_marketplace.install` 里调用 `plugin_manager.install(context, stream, plugin_install_source.MARKET)`(传了 MARKET 才会「装完即启用」;Task 4 已加这个参数,默认是 LOCAL);解析索引条目新增的可选字段 `kind`(`"code"` | `"data"`,缺省 `data`)与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 高于 `PluginApi.LEVEL` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载与安装经 `install_progress_dialog`。
 6. `plugin_card_models.all()` 汇总 `plugin_manager.all()`、`source_of`、`broken_of` 与运行时状态(`INCOMPATIBLE` → 不兼容);`contributions` 是各类贡献的数量(键用中文名:命令、界面、工具、项目模板、语言、工具链、设置项、AI 技能)。状态判定写成纯函数以便单测。
 7. 本地导入成功后的提示:「已安装 xx(默认停用),在详情里确认后启用」。
 
