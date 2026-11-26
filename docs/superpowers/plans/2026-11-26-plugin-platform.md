@@ -250,13 +250,17 @@
 13. 界面被销毁(切换深色模式、旋转等)时:`confirm` / `prompt` / `choose` 返回 false / null;`withProgress` 与安装流程继续执行并正常返回结果。
 14. 契约补齐:输出行带错误标记(`plugin_output_channel` 的行改成带 `error: Boolean` 的数据类);`ToolchainState.installedVersion` 用实际探测到的版本(给 `toolchain_contributions` 加一个只读访问器 `installed_version_of(def): String?`);任务停止回调在插件的作用域上执行——`Tasks.start` 被调用时记下调用方的协程上下文,`stop_all_of*` 用它启动 `stop` 并等待,插件作用域已取消时直接强制结束(启动与等待做成可注入的钩子)。
 15. `choose` 的选项列表可滚动。安装进度的弹窗直接用现有的 `install_progress_dialog`(放在叠加层里),不要另写一份。
+16. 安装流程的执行方式:实际工作(安装器)在调用方协程里跑,日志与进度写进共享的 `StateFlow`;叠加层里的 `install_progress_dialog` 只做观察(传给它的 `task` 只是收集这些日志 / 进度并等待结果)。「后台」按钮 = 收起弹窗、安装继续。
+17. 任务停止回调的上下文:`Tasks.start` 被调用时记下 `coroutineContext.minusKey(Job)`(保留插件的单线程调度器等,不要带上那次调用所在协程的 Job),停止时用独立的 `SupervisorJob` 在这个上下文里启动 `stop`——这样登记任务的协程早已结束时 `stop` 仍会被调用,`stop` 协程也不会挂在登记协程上。超时取消后要 `join`。
 
 **验收:**
 - 存储:并发 8 线程各写 25 个键全部落盘;文件损坏时写入被放弃、文件保持原样。
 - 设置:默认值、设值持久化、非法键抛异常、`scope = project` 的键未指定项目时抛异常、`changes` 发射。
 - 工作区:`..` 逃逸被拒;`config` 点路径读写并落盘。
 - 输出通道:超过 1000 行只保留最后 1000 行;通道唯一。
-- 任务:登记与移除;`stop_all_of_plugin` 触发插件的 `stop`;超时强制移除;`stop` 经注进来的钩子在调用方作用域上执行。
+- 任务:登记与移除;`stop_all_of_plugin` 触发插件的 `stop`;超时强制移除;`stop` 经注进来的钩子在调用方作用域上执行;**登记任务的协程已经结束之后,`stop_all_of_plugin` 仍然调用 `stop`**。
+- 进度弹窗:调用方在弹窗显示之前被取消时,不留下关不掉的弹窗,之后的 `withProgress` 仍能正常显示。
+- 界面在弹窗显示到一半时被销毁:`confirm` / `prompt` / `choose` 返回 false / null(不抛异常);安装流程继续并返回真实结果。
 - 设置:`set("retries", 3)` 之后 `get` 读回整数(不是 3.0);`forProject` 视图读写插件级键时回落到插件级文件。
 - 工作区:项目配置文件损坏时 `set` / `save` 抛 `IllegalStateException`、文件保持原样;`writeFile` 的目标是已存在的目录时返回 false 且目录不被删;符号链接指向项目外时读写被拒。
 - 输出通道:用 `error` 写入的行带错误标记。
@@ -604,7 +608,7 @@
 
 **实现要求:**
 1. 内置工具链登记(UX §9、设计 §7.3):go(`core`)、gopls(`languageServer`)、git(`core`)、gcc 与 garble(`development`),安装与卸载函数调用现有 `toolchain_install_tasks.kt` 里的函数;版本取现有探测逻辑。
-2. 状态:`toolchain_status_store.refresh()` 对注册表里每个工具链调用 `detect`;`install` / `uninstall` 期间状态为 `INSTALLING`,结束后刷新;`plugin_toolchains_service.states` 改为取这里的状态。
+2. 状态:`toolchain_status_store.refresh()` 对注册表里每个工具链调用 `detect`;`install` / `uninstall` 期间状态为 `INSTALLING`,结束后刷新;安装或卸载结束后还要调用 `plugin_toolchains_state.refresh()`(Task 3 的对象级共享状态),让插件看到的工具链状态跟着更新。
 3. 工具页:三个分组保持现有形态,卡片全部来自注册表(按 `category` 分组);每张卡的状态徽章带版本;按钮逻辑按 UX §9(未安装 → 安装;已安装且有更新 → 更新 + 卸载;已安装无更新 → 卸载);安装走现有进度弹窗与可最小化的后台任务;卸载前居中确认,文案说明依赖它的插件会无法运行。现有的「自定义安装」入口保持不变。
 4. 缺工具链时的引导(UX §9):`ensureInstalled` 发现未安装时,先用底部弹层说明「需要 xx」并提供「安装」,用户同意后走进度界面,安装完成返回 true;取消返回 false。
 5. 声明式设置的渲染组件 `plugin_settings_fields`(Task 15 已创建):布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips(超过 6 项用底部弹层)。改动即时保存。发现它不够用时可以改它,但详情页(Task 15)的用法不能坏。
