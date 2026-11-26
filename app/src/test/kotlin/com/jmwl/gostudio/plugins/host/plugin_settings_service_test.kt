@@ -1,0 +1,123 @@
+package com.jmwl.gostudio.plugins.host
+
+import com.google.common.truth.Truth.assertThat
+import com.jmwl.gostudio.pluginapi.ProjectHandle
+import com.jmwl.gostudio.pluginruntime.configuration_def
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class plugin_settings_service_test {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val defs = listOf(
+        configuration_def("p", "autoFormat", "自动格式化", "", "boolean", true, emptyList(), "plugin"),
+        configuration_def("p", "appName", "应用名", "", "string", "demo", emptyList(), "plugin"),
+        configuration_def("p", "retries", "重试次数", "", "number", 3, emptyList(), "plugin"),
+        configuration_def("p", "runCommand", "运行命令", "", "string", "go run .", emptyList(), "project")
+    )
+
+    private fun service(): plugin_settings_service = plugin_settings_service("p", tmp.root, defs)
+
+    private fun settings_file(): File = File(tmp.root, "settings.json")
+
+    private fun project(): ProjectHandle = ProjectHandle(tmp.newFolder("proj"), "proj", null)
+
+    private fun project_settings_file(project: ProjectHandle): File =
+        File(File(File(project.root, ".gostudio"), "plugins"), "p/settings.json")
+
+    @Test
+    fun `未设置时返回清单默认值`() {
+        val service = service()
+        assertThat(service.get("autoFormat")).isEqualTo(true)
+        assertThat(service.get("appName")).isEqualTo("demo")
+        assertThat(service.get("retries")).isEqualTo(3)
+    }
+
+    @Test
+    fun `设值后立即生效并持久化`() {
+        val service = service()
+        service.set("autoFormat", false)
+        service.set("appName", "我的应用")
+        assertThat(service.get("autoFormat")).isEqualTo(false)
+        assertThat(service.get("appName")).isEqualTo("我的应用")
+        val reloaded = plugin_settings_service("p", tmp.root, defs)
+        assertThat(reloaded.get("autoFormat")).isEqualTo(false)
+        assertThat(reloaded.get("appName")).isEqualTo("我的应用")
+    }
+
+    @Test
+    fun `设为 null 时恢复默认值`() {
+        val service = service()
+        service.set("appName", "改过的")
+        service.set("appName", null)
+        assertThat(service.get("appName")).isEqualTo("demo")
+    }
+
+    @Test
+    fun `清单里没有的键抛异常`() {
+        val service = service()
+        assertThrows(IllegalArgumentException::class.java) { service.get("nope") }
+        assertThrows(IllegalArgumentException::class.java) { service.set("nope", 1) }
+        assertThrows(IllegalArgumentException::class.java) { service.changes("nope") }
+    }
+
+    @Test
+    fun `项目级设置不经 forProject 读写时抛异常`() {
+        val service = service()
+        assertThrows(IllegalStateException::class.java) { service.get("runCommand") }
+        assertThrows(IllegalStateException::class.java) { service.set("runCommand", "go build") }
+    }
+
+    @Test
+    fun `forProject 读写项目目录下的 settings json`() {
+        val service = service()
+        val project = project()
+        val scoped = service.forProject(project)
+        assertThat(scoped.get("runCommand")).isEqualTo("go run .")
+        scoped.set("runCommand", "go build ./...")
+        assertThat(scoped.get("runCommand")).isEqualTo("go build ./...")
+        assertThat(project_settings_file(project).readText()).contains("go build")
+        val reloaded = service()
+        assertThat(reloaded.forProject(project).get("runCommand")).isEqualTo("go build ./...")
+    }
+
+    @Test
+    fun `forProject 里访问非项目级键抛异常`() {
+        val scoped = service().forProject(project())
+        assertThrows(IllegalStateException::class.java) { scoped.get("autoFormat") }
+        assertThrows(IllegalStateException::class.java) { scoped.set("autoFormat", false) }
+    }
+
+    @Test
+    fun `set 后 changes 发射新值`() = runBlocking<Unit> {
+        val service = service()
+        val received = mutableListOf<Any?>()
+        val collector = launch {
+            service.changes("appName").take(1).collect { received.add(it) }
+        }
+        delay(200)
+        service.set("appName", "新名字")
+        collector.join()
+        assertThat(received).containsExactly("新名字")
+    }
+
+    @Test
+    fun `设置文件损坏时写入被拒绝且文件保持原样`() {
+        val broken = "{ 破损"
+        settings_file().writeText(broken)
+        val service = service()
+        assertThrows(IllegalStateException::class.java) { service.set("appName", "x") }
+        assertThat(settings_file().readText()).isEqualTo(broken)
+        assertThat(service.get("appName")).isEqualTo("demo")
+    }
+}

@@ -132,6 +132,7 @@ dependencies {
     implementation(project(":modules:editor-core"))
     implementation(project(":modules:project-file-tree"))
     implementation(project(":modules:toolchain-runtime"))
+    implementation(project(":modules:plugin-api"))
     implementation(project(":modules:plugin-runtime"))
     implementation(project(":modules:gopls-lsp"))
     implementation(project(":modules:sora-editor"))
