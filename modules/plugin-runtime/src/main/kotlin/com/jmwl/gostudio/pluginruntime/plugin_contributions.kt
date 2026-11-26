@@ -1,0 +1,61 @@
+package com.jmwl.gostudio.pluginruntime
+
+import java.io.File
+
+internal fun registry_publication_of(source: plugin_source, manifest: plugin_manifest_v2): registry_publication {
+    val publication = registry_publication(owner = manifest.id, owner_name = source.name)
+    for (command in manifest.commands) {
+        publication.commands += command_def(manifest.id, command.id, command.title, command.icon)
+    }
+    for (menu in manifest.menus) {
+        publication.menus += registered_menu(menu.location, menu.command, menu.project_kind,
+            menu.file_extensions, menu.file_names)
+    }
+    for (view in manifest.views) {
+        publication.views += view_def(manifest.id, view.id, view.title, view.icon, view.container)
+    }
+    for (tool in manifest.tools) {
+        publication.tools += tool_def(manifest.id, tool.id, tool.name, tool.icon, tool.description,
+            tool.fields.map { form_field_def_of(it) }, tool.timeout_millis)
+    }
+    for (template in manifest.project_templates) {
+        publication.project_templates += project_template_def(manifest.id, template.id, template.title, template.icon,
+            template.description, template.fields.map { form_field_def_of(it) },
+            template.directory?.let { File(source.dir, it) }, template.after_create)
+    }
+    for (kind in manifest.project_kinds) {
+        publication.project_kinds += project_kind_def(manifest.id, kind.id, kind.title, kind.template, kind.icon,
+            kind.markers, kind.actions)
+    }
+    for (language in manifest.languages) {
+        publication.languages += language_def(manifest.id, language.id, language.name, language.extensions,
+            language.file_names, language.grammar, language.configuration, language.line_comment,
+            language.block_comment, language.lsp?.let { lsp_spec_of(it, language.extensions) })
+    }
+    for (toolchain in manifest.toolchains) {
+        publication.toolchains += toolchain_def(toolchain.id, manifest.id, toolchain.name, toolchain.category,
+            toolchain.description, toolchain.version, toolchain.path, toolchain.env, toolchain.requires,
+            detect = { null },
+            install = null,
+            uninstall = null,
+            install_recipe = toolchain.install,
+            uninstall_recipe = toolchain.uninstall)
+    }
+    for (configuration in manifest.configurations) {
+        publication.configurations += configuration_def(manifest.id, configuration.key, configuration.title,
+            configuration.description, configuration.type, configuration.default,
+            configuration.options.map { form_field_option(it.value, it.label) }, configuration.scope)
+    }
+    for (page in manifest.settings_pages) {
+        publication.settings_pages += settings_page_def(manifest.id, page.id, page.title, page.view)
+    }
+    return publication
+}
+
+private fun form_field_def_of(field: manifest_form_field): form_field_def =
+    form_field_def(field.id, field.title, field.type, field.default, field.placeholder, field.required,
+        field.pattern, field.options.map { form_field_option(it.value, it.label) })
+
+private fun lsp_spec_of(lsp: manifest_language_lsp, fallback_extensions: List<String>): lsp_spec =
+    lsp_spec(lsp.extensions ?: fallback_extensions, { lsp.command }, lsp.initialization_options,
+        lsp.requires_toolchain)
