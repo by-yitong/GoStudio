@@ -98,6 +98,27 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `withdraw 只撤下贡献不卸载实例、unload 后正常`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            harness.runtime.withdraw(DEMO_ID)
+
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.runtime.is_loaded(DEMO_ID)).isTrue()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.ACTIVE)
+
+            harness.runtime.unload(DEMO_ID)
+
+            assertThat(harness.runtime.is_loaded(DEMO_ID)).isFalse()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.factory.logs).contains("i:onUnload")
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isFailure).isTrue()
+        }
+    }
+
+    @Test
     fun `onUnload 抛异常时卸载仍然完成`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(unload_boom_source()))

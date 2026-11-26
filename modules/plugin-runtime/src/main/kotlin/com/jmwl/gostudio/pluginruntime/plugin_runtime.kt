@@ -366,6 +366,11 @@ class plugin_runtime(
 
     fun is_loaded(plugin_id: String): Boolean = synchronized(lock) { entries[plugin_id]?.loaded != null }
 
+    fun withdraw(plugin_id: String) {
+        val entry = synchronized(lock) { entries[plugin_id] } ?: return
+        registry.remove(entry.id)
+    }
+
     fun clear_broken(plugin_id: String) {
         val entry = synchronized(lock) { entries[plugin_id] } ?: return
         var restore = false
