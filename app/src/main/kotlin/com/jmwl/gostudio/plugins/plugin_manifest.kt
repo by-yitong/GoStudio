@@ -61,10 +61,8 @@ data class plugin_manifest(
     }
 }
 
-/** 插件安装来源 */
 enum class plugin_install_source { BUILTIN, MARKET, LOCAL }
 
-/** 插件出错记录（写入 plugins/state.json，供详情页与「重新启用」使用） */
 data class plugin_broken_record(val reason: String, val at: Long, val version: String)
 
 /** 扫描到的插件实例：manifest + 目录 + 状态标记 */
@@ -79,10 +77,8 @@ data class plugin_instance(
     /** 内置插件（category = builtin） */
     val builtin: Boolean get() = manifest.category == "builtin"
 
-    /** 代码插件（清单里有 entry，可执行代码；否则是老的数据包插件） */
     val is_code: Boolean get() = manifest.entry.isNotEmpty()
 
-    /** manifest.json 原文（运行时解析声明式贡献用；读取失败返回空串） */
     fun manifest_text(): String =
         runCatching { File(dir, "manifest.json").readText() }.getOrDefault("")
 

@@ -23,7 +23,9 @@ import com.jmwl.gostudio.toolchain.toolchain_contributions
 import com.jmwl.gostudio.toolchain.toolchain_environment
 import com.jmwl.gostudio.ui.toast.app_toast
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +46,11 @@ object plugin_host {
     @Volatile
     private var data_root: File? = null
 
+    private val teardown_jobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+    private val logged_toolchain_conflicts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     internal var code_loader_factory: () -> plugin_code_loader = { dex_plugin_code_loader() }
+    internal var release_dispatcher: CoroutineDispatcher = Dispatchers.IO
 
     val runtime: plugin_runtime
         get() = runtime_ref ?: throw IllegalStateException("plugin_host 未初始化")
@@ -65,9 +71,8 @@ object plugin_host {
 
     internal fun install_runtime(plugins_dir: File, data_dir: File, cache_dir: File, app_context: Context) {
         if (runtime_ref != null) return
-        val host_scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val host_scope = scope
         data_root = data_dir
-        scope_ref = host_scope
         toolchain_contributions.set_provider { toolchain_defs() }
         val created = plugin_runtime(
             dirs = plugin_dirs(plugins_dir, data_dir, cache_dir),
@@ -79,44 +84,58 @@ object plugin_host {
         runtime_ref = created
         plugin_event_bus.dispatcher = { event -> created.dispatch(event) }
         (app_context as? Application)?.let { foreground_activity_tracker.register(it) }
-        runCatching { builtin_code_plugins.release(app_context) }
-            .onFailure { logger_manager.e(LOG_TAG, "内置代码插件释放失败: ${it.message}", it) }
         sync()
-        host_scope.launch {
-            runCatching { toolchain_environment.refresh() }
-                .onFailure { logger_manager.e(LOG_TAG, "刷新工具链状态失败: ${it.message}", it) }
-            runCatching { plugin_event_bus.publish(PluginEvent(PluginEvents.APP_STARTED, null, emptyMap())) }
-                .onFailure { logger_manager.e(LOG_TAG, "派发 app.started 失败: ${it.message}", it) }
+        host_scope.launch(release_dispatcher) {
+            runCatching { builtin_code_plugins.release(app_context) }
+                .onFailure { logger_manager.e(LOG_TAG, "内置代码插件释放失败: ${it.message}", it) }
+            sync()
+            refresh_toolchains()
+            publish_app_started()
+        }
+    }
+
+    private suspend fun refresh_toolchains() {
+        try {
+            toolchain_environment.refresh()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            logger_manager.e(LOG_TAG, "刷新工具链状态失败: ${error.message}", error)
+        }
+    }
+
+    private suspend fun publish_app_started() {
+        try {
+            plugin_event_bus.publish(PluginEvent(PluginEvents.APP_STARTED, null, emptyMap()))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            logger_manager.e(LOG_TAG, "派发 app.started 失败: ${error.message}", error)
         }
     }
 
     fun sync() {
-        val target = runtime_ref ?: return
-        runCatching { target.sync(plugin_manager.enabled_code_plugins()) }
-            .onFailure { logger_manager.e(LOG_TAG, "同步插件失败: ${it.message}", it) }
+        if (runtime_ref == null) return
+        scope.launch {
+            join_teardowns()
+            sync_now()
+        }
     }
 
     suspend fun reload(plugin_id: String) {
         val target = runtime_ref ?: return
-        unload_quietly(target, plugin_id)
+        join_teardowns()
+        takedown(target, plugin_id, delete_data = false)
         sync()
     }
 
     suspend fun reload_all() {
         val target = runtime_ref ?: return
+        join_teardowns()
         for (source in plugin_manager.enabled_code_plugins()) {
-            unload_quietly(target, source.id)
+            takedown(target, source.id, delete_data = false)
         }
         sync()
-    }
-
-    private suspend fun unload_quietly(target: plugin_runtime, plugin_id: String) {
-        try {
-            target.unload(plugin_id)
-        } catch (error: Throwable) {
-            if (error is CancellationException) throw error
-            logger_manager.e(LOG_TAG, "卸载插件 $plugin_id 失败: ${error.message}", error)
-        }
     }
 
     fun withdraw(plugin_id: String) {
@@ -154,27 +173,58 @@ object plugin_host {
         runtime.register_event_subscription(owner, name, handler)
     }
 
-    /** 停用/卸载的收尾:停进程 → 停任务(停止回调在插件作用域取消之前跑)→ 卸载 → 同步 */
     internal fun disable_async(plugin_id: String, delete_data: Boolean = false): Job? {
         val target = runtime_ref ?: return null
-        return scope.launch {
-            try {
-                plugin_process_registry.stop_all_of(plugin_id)
-                editor_task_store.stop_all_of(plugin_id)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                logger_manager.e(LOG_TAG, "停止插件 $plugin_id 的进程与任务失败: ${error.message}", error)
-            }
-            unload_quietly(target, plugin_id)
-            if (delete_data) {
-                data_root?.let { root -> runCatching { File(root, plugin_id).deleteRecursively() } }
-            }
+        val job = scope.launch {
+            takedown(target, plugin_id, delete_data)
             sync()
+        }
+        teardown_jobs.add(job)
+        job.invokeOnCompletion { teardown_jobs.remove(job) }
+        return job
+    }
+
+    internal suspend fun join_teardowns() {
+        for (job in teardown_jobs.toList()) {
+            job.join()
         }
     }
 
-    /** 注册表里全部工具链按 id 去重:内置优先、其后按注册顺序,同 id 以先登记的为准并记日志 */
+    private suspend fun takedown(target: plugin_runtime, plugin_id: String, delete_data: Boolean) {
+        try {
+            plugin_process_registry.stop_all_of(plugin_id)
+            editor_task_store.stop_all_of(plugin_id)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            logger_manager.e(LOG_TAG, "停止插件 $plugin_id 的进程与任务失败: ${error.message}", error)
+        }
+        unload_quietly(target, plugin_id)
+        if (delete_data) {
+            data_root?.let { root -> runCatching { File(root, plugin_id).deleteRecursively() } }
+        }
+    }
+
+    private suspend fun sync_now() {
+        val target = runtime_ref ?: return
+        try {
+            target.sync(plugin_manager.enabled_code_plugins())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            logger_manager.e(LOG_TAG, "同步插件失败: ${error.message}", error)
+        }
+    }
+
+    private suspend fun unload_quietly(target: plugin_runtime, plugin_id: String) {
+        try {
+            target.unload(plugin_id)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            logger_manager.e(LOG_TAG, "卸载插件 $plugin_id 失败: ${error.message}", error)
+        }
+    }
+
     fun toolchain_defs(): List<toolchain_def> {
         val declared = runtime_ref?.registry?.toolchains?.value ?: return emptyList()
         val deduped = LinkedHashMap<String, toolchain_def>()
@@ -182,7 +232,7 @@ object plugin_host {
             val first = deduped[def.id]
             if (first == null) {
                 deduped[def.id] = def
-            } else {
+            } else if (logged_toolchain_conflicts.add(def.id)) {
                 logger_manager.w(LOG_TAG, "工具链 ${def.id} 以先登记的 ${first.owner} 为准,忽略 ${def.owner} 的声明")
             }
         }
@@ -225,6 +275,10 @@ object plugin_host {
             scope_ref?.cancel()
             scope_ref = null
             data_root = null
+            teardown_jobs.clear()
+            logged_toolchain_conflicts.clear()
+            code_loader_factory = { dex_plugin_code_loader() }
+            release_dispatcher = Dispatchers.IO
             plugin_event_bus.dispatcher = {}
             toolchain_contributions.reset()
         }

@@ -246,12 +246,17 @@ fun crash_screen(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        val plugin_name = remember(plugin_id) {
+            plugin_id?.let { id ->
+                com.jmwl.gostudio.plugins.plugin_manager.all().firstOrNull { p -> p.id == id }?.manifest?.name ?: id
+            }
+        }
 
-        if (!plugin_id.isNullOrBlank()) {
+        if (!plugin_name.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
             crash_section_card(colors = colors) {
                 Text(
-                    text = "可能由插件「$plugin_id」引起,已自动停用",
+                    text = "可能由插件「$plugin_name」引起,已自动停用",
                     fontSize = 12.sp,
                     color = colors.warning,
                     lineHeight = 17.sp

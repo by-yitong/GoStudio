@@ -4,17 +4,13 @@ import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.CommandArgs
 import com.jmwl.gostudio.pluginapi.PluginApi
-import com.jmwl.gostudio.pluginapi.TaskSpec
 import com.jmwl.gostudio.pluginruntime.plugin_status
 import com.jmwl.gostudio.plugins.host.editor_task_store
 import com.jmwl.gostudio.plugins.host.host_test_code_loader
 import com.jmwl.gostudio.plugins.host.host_test_entry_class
 import com.jmwl.gostudio.plugins.host.plugin_host
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -22,10 +18,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/**
- * 插件管理器 v2:安装期校验、来源与出错记录(state.json)、
- * 启用/停用/卸载与运行时的联动、工具链 id 去重。
- */
 class plugin_manager_v2_test {
 
     @get:Rule
@@ -38,8 +30,11 @@ class plugin_manager_v2_test {
     fun setUp() {
         plugins_dir = tmp.newFolder("plugins")
         data_dir = tmp.newFolder("data")
-        reset_plugin_manager()
+        reset_plugin_manager(plugins_dir)
         plugin_host.reset()
+        editor_task_store.stop_timeout_millis = 10_000
+        editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
+        editor_task_store.clear()
         plugin_host.code_loader_factory = { host_test_code_loader() }
         plugin_host.install_runtime(plugins_dir, data_dir, tmp.newFolder("cache"), ContextWrapper(null))
     }
@@ -49,14 +44,13 @@ class plugin_manager_v2_test {
         plugin_host.reset()
         editor_task_store.stop_timeout_millis = 10_000
         editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
-        reset_plugin_manager()
+        editor_task_store.clear()
+        reset_plugin_manager(plugins_dir)
     }
-
-    // ---------- 安装期校验 ----------
 
     @Test
     fun `install_reject_reasons 合法代码插件返回空`() {
-        val dir = staged_plugin(fixture_manifest(menu_command = "hello"), with_code_jar = true)
+        val dir = staged_plugin(fixture_manifest(menu_command = "hello"))
         val reasons = plugin_manager.install_reject_reasons(File(dir, "manifest.json").readText(), dir)
         assertThat(reasons).isEmpty()
     }
@@ -71,7 +65,7 @@ class plugin_manager_v2_test {
 
     @Test
     fun `install_reject_reasons api 过高返回一条原因`() {
-        val dir = staged_plugin(fixture_manifest(api = PluginApi.LEVEL + 1), with_code_jar = true)
+        val dir = staged_plugin(fixture_manifest(api = PluginApi.LEVEL + 1))
         val reasons = plugin_manager.install_reject_reasons(File(dir, "manifest.json").readText(), dir)
         assertThat(reasons).hasSize(1)
         assertThat(reasons.single()).contains("接口等级")
@@ -79,7 +73,7 @@ class plugin_manager_v2_test {
 
     @Test
     fun `install_reject_reasons 引用不存在的命令返回一条原因`() {
-        val dir = staged_plugin(fixture_manifest(menu_command = "ghost"), with_code_jar = true)
+        val dir = staged_plugin(fixture_manifest(menu_command = "ghost"))
         val reasons = plugin_manager.install_reject_reasons(File(dir, "manifest.json").readText(), dir)
         assertThat(reasons).hasSize(1)
         assertThat(reasons.single()).contains("ghost")
@@ -96,6 +90,17 @@ class plugin_manager_v2_test {
     }
 
     @Test
+    fun `install_reject_reasons 对宽松解析通过但严格解析失败的代码插件报清单原因`() {
+        val dir = staged_plugin(
+            """{"id": "$fixture_id", "name": "测试插件", "version": "1.0.0", "api": ${PluginApi.LEVEL},""" +
+                """"entry": "$host_test_entry_class", "min_app_version": "104"}"""
+        )
+        val reasons = plugin_manager.install_reject_reasons(File(dir, "manifest.json").readText(), dir)
+        assertThat(reasons).hasSize(1)
+        assertThat(reasons.single()).contains("清单解析失败")
+    }
+
+    @Test
     fun `install 安装代码插件并记录来源与默认停用`() {
         val result = plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(fixture_manifest())))
 
@@ -105,6 +110,25 @@ class plugin_manager_v2_test {
         assertThat(installed.enabled).isFalse()
         assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.LOCAL)
         assertThat(plugin_manager.enabled_code_plugins()).isEmpty()
+    }
+
+    @Test
+    fun `install 市场来源自动启用并持久化来源`() {
+        val zip = plugin_zip(fixture_manifest())
+
+        val result = plugin_manager.install(
+            ContextWrapper(null),
+            ByteArrayInputStream(zip),
+            plugin_install_source.MARKET
+        )
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(plugin_manager.all().single().enabled).isTrue()
+        assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.MARKET)
+        reload_plugin_manager_state()
+        assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.MARKET)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+        assertThat(plugin_host.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
     }
 
     @Test
@@ -118,11 +142,39 @@ class plugin_manager_v2_test {
         assertThat(plugin_manager.all()).isEmpty()
     }
 
-    // ---------- 来源与出错记录 ----------
+    @Test
+    fun `install_from_directory 安装代码插件并校验拒绝缺 code_jar 的目录`() {
+        val good = tmp.newFolder("good")
+        File(good, "manifest.json").writeText(fixture_manifest())
+        File(good, "code.jar").writeBytes(dex_jar_bytes())
+
+        val ok = plugin_manager.install_from_directory(good)
+        assertThat(ok.isSuccess).isTrue()
+        assertThat(plugin_manager.all().single().id).isEqualTo(fixture_id)
+
+        val bad = tmp.newFolder("bad")
+        File(bad, "manifest.json").writeText(fixture_manifest())
+        val rejected = plugin_manager.install_from_directory(bad)
+        assertThat(rejected.isFailure).isTrue()
+        assertThat(rejected.exceptionOrNull()!!.message).contains("code.jar")
+    }
+
+    @Test
+    fun `老数据包清单含严格解析不接受的值仍能安装`() {
+        val manifest = """{"id": "com.example.data", "name": "数据包", "version": "1.0.0", """ +
+            """"min_app_version": "104", "category": "builtin"}"""
+        val result = plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(manifest, with_code_jar = false)))
+
+        assertThat(result.isSuccess).isTrue()
+        val installed = plugin_manager.all().single()
+        assertThat(installed.id).isEqualTo("com.example.data")
+        assertThat(installed.compatible).isTrue()
+        assertThat(installed.is_code).isFalse()
+    }
 
     @Test
     fun `record_broken 后能读回 clear_broken 清除并落盘`() {
-        install_fixture_plugin()
+        install_plugin()
         plugin_manager.discover()
 
         plugin_manager.record_broken(fixture_id, "onLoad 炸了")
@@ -132,24 +184,24 @@ class plugin_manager_v2_test {
         assertThat(record.version).isEqualTo("1.0.0")
         assertThat(record.at).isGreaterThan(0)
 
-        reload_state()
+        reload_plugin_manager_state()
         assertThat(plugin_manager.broken_of(fixture_id)!!.reason).isEqualTo("onLoad 炸了")
 
         plugin_manager.clear_broken(fixture_id)
         assertThat(plugin_manager.broken_of(fixture_id)).isNull()
-        reload_state()
+        reload_plugin_manager_state()
         assertThat(plugin_manager.broken_of(fixture_id)).isNull()
     }
 
     @Test
     fun `state_json 损坏时按空处理`() {
-        install_fixture_plugin()
+        install_plugin()
         plugin_manager.discover()
         plugin_manager.set_source(fixture_id, plugin_install_source.MARKET)
         plugin_manager.record_broken(fixture_id, "x")
         File(plugins_dir, "state.json").writeText("{ 这不是 JSON")
 
-        reload_state()
+        reload_plugin_manager_state()
 
         assertThat(plugin_manager.broken_of(fixture_id)).isNull()
         assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.LOCAL)
@@ -157,23 +209,34 @@ class plugin_manager_v2_test {
 
     @Test
     fun `source_of 没有记录时按内置分类兜底`() {
-        install_fixture_plugin(category = "builtin")
+        install_plugin(category = "builtin")
         plugin_manager.discover()
 
         assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.BUILTIN)
     }
 
-    // ---------- 启用 / 停用 / 卸载与运行时联动 ----------
+    @Test
+    fun `卸载清除 state_json 里的来源与出错记录`() {
+        install_plugin()
+        plugin_manager.discover()
+        plugin_manager.set_source(fixture_id, plugin_install_source.MARKET)
+        plugin_manager.record_broken(fixture_id, "x")
+
+        assertThat(plugin_manager.uninstall(fixture_id)).isTrue()
+        reload_plugin_manager_state()
+
+        assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.LOCAL)
+        assertThat(plugin_manager.broken_of(fixture_id)).isNull()
+    }
 
     @Test
-    fun `启用后运行时登记贡献并可激活、停用后贡献立即消失且卸载异步完成`() {
-        install_fixture_plugin()
+    fun `启用后运行时登记贡献并可激活、停用后贡献立即消失且收尾完成后状态消失`() {
+        install_plugin()
         plugin_manager.discover()
 
         assertThat(plugin_manager.set_enabled(fixture_id, true)).isTrue()
-        assertThat(plugin_host.runtime.registry.commands.value.map { it.key })
-            .containsExactly("$fixture_id/hello")
-        assertThat(plugin_host.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+        await_until { plugin_host.runtime.registry.commands.value.map { it.key } == listOf("$fixture_id/hello") }
+        await_until { plugin_host.runtime.states.value.single().status == plugin_status.READY }
         assertThat(plugin_manager.enabled_code_plugins().map { it.id }).containsExactly(fixture_id)
 
         runBlocking {
@@ -181,40 +244,40 @@ class plugin_manager_v2_test {
             assertThat(result.isSuccess).isTrue()
         }
         assertThat(plugin_host.runtime.is_loaded(fixture_id)).isTrue()
+        await_until { editor_task_store.active.value.map { it.plugin_id } == listOf(fixture_id) }
 
         assertThat(plugin_manager.set_enabled(fixture_id, false)).isTrue()
         assertThat(plugin_host.runtime.registry.commands.value).isEmpty()
         await_until { plugin_host.runtime.states.value.isEmpty() }
+        await_until { editor_task_store.active.value.isEmpty() }
         assertThat(plugin_host.runtime.is_loaded(fixture_id)).isFalse()
         assertThat(plugin_manager.enabled_code_plugins()).isEmpty()
     }
 
     @Test
-    fun `停用插件的收尾会停止它的后台任务`() {
-        install_fixture_plugin()
+    fun `停用插件的收尾会停止它经插件作用域登记的后台任务`() {
+        install_plugin()
         plugin_manager.discover()
         plugin_manager.set_enabled(fixture_id, true)
-        editor_task_store.stop_timeout_millis = 2_000
-        var handle: com.jmwl.gostudio.plugins.host.plugin_task_handle? = null
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
         runBlocking {
-            handle = editor_task_store.register(
-                TaskSpec(title = "构建", project = null, stop = { handle?.finish(true) }),
-                fixture_id,
-                "测试插件"
-            )
+            assertThat(plugin_host.runtime.invoke(fixture_id, "hello", CommandArgs(null, null, emptyMap())).isSuccess)
+                .isTrue()
         }
+        await_until { editor_task_store.active.value.map { it.plugin_id } == listOf(fixture_id) }
 
         plugin_manager.set_enabled(fixture_id, false)
 
         await_until { editor_task_store.active.value.isEmpty() }
-        assertThat(handle!!.completion.isCompleted).isTrue()
+        await_until { plugin_host.runtime.states.value.isEmpty() }
     }
 
     @Test
     fun `卸载删除安装目录与数据目录并清除出错记录`() {
-        val dir = install_fixture_plugin()
+        val dir = install_plugin()
         plugin_manager.discover()
         plugin_manager.set_enabled(fixture_id, true)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
         val data_file = File(File(data_dir, fixture_id), "keep.txt")
         data_file.parentFile?.mkdirs()
         data_file.writeText("data")
@@ -231,19 +294,19 @@ class plugin_manager_v2_test {
 
     @Test
     fun `有出错记录的插件重新启用时清除记录`() {
-        install_fixture_plugin()
+        install_plugin()
         plugin_manager.discover()
         plugin_manager.record_broken(fixture_id, "x")
 
         assertThat(plugin_manager.set_enabled(fixture_id, true)).isTrue()
 
         assertThat(plugin_manager.broken_of(fixture_id)).isNull()
-        assertThat(plugin_host.runtime.registry.commands.value).isNotEmpty()
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
     }
 
     @Test
     fun `接口等级过高的插件运行时标记不兼容且开关不可用`() {
-        install_fixture_plugin(api = PluginApi.LEVEL + 5)
+        install_plugin(api = PluginApi.LEVEL + 5)
         plugin_manager.discover()
 
         assertThat(plugin_manager.set_enabled(fixture_id, true)).isTrue()
@@ -254,7 +317,8 @@ class plugin_manager_v2_test {
 
     @Test
     fun `enabled_code_plugins 只包含启用且兼容的代码插件`() {
-        install_fixture_plugin()
+        install_plugin()
+        install_plugin("com.gostudio.test.old", min_app_version = 9_999_999)
         val data_plugin = File(plugins_dir, "com.example.data")
         data_plugin.mkdirs()
         File(data_plugin, "manifest.json").writeText(
@@ -264,6 +328,7 @@ class plugin_manager_v2_test {
         assertThat(plugin_manager.enabled_code_plugins()).isEmpty()
 
         plugin_manager.set_enabled(fixture_id, true)
+        plugin_manager.set_enabled("com.gostudio.test.old", true)
         plugin_manager.set_enabled("com.example.data", true)
 
         val sources = plugin_manager.enabled_code_plugins()
@@ -272,7 +337,107 @@ class plugin_manager_v2_test {
         assertThat(sources.single().manifest).contains("entry")
     }
 
-    // ---------- 工具链 id 去重 ----------
+    @Test
+    fun `停用后立刻重新启用等收尾结束仍是就绪且贡献在`() {
+        install_plugin()
+        plugin_manager.discover()
+        plugin_manager.set_enabled(fixture_id, true)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+
+        plugin_manager.set_enabled(fixture_id, false)
+        plugin_manager.set_enabled(fixture_id, true)
+        runBlocking { plugin_host.join_teardowns() }
+
+        await_until { plugin_host.runtime.registry.commands.value.map { it.key } == listOf("$fixture_id/hello") }
+        await_until { plugin_host.runtime.states.value.single().status == plugin_status.READY }
+        assertThat(plugin_manager.all().single().enabled).isTrue()
+    }
+
+    @Test
+    fun `同版本重新导入只换 code_jar 后插件就绪贡献在且执行新代码`() {
+        val dir = install_plugin(with_tools = true)
+        plugin_manager.discover()
+        plugin_manager.set_enabled(fixture_id, true)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+
+        val first = runBlocking {
+            plugin_host.runtime.invoke_tool(fixture_id, "echo", "", emptyMap())
+        }
+        assertThat(first.getOrNull()).isEqualTo("1,2,3,4")
+
+        File(dir, "code.jar").writeBytes(dex_jar_bytes(listOf(9, 8)))
+        runBlocking { plugin_host.reload(fixture_id) }
+
+        await_until { plugin_host.runtime.registry.commands.value.map { it.key } == listOf("$fixture_id/hello") }
+        await_until { plugin_host.runtime.states.value.single().status == plugin_status.READY }
+        assertThat(plugin_host.runtime.registry.commands.value.map { it.key }).containsExactly("$fixture_id/hello")
+        val second = runBlocking {
+            plugin_host.runtime.invoke_tool(fixture_id, "echo", "", emptyMap())
+        }
+        assertThat(second.getOrNull()).isEqualTo("9,8")
+    }
+
+    @Test
+    fun `reload_all 后所有已启用插件仍是就绪且贡献在`() {
+        install_plugin()
+        install_plugin("com.gostudio.test.second")
+        plugin_manager.discover()
+        plugin_manager.set_enabled(fixture_id, true)
+        plugin_manager.set_enabled("com.gostudio.test.second", true)
+        await_until {
+            plugin_host.runtime.registry.commands.value.map { it.owner }.toSet() ==
+                setOf(fixture_id, "com.gostudio.test.second")
+        }
+
+        runBlocking { plugin_host.reload_all() }
+
+        await_until {
+            plugin_host.runtime.states.value.map { it.status }.all { it == plugin_status.READY } &&
+                plugin_host.runtime.states.value.size == 2
+        }
+        assertThat(plugin_host.runtime.registry.commands.value.map { it.owner }.toSet())
+            .isEqualTo(setOf(fixture_id, "com.gostudio.test.second"))
+    }
+
+    @Test
+    fun `reload 会停掉旧实例经插件作用域登记的任务`() {
+        install_plugin()
+        plugin_manager.discover()
+        plugin_manager.set_enabled(fixture_id, true)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+        runBlocking {
+            assertThat(plugin_host.runtime.invoke(fixture_id, "hello", CommandArgs(null, null, emptyMap())).isSuccess)
+                .isTrue()
+        }
+        await_until { editor_task_store.active.value.map { it.plugin_id } == listOf(fixture_id) }
+
+        runBlocking { plugin_host.reload(fixture_id) }
+
+        await_until { editor_task_store.active.value.isEmpty() }
+        await_until { plugin_host.runtime.states.value.single().status == plugin_status.READY }
+        assertThat(plugin_host.runtime.registry.commands.value).isNotEmpty()
+    }
+
+    @Test
+    fun `并发从不同线程开关插件两边状态都正确落盘`() {
+        install_plugin()
+        install_plugin("com.gostudio.test.other")
+        plugin_manager.discover()
+
+        val first = Thread { plugin_manager.set_enabled(fixture_id, false) }
+        val second = Thread { plugin_manager.set_enabled("com.gostudio.test.other", true) }
+        first.start()
+        second.start()
+        first.join()
+        second.join()
+
+        val flags = plugin_manager.all().associate { it.id to it.enabled }
+        assertThat(flags[fixture_id]).isFalse()
+        assertThat(flags["com.gostudio.test.other"]).isTrue()
+        val (enabled, disabled) = parse_enabled_state(File(plugins_dir, "enabled.json").readText())
+        assertThat(enabled).containsExactly("com.gostudio.test.other")
+        assertThat(disabled).containsExactly(fixture_id)
+    }
 
     @Test
     fun `toolchain_defs 按 id 去重且以先登记的为准`() {
@@ -292,97 +457,60 @@ class plugin_manager_v2_test {
         assertThat(defs.first { it.id == "node" }.description).isEqualTo("内置声明")
     }
 
-    // ---------- 夹具与工具 ----------
-
     private val fixture_id = "com.gostudio.test.fixture"
 
     private fun fixture_manifest(
+        id: String = fixture_id,
         version: String = "1.0.0",
         api: Int = PluginApi.LEVEL,
         category: String = "",
-        menu_command: String? = null
+        min_app_version: Int = 0,
+        menu_command: String? = null,
+        with_tools: Boolean = false
     ): String {
         val category_part = if (category.isEmpty()) "" else ",\"category\":\"$category\""
         val menu_part = menu_command?.let {
             ",\"menus\":[{\"location\":\"editor.more\",\"command\":\"$it\"}]"
         }.orEmpty()
-        return "{\"id\":\"$fixture_id\",\"name\":\"测试插件\",\"version\":\"$version\",\"api\":$api" +
+        val tools_part = if (with_tools) {
+            ",\"tools\":[{\"id\":\"echo\",\"name\":\"回声\",\"icon\":\"Notes\",\"description\":\"原样\"}]"
+        } else {
+            ""
+        }
+        return "{\"id\":\"$id\",\"name\":\"测试插件-$id\",\"version\":\"$version\",\"api\":$api," +
+            "\"min_app_version\":$min_app_version" +
             "$category_part,\"entry\":\"$host_test_entry_class\"," +
-            "\"commands\":[{\"id\":\"hello\",\"title\":\"问好\",\"icon\":\"Build\"}]$menu_part}"
+            "\"commands\":[{\"id\":\"hello\",\"title\":\"问好\",\"icon\":\"Build\"}]$tools_part$menu_part}"
     }
 
-    private fun install_fixture_plugin(
+    private fun install_plugin(
+        id: String = fixture_id,
         version: String = "1.0.0",
         api: Int = PluginApi.LEVEL,
-        category: String = ""
+        category: String = "",
+        min_app_version: Int = 0,
+        with_tools: Boolean = false
     ): File {
-        val dir = File(plugins_dir, fixture_id)
+        val dir = File(plugins_dir, id)
         dir.mkdirs()
-        File(dir, "manifest.json").writeText(fixture_manifest(version = version, api = api, category = category))
+        File(dir, "manifest.json").writeText(
+            fixture_manifest(
+                id = id,
+                version = version,
+                api = api,
+                category = category,
+                min_app_version = min_app_version,
+                with_tools = with_tools
+            )
+        )
         File(dir, "code.jar").writeBytes(dex_jar_bytes())
         return dir
     }
 
-    private fun staged_plugin(manifest_json: String, with_code_jar: Boolean): File {
+    private fun staged_plugin(manifest_json: String, with_code_jar: Boolean = true): File {
         val dir = tmp.newFolder("staged")
         File(dir, "manifest.json").writeText(manifest_json)
         if (with_code_jar) File(dir, "code.jar").writeBytes(dex_jar_bytes())
         return dir
-    }
-
-    private fun plugin_zip(manifest_json: String, with_code_jar: Boolean = true): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { zip ->
-            zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write(manifest_json.toByteArray())
-            zip.closeEntry()
-            if (with_code_jar) {
-                zip.putNextEntry(ZipEntry("code.jar"))
-                zip.write(dex_jar_bytes())
-                zip.closeEntry()
-            }
-        }
-        return bytes.toByteArray()
-    }
-
-    private fun dex_jar_bytes(): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { zip ->
-            zip.putNextEntry(ZipEntry("classes.dex"))
-            zip.write(byteArrayOf(1, 2, 3, 4))
-            zip.closeEntry()
-        }
-        return bytes.toByteArray()
-    }
-
-    private fun reload_state() {
-        val method = plugin_manager::class.java.getDeclaredMethod("load_state")
-        method.isAccessible = true
-        method.invoke(plugin_manager)
-    }
-
-    private fun reset_plugin_manager() {
-        set_private_field("plugins_dir", plugins_dir)
-        set_private_field("host_version_code", 999_999)
-        set_private_field("disabled_ids", mutableSetOf<String>())
-        set_private_field("enabled_ids", mutableSetOf<String>())
-        set_private_field("plugins", emptyList<plugin_instance>())
-        set_private_field("sources", HashMap<String, plugin_install_source>())
-        set_private_field("broken_records", HashMap<String, plugin_broken_record>())
-        plugin_manager.discover()
-    }
-
-    private fun set_private_field(name: String, value: Any?) {
-        val field = plugin_manager::class.java.getDeclaredField(name)
-        field.isAccessible = true
-        field.set(plugin_manager, value)
-    }
-
-    private fun await_until(timeout_millis: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeout_millis
-        while (!condition()) {
-            if (System.currentTimeMillis() > deadline) throw AssertionError("等待插件状态超时")
-            Thread.sleep(10)
-        }
     }
 }

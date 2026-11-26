@@ -142,6 +142,7 @@ class plugin_runtime(
             when {
                 existing == null -> sync_new(source, manifest)
                 existing.version != source.version || existing.source.manifest != source.manifest -> sync_changed(source, manifest, existing)
+                existing.status == plugin_status.DISABLED -> sync_revived(source, manifest, existing)
                 else -> {}
             }
         }
@@ -438,6 +439,12 @@ class plugin_runtime(
         apply_new_manifest(source, manifest, entry)
         registry.publish(registry_publication_of(source, manifest))
         unload_in_background(entry.id, entry.name, instance, dispatcher)
+        if (manifest.load_at_startup) launch_activation(source.id)
+    }
+
+    private fun sync_revived(source: plugin_source, manifest: plugin_manifest_v2, entry: plugin_entry) {
+        apply_new_manifest(source, manifest, entry)
+        registry.publish(registry_publication_of(source, manifest))
         if (manifest.load_at_startup) launch_activation(source.id)
     }
 

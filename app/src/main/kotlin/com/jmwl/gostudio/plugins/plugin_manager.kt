@@ -58,7 +58,7 @@ object plugin_manager {
     private var host_version_code: Int = 0
     private var sources: HashMap<String, plugin_install_source> = HashMap()
     private var broken_records: HashMap<String, plugin_broken_record> = HashMap()
-    private val state_lock = Any()
+    private val mutation_lock = Any()
 
     /** 变更代数：安装/卸载/开关都会 +1；消费方（如 AI skill 索引）据此判断要不要重扫 */
     var generation: Long = 0
@@ -103,29 +103,31 @@ object plugin_manager {
 
     /** 重新扫描插件目录 */
     fun discover() {
-        val dir = ensure_dir()
-        val result = mutableListOf<plugin_instance>()
-        dir.listFiles()?.filter { it.isDirectory }?.forEach { sub ->
-            val mf = File(sub, "manifest.json")
-            if (mf.isFile) {
-                plugin_manifest.from_file(mf)?.let { manifest ->
-                    // manifest.id 必须与目录名一致，防止目录伪装
-                    if (manifest.id == sub.name) {
-                        result.add(
-                            plugin_instance(
-                                manifest = manifest,
-                                dir = sub,
-                                enabled = compute_enabled(manifest),
-                                compatible = manifest.min_app_version <= host_version_code
+        synchronized(mutation_lock) {
+            val dir = ensure_dir()
+            val result = mutableListOf<plugin_instance>()
+            dir.listFiles()?.filter { it.isDirectory }?.forEach { sub ->
+                val mf = File(sub, "manifest.json")
+                if (mf.isFile) {
+                    plugin_manifest.from_file(mf)?.let { manifest ->
+                        // manifest.id 必须与目录名一致，防止目录伪装
+                        if (manifest.id == sub.name) {
+                            result.add(
+                                plugin_instance(
+                                    manifest = manifest,
+                                    dir = sub,
+                                    enabled = compute_enabled(manifest),
+                                    compatible = manifest.min_app_version <= host_version_code
+                                )
                             )
-                        )
-                    } else {
-                        logger_manager.w(LOG_TAG, "插件目录名 ${sub.name} 与 manifest id ${manifest.id} 不一致，跳过")
+                        } else {
+                            logger_manager.w(LOG_TAG, "插件目录名 ${sub.name} 与 manifest id ${manifest.id} 不一致，跳过")
+                        }
                     }
                 }
             }
+            plugins = result.sortedBy { it.manifest.name.lowercase() }
         }
-        plugins = result.sortedBy { it.manifest.name.lowercase() }
     }
 
     /** builtin 默认启用；第三方默认禁用（装完由用户审查后手动启用） */
@@ -134,7 +136,7 @@ object plugin_manager {
         else manifest.id in enabled_ids
 
     /** 当前插件列表（已排序） */
-    fun all(): List<plugin_instance> = plugins
+    fun all(): List<plugin_instance> = synchronized(mutation_lock) { plugins }
 
     /** 启用且兼容宿主版本的插件 skills 目录列表（skills 扩展点消费） */
     fun skill_dirs(context: Context? = null): List<File> {
@@ -142,20 +144,21 @@ object plugin_manager {
         return plugins.filter { it.enabled && it.compatible }.mapNotNull { it.skill_dir() }
     }
 
-    /** 当前已启用且兼容宿主版本的代码插件（运行时 sync 的数据源） */
     fun enabled_code_plugins(): List<plugin_source> =
-        plugins.filter { it.enabled && it.compatible && it.is_code }.map { instance ->
-            plugin_source(
-                id = instance.id,
-                name = instance.manifest.name,
-                version = instance.manifest.version,
-                dir = instance.dir,
-                manifest = instance.manifest_text()
-            )
+        synchronized(mutation_lock) {
+            plugins.filter { it.enabled && it.compatible && it.is_code }.map { instance ->
+                plugin_source(
+                    id = instance.id,
+                    name = instance.manifest.name,
+                    version = instance.manifest.version,
+                    dir = instance.dir,
+                    manifest = instance.manifest_text()
+                )
+            }
         }
 
-    /** 启用/禁用插件（立即生效：先撤贡献，收尾在宿主作用域异步完成；不兼容的插件不允许开启） */
-    fun set_enabled(id: String, enabled: Boolean): Boolean {
+    /** 启用/禁用插件（不兼容宿主版本的插件不允许开启；收尾在宿主作用域异步完成） */
+    fun set_enabled(id: String, enabled: Boolean): Boolean = synchronized(mutation_lock) {
         if (plugins.none { it.id == id }) return false
         if (enabled) {
             if (plugin_host.status_of(id) == plugin_status.INCOMPATIBLE) return false
@@ -178,7 +181,7 @@ object plugin_manager {
         } else {
             plugin_host.disable_async(id)
         }
-        return true
+        true
     }
 
     /**
@@ -189,7 +192,6 @@ object plugin_manager {
      * - 或外层包一个目录（常见于 GitHub 下载的 zip）
      *
      * 校验通过后安装到 plugins/<id>/。已存在同 id 插件则覆盖更新（config.json 保留）。
-     * 代码插件额外做安装期校验（设计 §3.5）；`source` 记入 state.json。
      */
     fun install(
         context: Context,
@@ -249,7 +251,6 @@ object plugin_manager {
         manifest
     }
 
-    /** 代码插件安装期校验（设计 §3.5）；数据包插件直接放行 */
     private fun check_code_plugin(dir: File) {
         val manifest_text = runCatching { File(dir, "manifest.json").readText() }.getOrNull() ?: return
         val reasons = install_reject_reasons(manifest_text, dir)
@@ -258,26 +259,25 @@ object plugin_manager {
         }
     }
 
-    /** 记来源、按来源决定默认启用状态，代码插件在宿主作用域里热重载 */
     private fun after_installed(manifest: plugin_manifest, source: plugin_install_source) {
-        set_source(manifest.id, source)
-        if (source == plugin_install_source.MARKET) {
-            enabled_ids.add(manifest.id)
-            disabled_ids.remove(manifest.id)
-            save_enabled_state()
+        synchronized(mutation_lock) {
+            set_source(manifest.id, source)
+            if (source == plugin_install_source.MARKET) {
+                enabled_ids.add(manifest.id)
+                disabled_ids.remove(manifest.id)
+                save_enabled_state()
+            }
+            discover()
+            notify_changed()
         }
-        discover()
-        notify_changed()
         if (manifest.entry.isNotEmpty()) {
             plugin_host.scope.launch { plugin_host.reload(manifest.id) }
         }
     }
 
-    /**
-     * 代码插件安装期校验：清单解析 + 引用完整性 + code.jar（含 classes*.dex）+ 接口等级。
-     * 清单里没有 entry 的老数据包插件返回空列表（不做代码插件校验）。
-     */
     fun install_reject_reasons(manifest_json: String, dir: File): List<String> {
+        val loose = plugin_manifest.from_json(manifest_json)
+        if (loose != null && loose.entry.isEmpty()) return emptyList()
         val manifest = try {
             plugin_manifest_parser.parse(manifest_json)
         } catch (error: Throwable) {
@@ -303,15 +303,13 @@ object plugin_manager {
     private fun template_ids_for(manifest: com.jmwl.gostudio.pluginruntime.plugin_manifest_v2): Set<String> =
         manifest.project_templates.map { it.id }.toSet() + plugin_host.registered_template_ids()
 
-    /** 记录插件安装来源（写入 state.json） */
     fun set_source(id: String, source: plugin_install_source) {
-        synchronized(state_lock) { sources[id] = source }
+        synchronized(mutation_lock) { sources[id] = source }
         save_state()
     }
 
-    /** 插件的安装来源；没有记录时按 manifest 分类兜底（内置 / 本地） */
     fun source_of(id: String): plugin_install_source {
-        synchronized(state_lock) { sources[id] }?.let { return it }
+        synchronized(mutation_lock) { sources[id] }?.let { return it }
         return if (plugins.firstOrNull { it.id == id }?.builtin == true) {
             plugin_install_source.BUILTIN
         } else {
@@ -319,25 +317,24 @@ object plugin_manager {
         }
     }
 
-    /** 记录插件出错（版本取当前安装版本），供详情页与「重新启用」展示 */
     fun record_broken(id: String, reason: String) {
         val record = plugin_broken_record(
             reason = reason,
             at = System.currentTimeMillis(),
-            version = plugins.firstOrNull { it.id == id }?.manifest?.version.orEmpty()
+            version = synchronized(mutation_lock) { plugins.firstOrNull { it.id == id }?.manifest?.version.orEmpty() }
         )
-        synchronized(state_lock) { broken_records[id] = record }
+        synchronized(mutation_lock) { broken_records[id] = record }
         save_state()
     }
 
     fun clear_broken(id: String): Boolean {
-        val removed = synchronized(state_lock) { broken_records.remove(id) } != null
+        val removed = synchronized(mutation_lock) { broken_records.remove(id) } != null
         if (removed) save_state()
         return removed
     }
 
     fun broken_of(id: String): plugin_broken_record? =
-        synchronized(state_lock) { broken_records[id] }
+        synchronized(mutation_lock) { broken_records[id] }
 
     /** 版本门控：插件要求的最低宿主版本高于当前版本时拒绝 */
     private fun check_version_compatible(manifest: plugin_manifest, current_version: Int) {
@@ -364,8 +361,8 @@ object plugin_manager {
         }
     }
 
-    /** 卸载插件（删除安装目录；先撤贡献，进程/任务停止与数据目录删除在宿主作用域异步完成） */
-    fun uninstall(id: String): Boolean {
+    /** 卸载插件（删除目录） */
+    fun uninstall(id: String): Boolean = synchronized(mutation_lock) {
         val dir = ensure_dir()
         val target = File(dir, id)
         if (!target.isDirectory) return false
@@ -378,10 +375,12 @@ object plugin_manager {
             discover()
             notify_changed()
             clear_broken(id)
+            synchronized(mutation_lock) { sources.remove(id) }
+            save_state()
             plugin_host.disable_async(id, delete_data = true)
             logger_manager.i(LOG_TAG, "插件已卸载: $id")
         }
-        return ok
+        ok
     }
 
     /** 插件目录（已安装才返回）；工具配置等插件私有数据存在目录内 config.json */
@@ -529,29 +528,32 @@ object plugin_manager {
     private fun load_enabled_state() {
         val text = runCatching { enabled_file().readText() }.getOrDefault("")
         val (enabled, disabled) = parse_enabled_state(text)
-        enabled_ids = enabled.toMutableSet()
-        disabled_ids = disabled.toMutableSet()
-    }
-
-    private fun save_enabled_state() {
-        runCatching {
-            enabled_file().writeText(
-                JSONObject()
-                    .put("enabled", JSONArray(enabled_ids))
-                    .put("disabled", JSONArray(disabled_ids))
-                    .toString()
-            )
-        }.onFailure {
-            logger_manager.e(LOG_TAG, "保存插件启用状态失败: ${it.message}", it)
+        synchronized(mutation_lock) {
+            enabled_ids = enabled.toMutableSet()
+            disabled_ids = disabled.toMutableSet()
         }
     }
 
-    /** 来源与出错记录（plugins/state.json）；损坏按空处理 */
+    private fun save_enabled_state() {
+        synchronized(mutation_lock) {
+            runCatching {
+                enabled_file().writeText(
+                    JSONObject()
+                        .put("enabled", JSONArray(enabled_ids))
+                        .put("disabled", JSONArray(disabled_ids))
+                        .toString()
+                )
+            }.onFailure {
+                logger_manager.e(LOG_TAG, "保存插件启用状态失败: ${it.message}", it)
+            }
+        }
+    }
+
     private fun state_file(): File = File(ensure_dir(), STATE_FILE)
 
     private fun load_state() {
         val root = read_json_object(state_file())
-        synchronized(state_lock) {
+        synchronized(mutation_lock) {
             sources.clear()
             broken_records.clear()
             for ((id, value) in root.orEmpty()) {
@@ -583,8 +585,8 @@ object plugin_manager {
     }
 
     private fun save_state() {
-        val root = JSONObject()
-        synchronized(state_lock) {
+        synchronized(mutation_lock) {
+            val root = JSONObject()
             val ids = LinkedHashSet<String>()
             ids.addAll(sources.keys)
             ids.addAll(broken_records.keys)
@@ -602,9 +604,9 @@ object plugin_manager {
                 }
                 root.put(id, entry)
             }
-        }
-        if (!atomic_write_string(state_file(), root.toString())) {
-            logger_manager.e(LOG_TAG, "保存插件状态失败: ${state_file().path}")
+            if (!atomic_write_string(state_file(), root.toString())) {
+                logger_manager.e(LOG_TAG, "保存插件状态失败: ${state_file().path}")
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.jmwl.gostudio.plugins
 import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.PluginApi
+import com.jmwl.gostudio.pluginruntime.plugin_status
 import com.jmwl.gostudio.plugins.host.builtin_code_plugins
 import com.jmwl.gostudio.plugins.host.plugin_host
 import java.io.ByteArrayInputStream
@@ -10,15 +11,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/**
- * 内置代码插件释放:首次释放、同版本跳过、升级覆盖(数据目录保留)、异常输入跳过。
- */
 class builtin_code_plugins_test {
 
     @get:Rule
@@ -32,14 +31,16 @@ class builtin_code_plugins_test {
     fun setUp() {
         plugins_dir = tmp.newFolder("plugins")
         data_dir = tmp.newFolder("data")
-        reset_plugin_manager()
+        reset_plugin_manager(plugins_dir)
         plugin_host.reset()
+        builtin_code_plugins.staging_dir = tmp.newFolder("staging")
     }
 
     @After
     fun tearDown() {
+        builtin_code_plugins.staging_dir = null
         plugin_host.reset()
-        reset_plugin_manager()
+        reset_plugin_manager(plugins_dir)
     }
 
     @Test
@@ -56,6 +57,19 @@ class builtin_code_plugins_test {
         assertThat(installed.manifest.version).isEqualTo("1.0.0")
         assertThat(plugin_manager.source_of(builtin_id)).isEqualTo(plugin_install_source.BUILTIN)
         assertThat(plugin_manager.enabled_code_plugins().map { it.id }).containsExactly(builtin_id)
+    }
+
+    @Test
+    fun `装好运行时后释放 等异步任务结束状态为 READY 且贡献在`() {
+        plugin_host.install_runtime(plugins_dir, data_dir, tmp.newFolder("cache"), ContextWrapper(null))
+        release(builtin_id, "1.0.0")
+
+        runBlocking { plugin_host.join_teardowns() }
+
+        await_until { plugin_host.status_of(builtin_id) == plugin_status.READY }
+        assertThat(plugin_host.runtime.registry.commands.value.map { it.key })
+            .containsExactly("$builtin_id/pack")
+        assertThat(plugin_manager.all().single().enabled).isTrue()
     }
 
     @Test
@@ -111,8 +125,6 @@ class builtin_code_plugins_test {
         assertThat(plugin_manager.all()).isEmpty()
     }
 
-    // ---------- 夹具与工具 ----------
-
     private fun release(id: String, version: String) {
         builtin_code_plugins.release_from(
             ContextWrapper(null),
@@ -130,36 +142,9 @@ class builtin_code_plugins_test {
             zip.write(manifest.toByteArray())
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("code.jar"))
-            zip.write(code_jar_bytes())
+            zip.write(dex_jar_bytes())
             zip.closeEntry()
         }
         return bytes.toByteArray()
-    }
-
-    private fun code_jar_bytes(): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { zip ->
-            zip.putNextEntry(ZipEntry("classes.dex"))
-            zip.write(byteArrayOf(1, 2, 3, 4))
-            zip.closeEntry()
-        }
-        return bytes.toByteArray()
-    }
-
-    private fun reset_plugin_manager() {
-        set_private_field("plugins_dir", plugins_dir)
-        set_private_field("host_version_code", 999_999)
-        set_private_field("disabled_ids", mutableSetOf<String>())
-        set_private_field("enabled_ids", mutableSetOf<String>())
-        set_private_field("plugins", emptyList<plugin_instance>())
-        set_private_field("sources", HashMap<String, plugin_install_source>())
-        set_private_field("broken_records", HashMap<String, plugin_broken_record>())
-        plugin_manager.discover()
-    }
-
-    private fun set_private_field(name: String, value: Any?) {
-        val field = plugin_manager::class.java.getDeclaredField(name)
-        field.isAccessible = true
-        field.set(plugin_manager, value)
     }
 }

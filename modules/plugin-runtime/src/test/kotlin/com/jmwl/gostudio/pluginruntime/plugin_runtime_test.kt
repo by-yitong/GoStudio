@@ -119,6 +119,39 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `unload 后再 sync 同版本会重新登记贡献并回到 READY`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            harness.runtime.unload(DEMO_ID)
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+
+            harness.runtime.sync(listOf(demo_source()))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.runtime.registry.commands.value.map { it.id }).containsExactly("hello")
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+        }
+    }
+
+    @Test
+    fun `unload 后 sync 换了版本的条目走更新流程`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source(version = "1.0.0")))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            harness.runtime.unload(DEMO_ID)
+            harness.runtime.sync(listOf(demo_source(version = "2.0.0", command_title = "问候2")))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.runtime.states.value.single().version).isEqualTo("2.0.0")
+            assertThat(harness.runtime.registry.commands.value.single().title).isEqualTo("问候2")
+        }
+    }
+
+    @Test
     fun `onUnload 抛异常时卸载仍然完成`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(unload_boom_source()))
