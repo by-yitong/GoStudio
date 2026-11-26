@@ -117,6 +117,7 @@
           "options": [ { "value": "react", "label": "React" }, { "value": "vue", "label": "Vue" } ] },
         { "id": "appName", "title": "应用名称", "type": "text", "required": true, "pattern": "^[a-z][a-z0-9_]*$" }
       ],
+      "config": { "demo.framework": "{{framework}}" },
       "afterCreate": ["npm install"]
     }
   ],
@@ -167,7 +168,9 @@
 
 **permissions**(仅展示):`processes` 执行命令、`network` 访问网络、`files` 读写文件、`clipboard` 剪贴板、`ui` 显示界面、`floatingWindow` 悬浮窗、`installApk` 安装应用。未声明时详情页按「拥有全部权限」的固定文案展示。
 
-**commands**:`id` 在插件内唯一;全局唯一键为 `<插件id>/<命令id>`(下文记作「命令全名」)。`icon` 是 Material 图标名,由宿主白名单解析,解析不到用默认图标。
+**commands**:`id` 在插件内唯一;全局唯一键为 `<插件id>/<命令id>`(下文记作「命令全名」)。`icon` 是 Material 图标名,由宿主按「宿主图标集」解析(取值见 `docs/plugins/icons.md`),解析不到用默认图标。
+
+**图标(重要)**:图标库 `androidx.compose.material.icons` **不在正式版保留清单里**。插件代码不得直接引用它(调试版能跑、正式版会崩)。插件界面里要图标:`ui.icon("Add")` 取 `ImageVector`;宿主图标集里没有的,用 `ImageVector.Builder` 把图标写成代码。打包插件时会检查这一点,违反则打包失败并提示改法。
 
 **menus**:`command` 指向本插件 `commands` 里的 `id`。`location` 取值:
 
@@ -202,6 +205,8 @@
 - `select`:`options` 必填,取 `value`;界面按 `label` 显示
 
 **projectTemplates**:`directory` 是插件目录下的相对路径,创建项目时整目录拷贝到新项目根;文件名和文本文件内容里的占位符会被替换。内置模板由宿主代码直接提供生成函数,不走目录。占位符:`{{projectName}}`(项目名)、`{{<字段id>}}`(用户填的值)。
+- `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符。
+- `app` 段这类插件专属配置没有编辑界面;需要让用户改的,做成 `scope = project` 的设置项。
 
 **afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链。执行期间显示进度,失败时项目保留、提示原因。
 
@@ -217,6 +222,7 @@
   - `apk`:`packages` 数组,经容器内包管理器安装(沿用现有镜像测速与重试)。
   - `script`:`command`,在容器内执行的 shell 命令(环境含全部已安装工具链)。
 - `uninstall` 三种:`delete`(删 `target` 目录)| `apk`(`packages`)| `script`(`command`)。未声明则只能安装不能卸载。
+- `target` 是**容器内**的绝对路径:以 `/home/gostudio/` 开头的对应宿主的 gostudio 目录,以 `/home/` 开头的对应宿主的 home 目录,其余对应容器根文件系统内的路径。
 - `path` 追加到容器内 PATH;`env` 合并进所有命令的环境;`requires` 声明前置工具链,安装前自动先装。
 
 **configuration**:`scope` 为 `plugin`(插件级,详情页设置区) | `editor`(出现在「编辑器设置」页的插件分组) | `project`(按项目保存,经 `settings.forProject` 读写)。`type`:`boolean` | `string` | `number` | `select`。
@@ -235,7 +241,7 @@
 
 ## 4. 公开接口(plugin-api,等级 1)
 
-模块 `modules/plugin-api`,包 `com.jmwl.gostudio.pluginapi`。**公开类名一律 PascalCase**。本节的签名一经发布只增不改。
+模块 `modules/plugin-api`,包 `com.jmwl.gostudio.pluginapi`。**公开类名一律 PascalCase**。本节的签名一经发布只增不改。`ImageVector` 来自 `androidx.compose.ui.graphics.vector`(模块对 `androidx.compose.ui:ui-graphics` 是 `compileOnly` 依赖,版本走 compose BOM)。
 
 ```kotlin
 object PluginApi {
@@ -309,6 +315,7 @@ object PluginEvents {
 interface Processes {
     suspend fun run(spec: ProcessSpec): ProcessResult
     suspend fun start(spec: ProcessSpec): ProcessHandle
+    fun guestPath(hostPath: String): String?
 }
 data class ProcessSpec(
     val command: String,
@@ -412,6 +419,7 @@ interface Ui {
     fun saveToDownloads(file: File): Boolean
     suspend fun installApk(file: File): Boolean
     fun share(file: File, mimeType: String)
+    fun icon(name: String): ImageVector?
 
     data class Choice(val id: String, val label: String)
     fun interface Progress {
@@ -432,13 +440,16 @@ interface FloatingHandle {
 | `views.register` | 登记视图内容。清单里声明的视图 id 必须在这里登记实现;清单里没有的视图 id 也允许登记(只供本插件自己用 `ui.openPage` 等打开)。 |
 | `tools.register` | 同命令:必须是清单里声明的工具 id。处理函数超时抛异常,由宿主显示为失败。 |
 | `events.subscribe` | 订阅事件。清单的 `activationEvents` 里声明过的事件,第一次发生时宿主会先激活插件再派发。 |
-| `processes.run` | 一次性命令:等结束,返回完整输出。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`。 |
+| `processes.run` | 一次性命令:等结束,返回完整输出。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`。`workingDir` 是宿主上的绝对路径(例如 `project.root.absolutePath`);也接受以 `/home/` 开头的容器内路径。 |
 | `processes.start` | 长驻命令:按行读取标准输出/标准错误两个独立通道;`stdin = true` 时可写。`stop()` 只终止这一个进程及其子进程,**不影响任何别的进程**。 |
+| `processes.guestPath` | 把宿主上的文件路径换算成容器内的路径(供插件把它拼进命令文本);不在容器可见范围内的路径返回 null。 |
+| 进程的公共行为 | 宿主启动任何容器进程之前都先刷新容器内的 DNS 配置(沿用现有 `sandbox_dns`);环境变量 = 全部已安装工具链的环境 + 调用方给的 `env`(后者覆盖同名键)。 |
 | `tasks.start` | 在编辑器里登记一个「任务」:运行按钮变成停止、输出进入输出面板;用户点停止时宿主先调用 `stop`,10 秒后仍未 `finish` 则强制结束。插件停用时宿主对它的全部任务执行同样的流程。 |
 | `terminals.open` | 打开终端界面,每个 `TerminalSpec` 一个页签并立即执行命令。 |
 | `workspace` | 当前打开的项目;文件读写限制在项目根内(规范化路径后必须仍在根下,拒绝 `..` 逃逸)。`projectFile` 返回 `<项目>/.gostudio/plugins/<插件id>/<name>`,插件专属、可读写。`config` 以点路径读写项目配置树(如 `app.app_name`),`save()` 落盘。 |
 | `toolchains` | `states` 是全部已登记工具链的状态。`ensureInstalled`:未安装则显示宿主的安装进度界面并等待完成;返回是否已安装。 |
 | `ui.toast/confirm/prompt/choose/withProgress` | 宿主代为显示的提示、确认框、输入框、选择列表(底部弹层)、带进度的等待。插件自己的界面里不应自造居中弹窗。 |
+| `ui.icon` | 按名字取宿主图标集里的图标(`ImageVector`);名字不在图标集里返回 null。 |
 | `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。 |
 | `ui.openWeb` | 用宿主内置的网页预览界面打开网址(主要用于本地开发服务器)。 |
 | `ui.openFile` | 在编辑器里打开文件;`symbol` 非空时跳到该名字的函数/声明处。 |
@@ -533,7 +544,8 @@ data class view_def(val owner: String, val id: String, val title: String, val ic
 data class tool_def(val owner: String, val id: String, val name: String, val icon: String, val description: String,
                     val fields: List<form_field_def>, val timeout_millis: Long) { val key: String }
 data class project_template_def(val owner: String, val id: String, val title: String, val icon: String, val description: String,
-                                val fields: List<form_field_def>, val directory: File?, val after_create: List<String>) { val key: String }
+                                val fields: List<form_field_def>, val directory: File?, val after_create: List<String>,
+                                val config: Map<String, String>) { val key: String }
 data class project_kind_def(val owner: String, val id: String, val title: String, val template: String?, val icon: String?,
                             val markers: List<String>, val actions: Map<String, String>)
 data class language_def(val owner: String, val id: String, val name: String, val extensions: List<String>, val file_names: List<String>,
@@ -716,6 +728,12 @@ class builtin_contribution_builder {
 
 `data` 约定:涉及文件的事件带 `data["file"]`(绝对路径)。
 
+### 7.5 界面容器与主题
+
+- 插件界面一律用标准的 `MaterialTheme.colorScheme` 取颜色,不依赖宿主的私有色板(强调色与宿主一致)。
+- 宿主的每种容器(底部弹层、整页、全屏界面、悬浮窗)都把插件内容包在宿主的根主题里,保证 `MaterialTheme.colorScheme` 反映用户当前的明暗与强调色。
+- 全屏容器 `plugin_screen_activity`:继承 `AppCompatActivity`,清单属性与被替换的两个界面一致——`android:exported="false"`、`android:windowSoftInputMode="adjustResize"`、`android:theme="@style/Theme.GoStudio.MaterialSharedAxis"`、`android:configChanges="orientation|screenSize|keyboardHidden"`。这样插件里的原生控件(Material 按钮等)能正常渲染。
+
 ## 8. App 侧目录与模块
 
 ```
@@ -760,10 +778,11 @@ androidx.appcompat.**
 androidx.core.**
 androidx.activity.**
 androidx.lifecycle.**
+androidx.drawerlayout.**
 com.android.apksig.**(已有规则)
 ```
 
-插件打包时:上面这些依赖一律 `compileOnly`,不得打进 `code.jar`。
+插件打包时:上面这些依赖一律 `compileOnly`,不得打进 `code.jar`。图标库 `androidx.compose.material.icons` **不在**保留清单里,原因与替代做法见 §3.4。
 
 实测(master 上 `:app:assembleRelease` 的未签名包体积,2026-11-26):
 
@@ -772,6 +791,8 @@ com.android.apksig.**(已有规则)
 | 现状(不保留) | 14.3 MB |
 | kotlin + coroutines + compose(不含扩展图标) | 19.0 MB(+4.7 MB,用户已确认接受) |
 | 再加 material + appcompat + core + activity + lifecycle(「App 界面」做成插件所需) | 20.2 MB(+5.9 MB) |
+
+另保留 `androidx.drawerlayout`(「App 界面」的可视化设计器用到;体量很小,未单独测量)。图标库不保留(全保留会再增加约 4.1 MB)。
 
 ### 9.3 发版检查
 
@@ -841,6 +862,23 @@ com.android.apksig.**(已有规则)
 ### 12.4 行为要求
 
 与迁移前一致:新建 App 界面项目生成的文件内容等价;在宿主内运行;可视化编辑并可跳到事件函数;打包 APK(签名、安装或导出);SDK 自动升级;悬浮窗。
+
+迁移时必须改掉的宿主依赖(现状都写在 App 模块里):
+
+| 现在的写法 | 迁移后 |
+|---|---|
+| `app_theme_provider.colors`(宿主私有色板,设计器里约 20 处) | `MaterialTheme.colorScheme` 的对应角色(设计 §7.5) |
+| `Icons.Default.*`(图标库,共用到 12 个:Add、AddBox、AccountTree、ChevronRight、Close、Dashboard、Delete、DragHandle、ExpandLess、ExpandMore、Save、Sort) | `ui.icon("Add")` 等;这 12 个名字必须在宿主图标集里 |
+| `proot_manager` / `toolchain_manager.project_environment` 起进程 | `processes` / `tasks` |
+| `sandbox_dns.refresh` | 不再需要(宿主起进程前统一刷新) |
+| NDK sysroot 放在 gostudio 目录下的 `.ndk-sysroot` | 工具链条目,`target: "/home/gostudio/.ndk-sysroot"`,`asset` 安装 |
+| zig(`apk add zig`) | 工具链条目,`apk` 配方 |
+| zig 全局缓存目录 | 插件数据目录下的 `.cache/zig`,经 `processes.guestPath` 取容器内路径 |
+| `app_toast` | `ui.toast` |
+| `build_exporter.export_to_downloads` | `ui.saveToDownloads` |
+| 项目的 `app` 段由宿主在建项目时写入 | 模板的 `config` 字段(应用名、包名),打包时经 `workspace.config` 读取 |
+
+插件 zip 由本仓库的 Gradle 任务生成,里面的 `ndk-sysroot.tar.gz` 不会再被打包工具自动解压;现有的「有 gzip 头就去压」的兼容代码保留。
 
 ## 13. 开发者工作流
 

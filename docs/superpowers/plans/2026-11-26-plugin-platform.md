@@ -22,6 +22,7 @@
 - 宿主与内部模块的类名、函数名、文件名全小写下划线;`modules/plugin-api` 的公开类型用 PascalCase。
 - 不新增第三方依赖;版本一律走 `gradle/libs.versions.toml`。
 - `modules/plugin-api` 只增不改;`PluginApi.LEVEL == 1`。
+- 插件代码(含内置的「App 界面」插件、官方示例、开发者模板)不得引用图标库 `androidx.compose.material.icons`:它不在正式版保留清单里,引用了会在正式版崩溃。图标一律经 `ui.icon(名字)` 取宿主图标集,或用 `ImageVector.Builder` 写成代码。
 - 精确字符串(不得改写):
   - 清单键:`api`、`entry`、`loadAtStartup`、`activationEvents`、`permissions`、`commands`、`menus`、`views`、`tools`、`projectTemplates`、`projectKinds`、`languages`、`toolchains`、`configuration`、`settingsPages`
   - 菜单位置:`editor.more`、`editor.toolbar`、`fileTree.context`、`project.actions`、`tools.page`、`settings.main`
@@ -49,7 +50,7 @@
 
 **Interfaces:**
 - Produces:设计 §4 的全部公开类型,逐字照抄签名;设计 §5、§5.1 的运行时与注册表类型。
-- 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
+- 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime`、`androidx.compose.ui:ui-graphics` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
 - 运行时内部必须提供:`plugin_manifest_parser.parse(json: String): plugin_manifest_v2`、`plugin_manifest_validator.validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String>`(实现设计 §3.5 的 2–5 条,返回给用户看的原因)、`plugin_code_loader`(接口:`fun load(code_file: File, cache_dir: File): ClassLoader`;默认实现用 `DexClassLoader`,父加载器为宿主类加载器)、`builtin_owner == "builtin"`。
 - `plugin_runtime` 的构造函数另有一个带默认值的参数 `code_loader`,并公开设计 §5 列出的四个 `register_*_impl` 方法(宿主实现 `PluginContext` 时转交插件登记的实现);两个模块都启用 `kotlin.compose` 编译器插件(否则 `@Composable` 函数类型在两个模块里的编译产物不一致)。
 
@@ -65,6 +66,10 @@
 9. 健壮性:`onUnload` 抛异常只记日志,卸载一定走完(状态回到未加载、线程关闭);`onLoad` 期间调用方被取消时只做清理、状态保持 `READY`、把取消继续抛出;激活完成时在锁内复核「仍在列表里、清单没变、没被停用」,不满足就丢弃刚加载的实例并报错。新增 `fun clear_broken(plugin_id: String)`:`BROKEN` 的插件在它被调用之前,`sync` 不会重新登记、不会重新激活、不会重复上报;清单或版本变化时 `sync` 返回前贡献就已经是新清单的(旧实例卸载在后台完成)。
 10. 登记规则:命令、工具必须是清单里声明的 id,否则登记时抛异常;视图和事件订阅不受此限。
 11. 校验补充(设计 §3.5 第 6 条):未知的视图 `container`、`projectKinds[].actions` 里五个动作之外的键、`delete` 配方缺少 `target`、`toolchains[].env` 的值不是字符串,各返回一条带位置的原因。
+12. 契约补充(设计 §3.3、§3.4、§4 已更新):
+    - `Ui` 增加 `fun icon(name: String): ImageVector?`(`ImageVector` 来自 `androidx.compose.ui.graphics.vector`)。
+    - `Processes` 增加 `fun guestPath(hostPath: String): String?`。
+    - 清单 `projectTemplates[].config`(对象,键是点路径,值支持占位符)解析进 `plugin_manifest_v2`,并出现在 `project_template_def` 末尾的新字段 `config: Map<String, String>`(内置登记的 builder 方法 `project_template` 同样增加带默认值 `emptyMap()` 的 `config` 参数)。
 
 **验收(必须全部通过的用例):**
 - 清单:完整清单解析出全部贡献;未知键被忽略;无 `entry` 的老数据包清单解析后不是代码插件。
@@ -81,6 +86,7 @@
 - 登记规则:清单外的命令 id、工具 id 登记时抛异常;清单外的视图 id 可以登记。
 - 贡献映射:清单里的菜单、项目模板、项目类型、语言、工具链、设置项、设置页都逐项映射进注册表。
 - 校验补充:未知 `container`、`actions` 里的未知键、`delete` 缺 `target`、`env` 非字符串,各返回一条带位置的原因。
+- 契约补充:清单里的 `projectTemplates[].config` 逐项进入注册表的 `project_template_def.config`;没写 `config` 时是空映射;接口快照包含 `Ui.icon` 与 `Processes.guestPath`。
 - 接口快照:测试通过;临时改一个签名后测试失败(改回)。
 - 命令:`./gradlew :modules:plugin-api:testDebugUnitTest :modules:plugin-runtime:testDebugUnitTest` 全绿。
 
@@ -97,7 +103,7 @@
 - Test: `modules/toolchain-runtime/src/test/.../guest_command_spec_test.kt`;`app/src/test/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor_test.kt`、`toolchain_environment_test.kt`
 
 **Interfaces:**
-- Consumes:Task 1 的 `toolchain_def`、`toolchain_recipe`、`toolchain_log`。
+- Consumes:Task 1 的 `toolchain_def`、`toolchain_recipe`、`toolchain_detect_recipe`、`toolchain_log`。
 - Produces(包 `com.jmwl.gostudio.toolchain.runtime`):
   ```kotlin
   data class toolchain_environment_snapshot(val path: String, val env: Map<String, String>)
@@ -111,7 +117,7 @@
       fun stop()
       suspend fun await_exit(): Int
   }
-  class guest_process_runner(paths: toolchain_runtime_paths, environment: () -> toolchain_environment_snapshot) {
+  class guest_process_runner(paths: toolchain_runtime_paths, environment: () -> toolchain_environment_snapshot, before_start: () -> Unit = {}) {
       suspend fun run(spec: guest_command_spec): guest_command_result
       suspend fun start(spec: guest_command_spec): guest_process_session
   }
@@ -127,15 +133,15 @@
       suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean
   }
   ```
-  另:在 `modules/plugin-runtime` 的 `toolchain_def` 末尾加一个带默认值的字段 `detect_recipe: toolchain_detect_recipe? = null`(类型定义见设计 §5.1),清单解析器把清单里的 `detect` 解析进去;补对应的解析与校验用例。
+  `toolchain_def.detect_recipe`(`guest_file` / `guest_command`)由 Task 1 提供,本任务只负责按配方求解。
 
 **实现要求:**
-1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(`--kill-on-exit`),命令前加 `exec`,让停止时能准确终止目标程序。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。
+1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(`--kill-on-exit`),命令前加 `exec`,让停止时能准确终止目标程序。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。每次 `run` / `start` 启动进程前先调用 `before_start`;`toolchain_runtime_provider.guest_runner()` 传入 `{ sandbox_dns.refresh(gostudio_application.instance) }`,与 `proot_manager` 现有做法一致(不刷新的话容器内的网络解析会超时)。
 2. `run` 用 `start` 实现:收集两路输出直到退出或超时;超时 `stop()` 并返回 `timed_out = true`。输出是原始行,不加前缀、不去缩进。
 3. 已安装的判定统一走 `toolchain_detector.installed_version(def)`:有 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在则版本取 `def.version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `def.detect()`;结果非 null 即已安装。`toolchain_contributions.installed()` 与 `toolchain_environment.snapshot()` 都用它。`toolchain_environment.snapshot()`:PATH = 已安装工具链的 `path`(容器内路径)依次前置 + 现有 PATH;env = 各工具链 `env` 合并(后者覆盖同名键)。
 4. `toolchain_manager.project_environment` 组装 PATH 与环境时并入 `toolchain_environment.snapshot()` 的结果;现有 Go 的变量保持不变。
 5. `toolchain_archive_extractor.extract(archive: File, target_dir: File, strip_components: Int)`:支持 `.tar.gz`、`.tgz`、`.tar.xz`、`.tar`、`.zip`,用仓库已有的 Apache Commons Compress 与 xz;保留可执行位;解到临时目录成功后原子改名到目标(目标已存在则先删)。防路径穿越。
-6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:`archive`(先装 `requires`;`url` 失败依次试 `mirrors`,`asset` 取插件目录下的文件;校验 `sha256`;解到 `<rootfs>/<target>`)、`apk`(沿用现有镜像测速与 `apk update && apk add`)、`script`(在容器内执行 `command`)。`uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
+6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:`archive`(先装 `requires`;`url` 失败依次试 `mirrors`,`asset` 取插件目录下的文件;校验 `sha256`;解到 `target` 对应的宿主目录——换算规则见设计 §3.4:`/home/gostudio/` 开头对应 gostudio 目录,`/home/` 开头对应 home 目录,其余对应 rootfs 内的路径)、`apk`(沿用现有镜像测速与 `apk update && apk add`)、`script`(在容器内执行 `command`)。`uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
 7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表)。
 
 **验收:**
@@ -151,7 +157,7 @@
 **目标**:实现插件能调用的全部服务(设计 §4.1),不依赖插件管理界面与编辑器接线。
 
 **Files:**
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_*_service.kt`(每个服务一个文件)、`plugin_ui_navigator.kt`、`plugin_event_bus.kt`、`editor_task_store.kt`、`plugin_output_channels.kt`
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/plugin_*_service.kt`(每个服务一个文件)、`plugin_ui_navigator.kt`、`plugin_event_bus.kt`、`editor_task_store.kt`、`plugin_output_channels.kt`、`host_icon_registry.kt`、`foreground_activity_tracker.kt`
 - Modify: `app/build.gradle.kts`(依赖 `:modules:plugin-api`、`:modules:plugin-runtime`)
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/*_test.kt`
 
@@ -211,6 +217,7 @@
 8. 工具链:`states` 来自 `toolchain_contributions.installed()` 的探测结果与安装中的状态;`ensureInstalled` 未安装时用现有 `install_progress_dialog` 的后台任务机制执行 `toolchain_installer.install`,等待完成后返回结果。
 9. 界面服务:新建 `foreground_activity_tracker`(用 `Application.registerActivityLifecycleCallbacks` 记录当前前台 Activity,在 `plugin_host.init` 里注册)。`toast` / `confirm` / `prompt` / `choose` / `withProgress` 显示在当前前台 Activity 上(没有前台 Activity 时 `confirm` 返回 false、`prompt` / `choose` 返回 null、`withProgress` 仍然执行);弹窗、选择列表用 Material3 / 现有组件,不手搓。导航类方法转给 `plugin_ui_navigator_holder.navigator`(为空时返回 null 并记日志);`saveToDownloads` 写入公共「下载」目录(Android 10 及以上用 `MediaStore`,否则直接写文件);`installApk` 经清单里已有的 FileProvider(`${applicationId}.file_provider`)发起安装;`share` 发系统分享意图。
 10. 事件总线:`publish` 转给运行时的 `dispatch`;运行时未初始化时直接返回。
+11. 图标(设计 §3.4):`host_icon_registry` 用 `when` 直接引用的方式登记「宿主图标集」(名字 → `ImageVector`),提供 `fun icon(name: String): ImageVector?` 与 `val names: Set<String>`;`plugin_ui_service.icon(name)` 从这里取,大小写不敏感,找不到返回 null。图标集包含现有 `editor_chrome.kt` 里 `plugin_tool_icon` 白名单的全部名字,再加上:Add、AddBox、AccountTree、ArrowBack、ArrowDropDown、ArrowForward、Build、BugReport、Check、CheckCircle、ChevronLeft、ChevronRight、Clear、Close、Code、ContentCopy、ContentCut、ContentPaste、Create、Dashboard、DateRange、Delete、Done、Download、DragHandle、Edit、Email、ErrorOutline、ExpandLess、ExpandMore、Extension、FileCopy、Folder、FolderOpen、Fullscreen、FullscreenExit、Home、Info、KeyboardArrowDown、KeyboardArrowLeft、KeyboardArrowRight、KeyboardArrowUp、List、Lock、Menu、MoreVert、MoreHoriz、OpenInNew、Pause、PlayArrow、Refresh、RemoveRedEye、Save、Search、Send、Settings、Share、Sort、Star、Stop、Storage、Sync、Terminal、TouchApp、Undo、Redo、Upload、Visibility、VisibilityOff、Warning、Tune、Flag、History、Layers、Link、Palette、PushPin、Schedule、SelectAll、TextFields、ViewList、Widgets。某个名字在当前版本的图标库里解析不到,就把它从集合里去掉并在报告里列出(不要为此新增依赖或改版本)。
 
 **验收:**
 - 存储:并发 8 线程各写 25 个键全部落盘;文件损坏时写入被放弃、文件保持原样。
@@ -313,7 +320,7 @@
 
 **实现要求:**
 1. 界面依据 UX §3–§5、§8、§10、§11 与设计稿 `docs/design/plugins/`。开工先加载 `ui-conventions` 技能。
-2. 容器(设计 §3.4、UX §7):`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(清单里登记,主题与编辑器一致),内容是 `plugin_view_host`,带返回按钮和标题;`editor.panel` / `editor.output` 两种容器在 Task 6 接线,本任务的 `plugin_view_host` 是共用的渲染入口。`UiScope.activity` 只在 `screen` 里非空。
+2. 容器(设计 §3.4、UX §7):`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(内容是 `plugin_view_host`,带返回按钮和标题;清单属性见设计 §7.5:继承 `AppCompatActivity`,`exported=false`、`windowSoftInputMode=adjustResize`、主题 `@style/Theme.GoStudio.MaterialSharedAxis`、`configChanges="orientation|screenSize|keyboardHidden"`);所有容器(弹层、整页、全屏、悬浮窗)都把插件内容包在宿主根主题里(设计 §7.5),让 `MaterialTheme.colorScheme` 在插件界面里可用;`editor.panel` / `editor.output` 两种容器在 Task 6 接线,本任务的 `plugin_view_host` 是共用的渲染入口。`UiScope.activity` 只在 `screen` 里非空。
 3. `plugin_view_host`:先显示加载态,`resolve_view` 成功后渲染;插件没有登记这个视图时显示一行「该插件没有提供此界面」并调用 `on_unavailable`;组合期间抛出的异常不用接(交给崩溃归属)。视图从注册表里消失时(插件被停用或出错),所在容器自动关闭:弹层关闭、整页返回、全屏界面结束。
 4. 参数与返回值经 `plugin_view_transfers` 传递(路由和 Intent 只带 token)。`open_screen` 在 Activity 关闭时拿到 `UiScope.close(result)` 的值。
 5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView),`open_web` 打开它。只在 https 或 localhost 地址下放行明文流量以外的限制不做额外处理(清单已允许明文)。
@@ -409,11 +416,11 @@
   包 `com.jmwl.gostudio.plugins.host`:`object builtin_project_contributions { fun register() }`。
 
 **实现要求:**
-1. 拷目录:整目录拷贝到项目根;文件名和 1MB 以内的 UTF-8 文本文件内容里替换占位符 `{{projectName}}` 与各字段 id 的 `{{<id>}}`;二进制文件原样拷贝。
+1. 拷目录:整目录拷贝到项目根;文件名和 1MB 以内的 UTF-8 文本文件内容里替换占位符 `{{projectName}}` 与各字段 id 的 `{{<id>}}`;二进制文件原样拷贝。`def.config` 的每个键值(值先做占位符替换)按点路径写进项目配置,与 `template` 一起落盘。
 2. `after_create` 命令在项目根依次执行(环境含全部已安装工具链);任一失败则 `after_create_ok = false` 并带原因,项目保留。
 3. 字段校验:`required` 非空、`pattern` 匹配、`select` 的值在选项内;返回「字段 id → 原因」。
 4. 内置贡献:hello、cli、database、gin、gorm 五个模板用现有生成函数登记(生成内容逐字不变,含 `go.mod`);`http`、`http-request`、`webapi` 这三个代码里有、弹窗里没有的模板同样登记但标为不显示(给 `project_template_def` 的内置登记加一个 `hidden` 参数,不出现在弹窗、仍能被 `projectKinds.template` 引用);默认类型 `go`(无动作)。
-5. `project_manager.create_project`:不再按 `template_id` 分支,改为查注册表 → 内置 factory 或目录模板 → 写项目配置(`template` = 模板 id,`app` 段为空)。App 界面模板这一步先保持现状(Task 11、Task 12 迁移):在注册表里临时登记一个指向现有生成函数的内置模板,保证弹窗与创建流程统一走注册表。
+5. `project_manager.create_project`:不再按 `template_id` 分支,改为查注册表 → 内置 factory 或目录模板 → 写项目配置(`template` = 模板 id,`app` 段为空)。App 界面模板这一步先保持现状(Task 11、Task 12 迁移):在注册表里临时登记一个指向现有生成函数的内置模板,保证弹窗与创建流程统一走注册表。这个临时模板照旧写项目的 `app` 段(`app.app_name`、`app.package_name`,默认值规则与现有 `create_project` 相同),行为不变;弹窗里它的两个字段(应用名称、包名)改用声明式字段表达。
 6. 新建项目弹窗(UX §8、设计稿 `new-project-dialog.html`):模板网格全部来自注册表(隐藏的除外),插件模板排在内置之后;第二步按 `fields` 渲染(文本、单选 chips、开关;单选超过 6 项用底部弹层选择);校验不通过不能创建;选了插件模板时在「已选择模板」下方显示一行「由插件 xx 提供」。
 7. 项目类型判定按设计 §3.4 的顺序。
 8. 运行按钮与动作列表(设计 §7.1、UX 相关部分):类型有 `run` 则点击执行该命令,否则保持现状;类型声明了其他动作或 `project.actions` 有菜单项时,在运行按钮旁显示下拉入口(顺序:run 之外的动作在前、菜单贡献在后),每一项执行对应命令。
@@ -533,8 +540,9 @@
    -keep class androidx.core.** { *; }
    -keep class androidx.activity.** { *; }
    -keep class androidx.lifecycle.** { *; }
+   -keep class androidx.drawerlayout.** { *; }
    ```
-2. 检查脚本:遍历映射文件里「原名 → 新名」的每一行,原名以保留清单任一包名开头的,新名必须与原名完全相同,且不能是 `R8$$REMOVED$$` 开头;发现违例逐条打印并以 1 退出。APK 检查:解出全部 `classes*.dex`,确认以下类存在且没有混淆后的同名包类:`Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;`、`Lkotlin/jvm/internal/Intrinsics;`、`Landroidx/compose/runtime/Composer;`、`Lcom/google/android/material/button/MaterialButton;`、`Landroidx/appcompat/app/AppCompatActivity;`。
+2. 检查脚本:遍历映射文件里「原名 → 新名」的每一行,原名以保留清单任一包名开头的,新名必须与原名完全相同,且不能是 `R8$$REMOVED$$` 开头;发现违例逐条打印并以 1 退出。APK 检查:解出全部 `classes*.dex`,确认以下类存在且没有混淆后的同名包类:`Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;`、`Lkotlin/jvm/internal/Intrinsics;`、`Landroidx/compose/runtime/Composer;`、`Lcom/google/android/material/button/MaterialButton;`、`Landroidx/appcompat/app/AppCompatActivity;`、`Landroidx/drawerlayout/widget/DrawerLayout;`。
 3. 发版工作流:`assembleRelease` 之后增加一步运行 `bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/*.apk`。
 4. README:说明插件分「数据包插件」和「Kotlin 插件」;Kotlin 插件会在 App 内运行代码、拥有 App 的全部权限;开发文档入口指向 `docs/plugins/`。
 
@@ -569,8 +577,9 @@
    - 设计器:`designer` 视图;原 `setResult` 改为 `UiScope.close(result)`;`design` 命令接住结果后调用 `ui.openFile(入口文件, symbol = 事件函数名)`,保持「跳到事件函数」的行为。
    - 悬浮窗:`floating_window_manager` 不迁;改用 `ui.showFloating`。
    - 打包与导出:APK 打包、二进制 Manifest 编辑、so 构建支持迁入插件;壳模板、NDK sysroot、默认签名材料从 `plugin.dir` 下的 `assets/apkpack/` 读;生成的 APK 先写到 `plugin.dataDir`,再按用户选择调用 `ui.installApk` 或 `ui.saveToDownloads` / `ui.share`。
-   - 项目配置的 `app` 段:经 `workspace.config(project)` 读写。
-   - 工具链:so 构建需要的 zig 与 NDK sysroot 在清单的 `toolchains` 里声明(sysroot 用 `asset` 方式安装)。
+   - 项目配置的 `app` 段:建项目时由模板的 `config` 字段写入(`app.app_name`、`app.package_name`,默认值规则与现状一致);打包时经 `workspace.config(project)` 读取。
+   - 工具链:so 构建需要的 zig 与 NDK sysroot 在清单的 `toolchains` 里声明(sysroot 用 `asset` 方式安装,`target: "/home/gostudio/.ndk-sysroot"`;zig 用 `apk` 配方;装之前用 `toolchains.ensureInstalled`)。zig 全局缓存放插件数据目录下的 `.cache/zig`,容器内路径经 `processes.guestPath` 取。不再自己调 `sandbox_dns`(宿主起进程前统一刷新)。
+   - 图标与主题(全局约束 + 设计 §7.5、§12.4):设计器里的 `Icons.Default.*` 全部换成 `ui.icon(名字)`;`app_theme_provider.colors` 全部换成 `MaterialTheme.colorScheme` 的对应角色。插件的 dex 里不得出现对图标库的引用。
    - SDK 自动升级:订阅 `project.opened`,比对插件自带模板里的 `sdk_version.txt` 与项目里的副本,逻辑保持。
    - 项目模板:现有模板字符串与 SDK 目录改成 `plugin-assets/template/` 下的文件 + 占位符,字段 `appName`、`packageName`;生成内容与现在等价。
 4. 入口类 `com.gostudio.appui.app_ui_plugin`:`onLoad` 里登记全部命令、视图与事件订阅。
@@ -600,7 +609,7 @@
 - Produces:APK 的 `assets/plugins-code/com.gostudio.appui.zip`(构建期生成,不入库)。
 
 **实现要求:**
-1. 资产接线:`:plugins:app-ui:buildPluginZip` 把 zip 输出到 `plugins/app-ui/build/plugin-dist/`;App 的 `android.sourceSets.main.assets` 增加这个生成目录的映射(目标路径 `plugins-code/`),并让资产合并任务依赖它。`plugins/app-ui/build/` 已被忽略,不提交二进制。
+1. 资产接线:`:plugins:app-ui:buildPluginZip` 把 zip 输出到 `plugins/app-ui/build/plugin-dist/`;App 的 `android.sourceSets.main.assets` 增加这个生成目录的映射(目标路径 `plugins-code/`),并让资产合并任务依赖它。`plugins/app-ui/build/` 已被忽略,不提交二进制。`.zip` 加进 `androidResources.noCompress`(插件 zip 里已经是压缩内容,不必再压)。
 2. 删除 App 里的旧实现:清单里的 `runtime_host_activity` 与 `layout_designer_activity`;`editor_activity` 里 App 界面的运行、打包、设计器启动、SDK 升级、生成控件声明;`project_manager` 里 App 界面的模板字符串与建项目分支;`new_project_dialog` 的 App 界面专属表单;`main_screen` 的 App 界面图标特判;Task 6、Task 7 里为过渡保留的 App 界面内置命令与内置模板登记。
 3. 确认全仓没有残留对已删类的引用;`shell` 模块保持不变(壳模板 APK 的来源)。
 4. 内置代码插件首次释放:版本取自插件清单;旧版本 App 升级上来时,原来由 App 直接提供的 App 界面功能,在新版本里由这个插件提供,用户不需要任何操作。
@@ -621,7 +630,7 @@
 - Create: `modules/plugin-api/export_sdk.gradle.kts`(或写在模块构建脚本里的任务 `exportSdk`)
 - Create: `examples/plugins-kotlin/template/**`(独立 Gradle 工程:`settings.gradle.kts`、`build.gradle.kts`、`gradle/libs.versions.toml`、`libs/plugin-api.jar`、`gradle/wrapper/*`、`plugin/manifest.json`、`src/main/kotlin/.../demo_plugin.kt`、`plugin-assets/`)
 - Create: `examples/plugins-kotlin/demo-everything/**`(基于模板)
-- Create: `docs/plugins/README.md`、`manifest.md`、`extension-points.md`、`services.md`、`threading-and-errors.md`、`compatibility.md`、`publishing.md`、`acceptance.md`
+- Create: `docs/plugins/README.md`、`manifest.md`、`extension-points.md`、`services.md`、`threading-and-errors.md`、`compatibility.md`、`publishing.md`、`icons.md`、`acceptance.md`
 - Modify: `README.md`(插件一节的任务 10 已改,这里补链接)
 
 **Interfaces:**
@@ -630,9 +639,9 @@
 
 **实现要求:**
 1. 模板工程不依赖本仓库的其他模块:`compileOnly(files("libs/plugin-api.jar"))`,Kotlin、Compose、coroutines 的版本在模板自带的 `libs.versions.toml` 里锁定为与宿主相同的值(2.3.10、2025.10.01、1.10.2)。
-2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar` → 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`;构建时做与 Task 11 相同的三项校验(清单合法、入口类在 dex 里、没有把保留清单里的库打进 dex)。
+2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar` → 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`;构建时做四项校验(清单合法、入口类在 dex 里、没有把保留清单里的库打进 dex、dex 里没有对图标库 `androidx/compose/material/icons/` 的引用——有就失败并提示「用 ui.icon(名字) 或把图标写成代码」)。
 3. 官方示例 `com.gostudio.demo.everything` 覆盖:命令与全部六个菜单位置;五种视图容器;带选项的工具;带字段与 `afterCreate` 的项目模板;带动作的项目类型;一门语言(自带一个简单的语法文件);一个工具链(用 `script` 配方在容器内装一个示例命令);三种作用域的设置项;设置页;输出通道;事件订阅;键值存储。
-4. 文档用大白话,面向没接触过本项目的开发者:快速开始(环境、模板、构建、导入 App 验证)、清单字段参考(逐字段:类型、是否必填、含义、示例)、每个扩展区域怎么写(附示例代码)、服务参考、线程与出错规则、兼容性(接口等级、保留清单、宿主升级后插件要重编)、发布流程。`acceptance.md` 是这次改动的真机验收清单(给项目作者用)。
+4. 文档用大白话,面向没接触过本项目的开发者:快速开始(环境、模板、构建、导入 App 验证)、清单字段参考(逐字段:类型、是否必填、含义、示例)、每个扩展区域怎么写(附示例代码)、服务参考、线程与出错规则、兼容性(接口等级、保留清单、宿主升级后插件要重编)、发布流程。`icons.md` 列出宿主图标集的全部名字,并给出「把图标写成代码」的做法。`acceptance.md` 是这次改动的真机验收清单(给项目作者用)。
 5. 在本机跑通 `demo-everything` 的 `./gradlew buildPlugin`,并确认产出的 zip 能通过运行时的清单校验。
 
 **验收:**
