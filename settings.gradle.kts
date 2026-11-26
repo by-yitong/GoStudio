@@ -27,6 +27,8 @@ include(
     ":modules:sora-language-textmate",
     ":modules:sora-oniguruma-native",
     ":modules:gopls-lsp",
+    ":modules:plugin-api",
+    ":modules:plugin-runtime",
     ":modules:toolchain-runtime",
     ":modules:terminal-view",
     ":modules:terminal-emulator"
