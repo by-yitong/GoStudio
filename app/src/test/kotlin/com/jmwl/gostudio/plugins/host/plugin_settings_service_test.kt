@@ -126,16 +126,16 @@ class plugin_settings_service_test {
     }
 
     @Test
-    fun `set 后 changes 发射新值`() = runBlocking<Unit> {
+    fun `set 后 changes 发射归一化后的值`() = runBlocking<Unit> {
         val service = service()
         val received = mutableListOf<Any?>()
         val collector = launch {
-            service.changes("appName").take(1).collect { received.add(it) }
+            service.changes("retries").take(1).collect { received.add(it) }
         }
         delay(200)
-        service.set("appName", "新名字")
+        service.set("retries", 3)
         collector.join()
-        assertThat(received).containsExactly("新名字")
+        assertThat(received).containsExactly(3L)
     }
 
     @Test

@@ -13,8 +13,6 @@ class plugin_tasks_service_test {
 
     @Before
     fun setUp() {
-        editor_task_store.scope.cancel()
-        editor_task_store.scope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Default)
         editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
         editor_task_store.clear()
     }

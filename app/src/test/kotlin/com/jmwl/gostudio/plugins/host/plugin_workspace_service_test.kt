@@ -74,7 +74,8 @@ class plugin_workspace_service_test {
         val file = service().projectFile(project, "cache.json")
         val expected = File(File(File(project.root, ".gostudio"), "plugins"), "$plugin_id/cache.json")
         assertThat(file.absolutePath).isEqualTo(expected.absolutePath)
-        assertThat(file.parentFile.exists()).isTrue()
+        assertThat(file.parentFile).isNotNull()
+        assertThat(file.parentFile!!.exists()).isTrue()
         assertThrows(IllegalArgumentException::class.java) { service().projectFile(project, "../x") }
         assertThrows(IllegalArgumentException::class.java) { service().projectFile(project, "a/b") }
     }

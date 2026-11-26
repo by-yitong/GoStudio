@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,22 +44,41 @@ import com.jmwl.gostudio.pluginapi.Ui
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class plugin_dialog_progress(val message: String, val percent: Int?)
 
+internal class progress_dialog_handle internal constructor(private val view: ComposeView) {
+    fun close() {
+        plugin_dialog_overlay.post {
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+    }
+}
+
 object plugin_dialog_overlay {
 
     private val gate = Mutex()
     private val progress_slot = AtomicBoolean(false)
-    private val main_handler = Handler(Looper.getMainLooper())
+    private val main_handler by lazy { Handler(Looper.getMainLooper()) }
+    internal var main_poster: (Runnable) -> Unit = { main_handler.post(it) }
+
+    internal fun post(runnable: Runnable) {
+        main_poster(runnable)
+    }
+
+    internal fun is_progress_slot_busy(): Boolean = progress_slot.get()
 
     suspend fun confirm(
-        activity: Activity,
+        activity: Activity?,
         title: String,
         message: String,
         confirm_text: String,
@@ -66,42 +86,56 @@ object plugin_dialog_overlay {
     ): Boolean {
         val live = live_activity(activity) ?: return false
         return gate.withLock {
-            show_on(live) { on_done ->
+            show_on(live, false) { on_done ->
                 confirm_content(title, message, confirm_text, cancel_text, on_done)
             }
         }
     }
 
-    suspend fun prompt(activity: Activity, title: String, message: String, initial: String): String? {
+    suspend fun prompt(activity: Activity?, title: String, message: String, initial: String): String? {
         val live = live_activity(activity) ?: return null
         return gate.withLock {
-            show_on(live) { on_done ->
+            show_on(live, null as String?) { on_done ->
                 prompt_content(title, message, initial, on_done)
             }
         }
     }
 
-    suspend fun choose(activity: Activity, title: String, options: List<Ui.Choice>): Ui.Choice? {
+    suspend fun choose(activity: Activity?, title: String, options: List<Ui.Choice>): Ui.Choice? {
         val live = live_activity(activity) ?: return null
         return gate.withLock {
-            show_on(live) { on_done ->
+            show_on(live, null as Ui.Choice?) { on_done ->
                 choose_content(title, options, on_done)
             }
         }
     }
 
     suspend fun <T> with_progress(activity: Activity?, title: String, block: suspend (Ui.Progress) -> T): T {
+        return run_with_progress_dialog(
+            claim = { state ->
+                live_activity(activity)?.let { target ->
+                    claim_progress_dialog(target, title, state)
+                }
+            },
+            block = block
+        )
+    }
+
+    internal suspend fun <T> run_with_progress_dialog(
+        claim: suspend (MutableStateFlow<plugin_dialog_progress>) -> progress_dialog_handle?,
+        block: suspend (Ui.Progress) -> T
+    ): T {
         val state = MutableStateFlow(plugin_dialog_progress("", null))
         val progress = Ui.Progress { message, percent ->
             state.value = plugin_dialog_progress(message, percent)
         }
         var dialog: progress_dialog_handle? = null
         var claimed = false
-        if (progress_slot.compareAndSet(false, true)) {
-            claimed = true
-            dialog = live_activity(activity)?.let { claim_progress_dialog(it, title, state) }
-        }
         try {
+            if (progress_slot.compareAndSet(false, true)) {
+                claimed = true
+                dialog = claim(state)
+            }
             return block(progress)
         } finally {
             dialog?.close()
@@ -110,48 +144,82 @@ object plugin_dialog_overlay {
     }
 
     suspend fun install_progress(
-        activity: Activity,
+        activity: Activity?,
         title: String,
         task: suspend (on_log: (String) -> Unit, on_progress: (Int) -> Unit) -> Boolean
     ): Boolean {
-        val live = live_activity(activity) ?: return run_task_without_dialog(task)
-        gate.withLock {
-            val target = live_activity(live) ?: return run_task_without_dialog(task)
-            return show_on(target) { on_done ->
-                var succeeded = false
-                com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog(
-                    title = title,
-                    task = { on_log, on_progress ->
-                        task(on_log, on_progress).also { succeeded = it }
-                    },
-                    on_dismiss = { on_done(succeeded) },
-                    on_success = { on_done(true) },
-                    on_minimize = {}
-                )
-            }
+        val log_lines = MutableStateFlow<List<String>>(emptyList())
+        val percent = MutableStateFlow(0)
+        val outcome = CompletableDeferred<Boolean>()
+        val live = live_activity(activity)
+        fun append_log(line: String) {
+            log_lines.value = log_lines.value + line
         }
-    }
-
-    private suspend fun run_task_without_dialog(
-        task: suspend (on_log: (String) -> Unit, on_progress: (Int) -> Unit) -> Boolean
-    ): Boolean = runCatching { task({ }, { }) }.getOrElse { error ->
-        com.jmwl.gostudio.core.logging.logger_manager.e(
-            "plugin-host",
-            "安装过程出错: ${error.message ?: error::class.java.simpleName}"
-        )
-        false
+        coroutineScope {
+            val work = launch {
+                try {
+                    val ok = task(
+                        { line -> append_log(line) },
+                        { value -> percent.value = value.coerceIn(0, 100) }
+                    )
+                    outcome.complete(ok)
+                } catch (error: CancellationException) {
+                    outcome.complete(false)
+                    throw error
+                } catch (error: Throwable) {
+                    append_log("安装过程出错: ${error.message ?: error::class.java.simpleName}")
+                    outcome.complete(false)
+                }
+            }
+            if (live != null) {
+                gate.withLock {
+                    live_activity(live)?.let { target ->
+                        show_on(target, Unit) { on_done ->
+                            var result = false
+                            com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog(
+                                title = title,
+                                task = { on_log, on_progress ->
+                                    coroutineScope {
+                                        val log_relay = launch {
+                                            var sent = 0
+                                            log_lines.collect { lines ->
+                                                while (sent < lines.size) {
+                                                    on_log(lines[sent])
+                                                    sent += 1
+                                                }
+                                            }
+                                        }
+                                        val percent_relay = launch {
+                                            var last = -1
+                                            percent.collect { value ->
+                                                if (value != last) {
+                                                    on_progress(value)
+                                                    last = value
+                                                }
+                                            }
+                                        }
+                                        val ok = outcome.await()
+                                        log_relay.cancel()
+                                        percent_relay.cancel()
+                                        result = ok
+                                        ok
+                                    }
+                                },
+                                on_dismiss = { on_done(Unit) },
+                                on_success = { on_done(Unit) },
+                                on_minimize = { on_done(Unit) }
+                            )
+                        }
+                    }
+                }
+            }
+            work.join()
+        }
+        return outcome.await()
     }
 
     private fun live_activity(activity: Activity?): Activity? =
         activity?.takeIf { !it.isFinishing && !it.isDestroyed }
-
-    private class progress_dialog_handle(private val view: ComposeView) {
-        fun close() {
-            main_handler.post {
-                (view.parent as? ViewGroup)?.removeView(view)
-            }
-        }
-    }
 
     private suspend fun claim_progress_dialog(
         activity: Activity,
@@ -159,10 +227,9 @@ object plugin_dialog_overlay {
         state: MutableStateFlow<plugin_dialog_progress>
     ): progress_dialog_handle? = suspendCancellableCoroutine { continuation ->
         val handle_ref = AtomicReference<progress_dialog_handle?>(null)
-        continuation.invokeOnCancellation {
-            handle_ref.get()?.close()
-        }
-        main_handler.post {
+        continuation.invokeOnCancellation { handle_ref.get()?.close() }
+        post {
+            if (!continuation.isActive) return@post
             val placed = runCatching {
                 val content_view = activity.findViewById<ViewGroup>(android.R.id.content)
                 if (content_view == null) {
@@ -184,9 +251,9 @@ object plugin_dialog_overlay {
                     progress_dialog_handle(overlay).also { handle_ref.set(it) }
                 }
             }
-            if (continuation.isActive) {
-                continuation.resume(placed.getOrNull())
-            }
+            val handle = placed.getOrNull()
+            runCatching { continuation.resumeWith(Result.success(handle)) }
+                .onFailure { handle?.close() }
         }
     }
 
@@ -194,15 +261,19 @@ object plugin_dialog_overlay {
         val released = AtomicBoolean(false)
     }
 
-    private suspend fun <T> show_on(activity: Activity, content: @Composable ((T) -> Unit) -> Unit): T {
+    private suspend fun <T> show_on(
+        activity: Activity,
+        default: T,
+        content: @Composable ((T) -> Unit) -> Unit
+    ): T {
         val release = overlay_release()
         return suspendCancellableCoroutine { continuation ->
-            main_handler.post {
+            post {
                 val placed = runCatching {
-                    place_overlay(activity, content, continuation, release)
+                    place_overlay(activity, content, continuation, release, default)
                 }
                 if (placed.isFailure && release.released.compareAndSet(false, true)) {
-                    continuation.resumeWith(Result.failure(placed.exceptionOrNull()!!))
+                    continuation.resumeWith(Result.success(default))
                 }
             }
         }
@@ -212,7 +283,8 @@ object plugin_dialog_overlay {
         activity: Activity,
         content: @Composable ((T) -> Unit) -> Unit,
         continuation: kotlinx.coroutines.CancellableContinuation<T>,
-        release: overlay_release
+        release: overlay_release,
+        default: T
     ) {
         if (release.released.get()) return
         val content_view = activity.findViewById<ViewGroup>(android.R.id.content)
@@ -227,18 +299,14 @@ object plugin_dialog_overlay {
                 override fun onViewAttachedToWindow(view: android.view.View) {}
 
                 override fun onViewDetachedFromWindow(view: android.view.View) {
-                    if (release.released.compareAndSet(false, true)) {
-                        continuation.resumeWith(
-                            Result.failure(IllegalStateException("弹窗所在界面已销毁"))
-                        )
-                    }
+                    finish_with(default)
                 }
             }
         )
         var placed = false
         fun remove_overlay() {
             if (placed) {
-                main_handler.post {
+                post {
                     (overlay.parent as? ViewGroup)?.removeView(overlay)
                 }
             }
@@ -261,7 +329,7 @@ object plugin_dialog_overlay {
         placed = true
         continuation.invokeOnCancellation {
             if (release.released.compareAndSet(false, true)) {
-                main_handler.post { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+                post { (overlay.parent as? ViewGroup)?.removeView(overlay) }
             }
         }
     }
@@ -349,7 +417,7 @@ private fun choose_content(
             Spacer(Modifier.height(8.dp))
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 itemsIndexed(options) { _, option ->
                     Surface(
@@ -379,7 +447,7 @@ private fun progress_content(
         onDismissRequest = {},
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (progress.message.isNotEmpty()) {
                     Text(progress.message)
                 }

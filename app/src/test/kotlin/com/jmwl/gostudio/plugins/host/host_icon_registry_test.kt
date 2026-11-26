@@ -40,4 +40,9 @@ class host_icon_registry_test {
         assertThat(host_icon_registry.icon("NotAnIcon")).isNull()
         assertThat(host_icon_registry.icon("")).isNull()
     }
+
+    @Test
+    fun `图标集去重后共 84 个名字`() {
+        assertThat(host_icon_registry.names).hasSize(84)
+    }
 }

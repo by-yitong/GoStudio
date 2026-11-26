@@ -25,8 +25,6 @@ class editor_task_store_test {
 
     @Before
     fun setUp() {
-        editor_task_store.scope.cancel()
-        editor_task_store.scope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Default)
         editor_task_store.stop_timeout_millis = 500
         editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
         editor_task_store.clear()
@@ -186,9 +184,10 @@ class editor_task_store_test {
         val stop_ran = kotlinx.coroutines.CompletableDeferred<Unit>()
         val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor()
             .asCoroutineDispatcher()
+        val stop_scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + dispatcher)
         editor_task_store.stop_launcher = { caller_context, handle ->
             captured_contexts.add(caller_context)
-            kotlinx.coroutines.GlobalScope.launch(dispatcher) {
+            stop_scope.launch {
                 handle.stop_block()
                 stop_ran.complete(Unit)
             }
@@ -198,11 +197,39 @@ class editor_task_store_test {
             await_active_count(1)
             editor_task_store.stop_all_of("pid-hook")
             stop_ran.await()
-            assertThat(captured_contexts.single()).isEqualTo(kotlin.coroutines.coroutineContext)
+            assertThat(captured_contexts.single())
+                .isEqualTo(kotlin.coroutines.coroutineContext.minusKey(kotlinx.coroutines.Job))
             await_active_count(0)
         } finally {
+            stop_scope.cancel()
             dispatcher.close()
         }
+    }
+
+    @Test
+    fun `登记任务的协程结束后 stop_all_of 仍会调用插件的 stop`() = runBlocking<Unit> {
+        val registered = kotlinx.coroutines.CompletableDeferred<plugin_task_handle>()
+        val stop_ran = kotlinx.coroutines.CompletableDeferred<Unit>()
+        launch(Dispatchers.Default) {
+            lateinit var handle: plugin_task_handle
+            handle = editor_task_store.register(
+                spec(stop = {
+                    stop_ran.complete(Unit)
+                    registered.await().finish(true)
+                }),
+                "pid-late",
+                "晚停"
+            )
+            registered.complete(handle)
+        }
+        registered.await()
+        await_active_count(1)
+        delay(100)
+        editor_task_store.stop_all_of("pid-late")
+        withTimeout(5000) {
+            stop_ran.await()
+        }
+        await_active_count(0)
     }
 
     @Test

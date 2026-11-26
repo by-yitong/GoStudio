@@ -72,7 +72,6 @@ class plugin_task_handle internal constructor(
 
 object editor_task_store {
 
-    internal var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal var stop_timeout_millis: Long = 10_000L
 
     internal val default_stop_launcher: (caller_context: CoroutineContext, handle: plugin_task_handle) -> Job? =
@@ -80,24 +79,19 @@ object editor_task_store {
             fun log_safely(message: String) {
                 runCatching { logger_manager.e("plugin/${handle.plugin_id}", message) }
             }
-            val job = caller_context[Job]
-            if (job == null || !job.isActive) {
-                null
-            } else {
-                runCatching {
-                    CoroutineScope(caller_context).launch {
-                        try {
-                            handle.stop_block()
-                        } catch (error: Throwable) {
-                            if (error !is CancellationException) {
-                                log_safely("任务停止回调出错: ${error.message ?: error::class.java.simpleName}")
-                            }
+            runCatching {
+                CoroutineScope(SupervisorJob() + caller_context).launch {
+                    try {
+                        handle.stop_block()
+                    } catch (error: Throwable) {
+                        if (error !is CancellationException) {
+                            log_safely("任务停止回调出错: ${error.message ?: error::class.java.simpleName}")
                         }
                     }
-                }.getOrElse { error ->
-                    log_safely("任务停止回调无法在插件作用域启动: ${error.message ?: error::class.java.simpleName}")
-                    null
                 }
+            }.getOrElse { error ->
+                log_safely("任务停止回调无法启动: ${error.message ?: error::class.java.simpleName}")
+                null
             }
         }
 
@@ -116,7 +110,7 @@ object editor_task_store {
             plugin_name = plugin_name,
             title = spec.title,
             project_root = spec.project?.root?.absolutePath,
-            caller_context = coroutineContext,
+            caller_context = coroutineContext.minusKey(Job),
             stop_block = spec.stop,
             sink = plugin_output_channels.task_sink(plugin_id, plugin_name),
             on_finished = { finished -> remove(finished) }
@@ -188,6 +182,7 @@ object editor_task_store {
         if (finished_in_time == true) return@withContext
         for ((handle, job) in startable) {
             job?.cancel()
+            job?.join()
             if (!handle.completion.isCompleted) {
                 logger_manager.w("plugin/${handle.plugin_id}", "任务「${handle.title}」停止超时,强制结束")
                 remove(handle)

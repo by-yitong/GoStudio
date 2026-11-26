@@ -144,6 +144,6 @@ class plugin_settings_service(
         }
 
     private fun emit_change(key: String, value: Any?) {
-        changes_flow(key).tryEmit(value)
+        changes_flow(key).tryEmit(normalize_setting_value(value))
     }
 }

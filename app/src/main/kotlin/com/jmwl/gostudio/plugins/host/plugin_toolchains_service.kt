@@ -1,6 +1,5 @@
 package com.jmwl.gostudio.plugins.host
 
-import android.content.Context
 import com.jmwl.gostudio.pluginapi.ToolchainState
 import com.jmwl.gostudio.pluginapi.ToolchainStatus
 import com.jmwl.gostudio.pluginapi.Toolchains
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
-class plugin_toolchains_service(context: Context) : Toolchains {
+class plugin_toolchains_service : Toolchains {
 
     override val states: StateFlow<List<ToolchainState>>
         get() = plugin_toolchains_state.states
