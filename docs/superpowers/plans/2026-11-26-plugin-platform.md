@@ -99,8 +99,8 @@
 
 **Files:**
 - Create: `modules/toolchain-runtime/src/main/kotlin/com/jmwl/gostudio/toolchain/runtime/guest_process_runner.kt`
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_installer.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_environment.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor.kt`
-- Modify: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_runtime_provider.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_manager.kt`(`project_environment`)
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_installer.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_environment.kt`、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor.kt`、`toolchain_detector.kt`、`toolchain_archive_downloader.kt`
+- Modify: `app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_runtime_provider.kt`、`app/build.gradle.kts`(加 `implementation(project(":modules:plugin-runtime"))`,为了使用 Task 1 的类型)、`modules/toolchain-runtime/build.gradle.kts`(该模块现在没有测试,按 app 模块的写法加 `testImplementation` 的 junit 与 truth)、`app/src/main/kotlin/com/jmwl/gostudio/toolchain/toolchain_manager.kt`(`project_environment`)
 - Test: `modules/toolchain-runtime/src/test/.../guest_command_spec_test.kt`;`app/src/test/kotlin/com/jmwl/gostudio/toolchain/toolchain_archive_extractor_test.kt`、`toolchain_environment_test.kt`
 
 **Interfaces:**
@@ -126,8 +126,15 @@
   `toolchain_runtime_provider.guest_runner(): guest_process_runner`。
 - Produces(包 `com.jmwl.gostudio.toolchain`):
   ```kotlin
-  object toolchain_contributions { fun installed(): List<toolchain_def>; fun set_provider(provider: () -> List<toolchain_def>) }
-  object toolchain_environment { fun snapshot(): toolchain_environment_snapshot }
+  object toolchain_contributions {
+      fun set_provider(provider: () -> List<toolchain_def>)
+      fun all(): List<toolchain_def>
+      fun installed(): List<toolchain_def>
+  }
+  object toolchain_environment {
+      fun snapshot(): toolchain_environment_snapshot
+      suspend fun refresh()
+  }
   object toolchain_detector { suspend fun installed_version(def: toolchain_def): String? }
   object toolchain_installer {
       suspend fun install(def: toolchain_def, log: toolchain_log): Boolean
@@ -137,19 +144,25 @@
   `toolchain_def.detect_recipe`(`guest_file` / `guest_command`)由 Task 1 提供,本任务只负责按配方求解。
 
 **实现要求:**
-1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(`--kill-on-exit`),命令前加 `exec`,让停止时能准确终止目标程序。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。每次 `run` / `start` 启动进程前先调用 `before_start`;`toolchain_runtime_provider.guest_runner()` 传入 `{ sandbox_dns.refresh(gostudio_application.instance) }`,与 `proot_manager` 现有做法一致(不刷新的话容器内的网络解析会超时)。
+1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(带 `--kill-on-exit`:proot 退出时带走它启动的全部进程)。停止必须可靠地终止这一棵进程树:优先依靠 `--kill-on-exit`,必要时在命令前加 `exec`。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。每次 `run` / `start` 启动进程前先调用 `before_start`;`toolchain_runtime_provider.guest_runner()` 传入 `{ sandbox_dns.refresh(gostudio_application.instance) }`,与 `proot_manager` 现有做法一致(不刷新的话容器内的网络解析会超时)。
 2. `run` 用 `start` 实现:收集两路输出直到退出或超时;超时 `stop()` 并返回 `timed_out = true`。输出是原始行,不加前缀、不去缩进。
-3. 已安装的判定统一走 `toolchain_detector.installed_version(def)`:有 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在则版本取 `def.version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `def.detect()`;结果非 null 即已安装。`toolchain_contributions.installed()` 与 `toolchain_environment.snapshot()` 都用它。`toolchain_environment.snapshot()`:PATH = 已安装工具链的 `path`(容器内路径)依次前置 + 现有 PATH;env = 各工具链 `env` 合并(后者覆盖同名键)。
-4. `toolchain_manager.project_environment` 组装 PATH 与环境时并入 `toolchain_environment.snapshot()` 的结果;现有 Go 的变量保持不变。
+3. 已安装的判定统一走 `toolchain_detector.installed_version(def)`(挂起函数):有 `detect_recipe` 时按配方求解——`guest_file`:容器内该文件存在(宿主路径按设计 §3.4 的 `target` 换算规则)则版本取 `def.version`;`guest_command`:在容器内执行,第一个捕获组作为版本;没有配方就调用 `def.detect()`。结果非 null 即已安装。因为 `guest_command` 要起进程,不能在每次起进程时现算:`toolchain_contributions.installed()` 返回的是缓存,由 `toolchain_environment.refresh()` 重新计算(对 `all()` 里每个工具链调用 `toolchain_detector`),`toolchain_installer` 安装或卸载结束后必须调用 `refresh()`。缓存还没算过时(例如刚启动)`installed()` 返回空列表。
+   `toolchain_environment.snapshot()`:PATH = 已安装工具链的 `path`(容器内路径,按注册顺序)依次前置 + 基础 PATH;env = 基础环境 + 已安装工具链的 `env`(后者覆盖同名键)。
+4. 基础 PATH 与基础环境 = 现有 `toolchain_manager.project_environment` 里组装的那一套(Go 的 GOROOT、GOPATH、GOBIN、GOPROXY、GOSUMDB、GOTOOLCHAIN、CGO_ENABLED 与 PATH)。把这部分抽成 `toolchain_manager.base_environment(): Map<String, String>`(PATH 仍在里面),`project_environment` 与 `toolchain_environment.snapshot()` 都用它。`project_environment` 在基础环境之上并入已安装工具链的 `path` 与 `env`;现有 Go 构建的行为不变(没有安装任何插件工具链时,环境与改造前逐项相同)。
 5. `toolchain_archive_extractor.extract(archive: File, target_dir: File, strip_components: Int)`:支持 `.tar.gz`、`.tgz`、`.tar.xz`、`.tar`、`.zip`,用仓库已有的 Apache Commons Compress 与 xz;保留可执行位;解到临时目录成功后原子改名到目标(目标已存在则先删)。防路径穿越。
-6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:`archive`(先装 `requires`;`url` 失败依次试 `mirrors`,`asset` 取插件目录下的文件;校验 `sha256`;解到 `target` 对应的宿主目录——换算规则见设计 §3.4:`/home/gostudio/` 开头对应 gostudio 目录,`/home/` 开头对应 home 目录,其余对应 rootfs 内的路径)、`apk`(沿用现有镜像测速与 `apk update && apk add`)、`script`(在容器内执行 `command`)。`uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
-7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表)。
+6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:
+   - `archive`:先对 `requires` 里的每个工具链递归 `install`;`asset` 是相对插件目录的路径,插件目录用 `plugin_manager.dir_of(def.owner)` 取;`url` 失败依次试 `mirrors`;下载用 `java.net.HttpURLConnection`(不新增依赖,放在 `toolchain_archive_downloader.kt`,按 Content-Length 报进度,支持断点不需要);`sha256` 必填且不匹配就失败;解到 `target` 对应的宿主目录(换算规则见设计 §3.4:`/home/gostudio/` 开头对应 gostudio 目录,`/home/` 开头对应 home 目录,其余对应 rootfs 内的路径),换算写成独立的纯函数便于单测。
+   - `apk`:沿用现有镜像测速与 `apk update && apk add`。
+   - `script`:在容器内执行 `command`。
+   两种配方执行时都通过 `proot_manager`(与现有安装任务同一条路径,自带 DNS 刷新)。
+   `uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
+7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表;启动时调用 `toolchain_environment.refresh()` 也由 Task 4 接)。
 
 **验收:**
-- `guest_command_spec_test`:命令与工作目录的拼装结果(`exec` 前缀、引号转义、空工作目录回落 `/home`)。
+- `guest_command_spec_test`:命令与工作目录的拼装结果(空工作目录回落 `/home`;工作目录、额外环境变量正确进入最终的命令行与环境)。
 - `toolchain_archive_extractor_test`:tar.gz 与 zip 正确解出、去掉指定的目录层、可执行位保留、条目路径含 `..` 时抛异常且目标目录不被破坏。
-- `toolchain_environment_test`:多个工具链的 path 全部前置且顺序稳定;env 合并时后者覆盖;未安装(探测返回 null)的工具链不贡献。
-- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.toolchain.*'` 通过。
+- `toolchain_environment_test`:多个工具链的 path 全部前置且顺序稳定;env 合并时后者覆盖;未在已安装缓存里的工具链不贡献;`refresh()` 之前 `installed()` 为空且 snapshot 等于基础环境。目标路径换算(三种前缀)与 `base_environment` 抽取后与改造前逐项相同,各有用例。
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests 'com.jmwl.gostudio.toolchain.*' :modules:toolchain-runtime:testDebugUnitTest` 通过。
 
 ---
 
