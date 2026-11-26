@@ -1,0 +1,97 @@
+package com.jmwl.gostudio.toolchain.runtime
+
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Test
+
+class guest_process_runner_test {
+
+    private fun temp_paths(): toolchain_runtime_paths {
+        val root = Files.createTempDirectory("guest-runner-test").toFile()
+        root.deleteOnExit()
+        return toolchain_runtime_paths(
+            gostudio_dir = root,
+            home_dir = root,
+            rootfs_dir = root,
+            proot_tmp_dir = root,
+            external_storage_dir = null,
+            native_library_dir = root
+        )
+    }
+
+    private fun runner_with_command(command: String, timeout_millis: Long = 0L): Pair<guest_process_runner, guest_command_spec> {
+        val spec = guest_command_spec(command = command, timeout_millis = timeout_millis)
+        val runner = guest_process_runner(
+            paths = temp_paths(),
+            environment = { toolchain_environment_snapshot("/usr/bin", linkedMapOf("PATH" to "/usr/bin")) },
+            process_factory = { _, _ -> ProcessBuilder("sh", "-c", command).start() }
+        )
+        return runner to spec
+    }
+
+    @Test
+    fun `run 输出很大且带超时时仍能收齐全部输出且不误判超时`() = runBlocking {
+        val (runner, spec) = runner_with_command("seq 1 2000", timeout_millis = 5_000)
+
+        val started_at = System.currentTimeMillis()
+        val result = withTimeout(10_000) { runner.run(spec) }
+        val elapsed = System.currentTimeMillis() - started_at
+
+        assertThat(result.timed_out).isFalse()
+        assertThat(result.exit_code).isEqualTo(0)
+        val lines = result.stdout.split('\n')
+        assertThat(lines).hasSize(2000)
+        assertThat(lines.first()).isEqualTo("1")
+        assertThat(lines.last()).isEqualTo("2000")
+        assertThat(elapsed).isAtMost(2_000)
+    }
+
+    @Test
+    fun `run 分离两路输出并带回退出码`() = runBlocking {
+        val (runner, spec) = runner_with_command("echo out-line; echo err-line >&2; exit 3")
+
+        val result = runner.run(spec)
+
+        assertThat(result.timed_out).isFalse()
+        assertThat(result.exit_code).isEqualTo(3)
+        assertThat(result.stdout).isEqualTo("out-line")
+        assertThat(result.stderr).isEqualTo("err-line")
+    }
+
+    @Test
+    fun `stdin 未暴露时读 stdin 的命令立即收到 EOF`() = runBlocking {
+        val (runner, spec) = runner_with_command("read line; echo got:\$line", timeout_millis = 5_000)
+
+        val result = withTimeout(10_000) { runner.run(spec) }
+
+        assertThat(result.timed_out).isFalse()
+        assertThat(result.exit_code).isEqualTo(0)
+        assertThat(result.stdout).isEqualTo("got:")
+    }
+
+    @Test
+    fun `environ 按精确条目匹配会话标记`() {
+        val session_id = new_guest_session_id()
+        val environ = "HOME=/home\u0000GOSTUDIO_SESSION_ID=$session_id\u0000PATH=/bin".toByteArray()
+
+        assertThat(environ_contains_marker(environ, session_id)).isTrue()
+        assertThat(environ_contains_marker(environ, "another-session")).isFalse()
+        assertThat(environ_contains_marker(byteArrayOf(), session_id)).isFalse()
+    }
+
+    @Test
+    fun `environ 匹配不会被相似变量名或更长取值欺骗`() {
+        val session_id = "abc"
+        val environ = "XGOSTUDIO_SESSION_ID=abc\u0000GOSTUDIO_SESSION_ID=abcdef".toByteArray()
+
+        assertThat(environ_contains_marker(environ, session_id)).isFalse()
+    }
+
+    @Test
+    fun `每次生成的会话标记不同`() {
+        assertThat(new_guest_session_id()).isNotEqualTo(new_guest_session_id())
+    }
+}

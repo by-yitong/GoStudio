@@ -27,27 +27,31 @@ class proot_shell_runner(
             on_log("错误: proot 未找到: ${paths.proot_file.absolutePath}")
             return@withContext false
         }
-        
+
         if (!paths.proot_loader_file.isFile) {
             on_log("错误: proot loader 未找到: ${paths.proot_loader_file.absolutePath}")
             return@withContext false
         }
-        
+
         if (!paths.rootfs_dir.isDirectory) {
             on_log("错误: Alpine rootfs 未找到: ${paths.rootfs_dir.absolutePath}")
             return@withContext false
         }
 
         patcher.patch(paths)
-        val proot_env = proot_environment(path, extra_environment).as_map(paths)
+        val session_id = new_guest_session_id()
+        val guest_environment = extra_environment + mapOf(guest_session_id_key to session_id)
+        val proot_env = proot_environment(path, guest_environment).as_map(paths)
         val proot_command = builder.command(
             shell_command = command,
             working_dir = working_dir,
-            extra_environment = extra_environment
+            extra_environment = guest_environment
         )
+        val children_before = child_pids_of_self()
         val process = ProcessBuilder(proot_command)
             .apply { environment().putAll(proot_env) }
             .start()
+        val spawn_candidates = child_pids_of_self() - children_before
         val coroutine_context = currentCoroutineContext()
 
         val stdout = create_log_reader_thread(process.inputStream, "[OUT] ", on_log)
@@ -59,13 +63,11 @@ class proot_shell_runner(
             val start_time = System.currentTimeMillis()
             while (process.isAlive) {
                 if (!coroutine_context.isActive) {
-                    terminate_process(process)
-                    kill_build_processes()
+                    stop_guest_session(process, session_id, null, spawn_candidates)
                     throw CancellationException("proot command cancelled")
                 }
                 if (timeout_millis > 0 && System.currentTimeMillis() - start_time >= timeout_millis) {
-                    terminate_process(process)
-                    kill_build_processes()
+                    stop_guest_session(process, session_id, null, spawn_candidates)
                     on_log("执行超时")
                     return@withContext false
                 }
@@ -74,31 +76,9 @@ class proot_shell_runner(
             process.exitValue() == 0
         } finally {
             withContext(NonCancellable) {
-                terminate_process(process)
+                stop_guest_session(process, session_id, null, spawn_candidates)
                 stdout.join(1000)
                 stderr.join(1000)
-            }
-        }
-    }
-
-    private fun terminate_process(process: Process) {
-        if (!process.isAlive) return
-        process.destroy()
-        runCatching {
-            if (!process.waitFor(500, TimeUnit.MILLISECONDS) && process.isAlive) {
-                process.destroyForcibly()
-            }
-        }.onFailure {
-            if (process.isAlive) process.destroyForcibly()
-        }
-    }
-
-    private fun kill_build_processes() {
-        listOf("go", "gopls").forEach { name ->
-            runCatching {
-                ProcessBuilder("pkill", "-f", name)
-                    .start()
-                    .waitFor(1, TimeUnit.SECONDS)
             }
         }
     }

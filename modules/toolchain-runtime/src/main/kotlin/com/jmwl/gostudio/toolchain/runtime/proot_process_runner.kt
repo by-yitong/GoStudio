@@ -2,6 +2,22 @@ package com.jmwl.gostudio.toolchain.runtime
 
 import java.io.File
 
+internal fun start_proot_process(
+    paths: toolchain_runtime_paths,
+    command: List<String>,
+    host_environment: Map<String, String>,
+    patcher: rootfs_patcher = rootfs_patcher()
+): Process {
+    require(paths.proot_file.isFile) { "proot 未找到: ${paths.proot_file.absolutePath}" }
+    require(paths.proot_loader_file.isFile) { "proot loader 未找到: ${paths.proot_loader_file.absolutePath}" }
+    require(paths.rootfs_dir.isDirectory) { "rootfs 未找到: ${paths.rootfs_dir.absolutePath}" }
+
+    patcher.patch(paths)
+    return ProcessBuilder(command)
+        .apply { environment().putAll(host_environment) }
+        .start()
+}
+
 /**
  * 启动一个长驻 guest 进程（stdin/stdout 由调用方持有），
  * 供「App 运行」等需要与 rootfs 内程序双向通信的场景使用。
@@ -23,20 +39,13 @@ class proot_process_runner(
         working_dir: String = "/home",
         extra_environment: Map<String, String> = emptyMap()
     ): Process {
-        require(paths.proot_file.isFile) { "proot 未找到: ${paths.proot_file.absolutePath}" }
-        require(paths.proot_loader_file.isFile) { "proot loader 未找到: ${paths.proot_loader_file.absolutePath}" }
-        require(paths.rootfs_dir.isDirectory) { "rootfs 未找到: ${paths.rootfs_dir.absolutePath}" }
-
-        patcher.patch(paths)
         val proot_env = proot_environment(path, extra_environment).as_map(paths)
         val proot_command = proot_command_builder(paths).command(
             shell_command = command,
             working_dir = working_dir,
             extra_environment = extra_environment
         )
-        return ProcessBuilder(proot_command)
-            .apply { environment().putAll(proot_env) }
-            .start()
+        return start_proot_process(paths, proot_command, proot_env, patcher)
     }
 
     companion object {
@@ -46,7 +55,7 @@ class proot_process_runner(
             return "exec " + quoted.joinToString(" ") { shell_quote(it) }
         }
 
-        private fun shell_quote(value: String): String {
+        fun shell_quote(value: String): String {
             return "'" + value.replace("'", "'\\''") + "'"
         }
     }

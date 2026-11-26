@@ -1,7 +1,11 @@
 package com.jmwl.gostudio.toolchain.runtime
 
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,11 +48,15 @@ internal data class guest_launch_plan(
     val environment: Map<String, String>
 )
 
+const val guest_session_id_key = "GOSTUDIO_SESSION_ID"
+
+fun new_guest_session_id(): String = UUID.randomUUID().toString()
+
 internal fun guest_working_dir(working_dir: String?): String =
     working_dir?.takeIf { it.isNotBlank() } ?: "/home"
 
 internal fun guest_shell_command(command: String, shell: String): String =
-    "exec $shell -c ${shell_quote(command)}"
+    "exec $shell -c ${proot_process_runner.shell_quote(command)}"
 
 internal fun guest_command_environment(
     snapshot: toolchain_environment_snapshot,
@@ -70,19 +78,74 @@ internal fun guest_launch_plan(
     environment = guest_command_environment(snapshot, spec)
 )
 
-internal fun shell_quote(value: String): String =
-    "'" + value.replace("'", "'\\''") + "'"
-
 fun guest_shell_for(paths: toolchain_runtime_paths): String =
-    if (java.io.File(paths.rootfs_dir, "bin/bash").isFile) "/bin/bash" else "/bin/sh"
+    if (File(paths.rootfs_dir, "bin/bash").isFile) "/bin/bash" else "/bin/sh"
 
-/**
- * 插件专属的容器进程会话：stop() 只影响本会话自己的进程树，
- * 依靠 proot --kill-on-exit 与对主进程的 destroy/destroyForcibly 终止，
- * 绝不按进程名杀进程。
- */
+internal fun environ_contains_marker(environ: ByteArray, session_id: String): Boolean {
+    val marker = "$guest_session_id_key=$session_id"
+    return String(environ, Charsets.UTF_8).split('\u0000').any { it == marker }
+}
+
+internal fun child_pids_of_self(): Set<Int> = runCatching {
+    File("/proc/self/task").listFiles()
+        ?.flatMap { task ->
+            File(task, "children").takeIf { it.isFile }
+                ?.readText()?.split(' ')?.mapNotNull { it.trim().toIntOrNull() }
+                ?: emptyList()
+        }?.toSet()
+        ?: emptySet()
+}.getOrDefault(emptySet())
+
+internal fun guest_session_pid_of(
+    process: Process,
+    spawn_candidates: Set<Int> = emptySet(),
+    session_id: String = ""
+): Int? {
+    val via_pid_method = runCatching {
+        val method = Process::class.java.getMethod("pid")
+        (method.invoke(process) as Number).toInt()
+    }.getOrNull()
+    if (via_pid_method != null) return via_pid_method
+    return spawn_candidates.firstOrNull { pid ->
+        val environ = runCatching { File("/proc/$pid/environ").readBytes() }.getOrNull()
+        environ != null && environ_contains_marker(environ, session_id)
+    }
+}
+
+internal fun kill_marked_processes(session_id: String) {
+    val marker = "$guest_session_id_key=$session_id"
+    val self_pid = runCatching { File("/proc/self").canonicalFile.name.toIntOrNull() }.getOrNull()
+    val entries = File("/proc").listFiles() ?: return
+    for (entry in entries) {
+        val pid = entry.name.toIntOrNull() ?: continue
+        if (pid == self_pid) continue
+        val environ = runCatching { File(entry, "environ").readBytes() }.getOrNull() ?: continue
+        if (!environ_contains_marker(environ, session_id)) continue
+        runCatching { Os.kill(pid, OsConstants.SIGKILL) }
+    }
+}
+
+internal fun stop_guest_session(
+    process: Process,
+    session_id: String,
+    stdin_stream: OutputStream?,
+    spawn_candidates: Set<Int> = emptySet()
+) {
+    runCatching { stdin_stream?.close() }
+    val pid = guest_session_pid_of(process, spawn_candidates, session_id)
+    if (pid != null) runCatching { Os.kill(pid, OsConstants.SIGTERM) }
+    if (process.waitFor(500, TimeUnit.MILLISECONDS)) {
+        kill_marked_processes(session_id)
+        return
+    }
+    runCatching { process.destroyForcibly() }
+    kill_marked_processes(session_id)
+}
+
 class guest_process_session internal constructor(
     private val process: Process,
+    private val session_id: String,
+    private val spawn_candidates: Set<Int>,
     stdin_stream: OutputStream?
 ) {
     val stdin: OutputStream? = stdin_stream
@@ -109,16 +172,12 @@ class guest_process_session internal constructor(
     }
 
     fun stop() {
-        runCatching { stdin?.close() }
-        if (!process.isAlive) return
-        process.destroy()
-        runCatching {
-            if (!process.waitFor(500, TimeUnit.MILLISECONDS) && process.isAlive) {
-                process.destroyForcibly()
-            }
-        }.onFailure {
-            if (process.isAlive) process.destroyForcibly()
-        }
+        stop_guest_session(process, session_id, stdin, spawn_candidates)
+    }
+
+    internal fun abandon_outputs() {
+        runCatching { stdout_channel.close() }
+        runCatching { stderr_channel.close() }
     }
 
     suspend fun await_exit(): Int = exit_state.filterNotNull().first()
@@ -138,7 +197,10 @@ class guest_process_session internal constructor(
 class guest_process_runner(
     private val paths: toolchain_runtime_paths,
     private val environment: () -> toolchain_environment_snapshot,
-    private val before_start: () -> Unit = {}
+    private val before_start: () -> Unit = {},
+    private val process_factory: (command: List<String>, host_environment: Map<String, String>) -> Process = { command, host_environment ->
+        start_proot_process(paths, command, host_environment)
+    }
 ) {
 
     suspend fun run(spec: guest_command_spec): guest_command_result {
@@ -147,55 +209,60 @@ class guest_process_runner(
         val stderr = StringBuilder()
         try {
             var timed_out = false
-            if (spec.timeout_millis > 0) {
-                val finished = withTimeoutOrNull(spec.timeout_millis) {
-                    session.await_exit()
-                    true
+            coroutineScope {
+                val stdout_job = launch {
+                    for (line in session.stdout_lines) stdout.append(line).append('\n')
                 }
-                if (finished != true) {
-                    timed_out = true
-                    session.stop()
+                val stderr_job = launch {
+                    for (line in session.stderr_lines) stderr.append(line).append('\n')
                 }
+                if (spec.timeout_millis > 0) {
+                    val finished = withTimeoutOrNull(spec.timeout_millis) { session.await_exit() }
+                    if (finished == null) {
+                        timed_out = true
+                        withContext(Dispatchers.IO) { session.stop() }
+                    }
+                }
+                stdout_job.join()
+                stderr_job.join()
             }
-            drain_to_end(session, stdout, stderr)
-            val exit_code = session.await_exit()
             return guest_command_result(
-                exit_code = exit_code,
+                exit_code = session.await_exit(),
                 stdout = stdout.toString().removeSuffix("\n"),
                 stderr = stderr.toString().removeSuffix("\n"),
                 timed_out = timed_out
             )
         } catch (e: CancellationException) {
-            session.stop()
-            withContext(NonCancellable) { drain_to_end(session, stdout, stderr) }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { session.stop() }
+                session.abandon_outputs()
+            }
             throw e
         }
     }
 
-    suspend fun start(spec: guest_command_spec): guest_process_session = withContext(Dispatchers.IO) {
+    suspend fun start(spec: guest_command_spec): guest_process_session = withContext(Dispatchers.IO + NonCancellable) {
         before_start()
         val snapshot = environment()
+        val session_id = new_guest_session_id()
+        val guest_environment = LinkedHashMap(guest_command_environment(snapshot, spec))
+        guest_environment[guest_session_id_key] = session_id
         val plan = guest_launch_plan(snapshot, spec, guest_shell_for(paths))
-        val process = proot_process_runner(paths, snapshot.path).start(
-            command = plan.shell_command,
+        val command = proot_command_builder(paths).command(
+            shell_command = plan.shell_command,
             working_dir = plan.working_dir,
-            extra_environment = plan.environment
+            extra_environment = guest_environment
         )
-        guest_process_session(process, process.outputStream.takeIf { spec.stdin })
-    }
-
-    private suspend fun drain_to_end(
-        session: guest_process_session,
-        stdout: StringBuilder,
-        stderr: StringBuilder
-    ) {
-        coroutineScope {
-            launch {
-                for (line in session.stdout_lines) stdout.append(line).append('\n')
-            }
-            launch {
-                for (line in session.stderr_lines) stderr.append(line).append('\n')
-            }
+        val host_environment = proot_environment(snapshot.path, guest_environment).as_map(paths)
+        val children_before = child_pids_of_self()
+        val process = process_factory(command, host_environment)
+        val spawn_candidates = child_pids_of_self() - children_before
+        val stdin_stream: OutputStream? = if (spec.stdin) {
+            process.outputStream
+        } else {
+            runCatching { process.outputStream.close() }
+            null
         }
+        guest_process_session(process, session_id, spawn_candidates, stdin_stream)
     }
 }
