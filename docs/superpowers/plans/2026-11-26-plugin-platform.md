@@ -157,8 +157,9 @@
    两种配方执行时都通过 `proot_manager`(与现有安装任务同一条路径,自带 DNS 刷新)。
    `uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
 7. `toolchain_contributions` 默认提供空列表(Task 4 接上注册表;启动时调用 `toolchain_environment.refresh()` 也由 Task 4 接)。
-8. 停止只影响自己的进程树(设计 §4.1 `processes.start` 行):新增统一的会话停止函数,`guest_process_runner` 与现有的 `proot_shell_runner` 都用它——(a) 关闭 stdin;(b) 向 proot 进程发终止信号(`android.system.Os.kill(pid, OsConstants.SIGTERM)`;proot 收到后会带走它启动的全部进程);(c) 最多等 500 毫秒;(d) 仍存活则 `destroyForcibly()`;(e) 按「会话标记」清掉可能残留的本会话进程:每个会话启动时生成随机 id,以环境变量 `GOSTUDIO_SESSION_ID=<id>` 经 `extra_environment` 进入 guest 环境;清理时遍历 `/proc/<数字>/environ`,内容含该标记的进程一律 `SIGKILL`(跳过自己的 pid;读不到的跳过)。**删除 `proot_shell_runner.kill_build_processes()`(按进程名 `pkill -f go` / `gopls`)**:它会把所有插件进程和 gopls 一起杀掉。现有 Go 构建、取消构建的行为变化只有一点:只终止这次构建自己的进程树,gopls 不再被连带杀掉。
+8. 停止只影响自己的进程树(设计 §4.1 `processes.start` 行):新增统一的会话停止函数,`guest_process_runner` 与现有的 `proot_shell_runner` 都用它——(a) 关闭 stdin;(b) 对所有带本会话标记的进程(proot 和它启动的进程)发终止信号(`android.system.Os.kill(pid, OsConstants.SIGTERM)`;proot 收到后会带走它启动的全部进程);(c) 最多等 500 毫秒;(d) 仍存活则 `destroyForcibly()`;(e) 按「会话标记」清掉可能残留的本会话进程:每个会话启动时生成随机 id,以环境变量 `GOSTUDIO_SESSION_ID=<id>` 经 `extra_environment` 进入 guest 环境和 proot 的宿主环境;清理时遍历 `/proc/<数字>/environ`,内容含该标记的进程一律 `SIGKILL`(跳过自己的 pid;读不到的跳过)。安卓的 `java.lang.Process` 没有 `pid()`,所以不取进程号、不用反射。正常执行完毕的命令不走停止流程、不扫描 `/proc`。**删除 `proot_shell_runner.kill_build_processes()`(按进程名 `pkill -f go` / `gopls`)**:它会把所有插件进程和 gopls 一起杀掉。现有 Go 构建、取消构建的行为变化只有一点:只终止这次构建自己的进程树,gopls 不再被连带杀掉。
 9. 安装与卸载用一个全局 `Mutex` 串行;`guest_file` 命中但清单没写 `version` 时返回空字符串(已安装、版本未知),不能判为未安装;下载的归档已存在且 sha256 相符就复用;`shell_quote` 在本模块只留一份供各处复用。
+10. 启动途中被取消与护栏(设计 §4.1、§7.3):`start()` 在进程已经拉起之后,不论调用方是否被取消,都要保证「会话交付给调用方」或「会话被停掉」二者之一(用 `suspendCancellableCoroutine` 交付,取消回调里 `stop()`);`stop()` 里对进程的等待要包在 `runCatching` 里,按标记强制结束的那一步放在 `finally`;`run()` 超时分支里等收集协程要有上限;删除护栏的拒绝名单增加 gostudio 目录下的 `projects`、`plugins`、`plugin-data`、`alpine-rootfs` 目录本身;`visiting` 在递归返回后移除(菱形依赖不能被误判成循环依赖)。
 
 **验收:**
 - `guest_command_spec_test`:命令与工作目录的拼装结果(空工作目录回落 `/home`;工作目录、额外环境变量正确进入最终的命令行与环境)。
@@ -171,6 +172,10 @@
 - zip 条目没有 unix mode:解出的文件可读(可执行名或 `.sh` 保留可执行位)。
 - `guest_file` 命中但没有 `version`:判为已安装、版本为空字符串。
 - 会话标记:`/proc` 条目内容的匹配逻辑是纯函数,有单测;全仓 `git grep -n pkill` 在 `app/src/main` 与 `modules/*/src/main` 下没有结果。
+- 启动途中取消:JVM 上工厂里先等 300 毫秒再起一个 `sleep 30`,期间取消调用方,进程 1 秒内消失。
+- 菱形依赖(A→B、C;B、C→D)不被误判成循环依赖。
+- 删除护栏:`/home/gostudio/projects`、`/home/gostudio/plugins`、`/home/gostudio/plugin-data`、`/home/gostudio/alpine-rootfs` 被拒绝。
+- `proot_shell_runner` 正常执行完毕时不调用会话停止函数(用可注入的钩子断言调用次数为 0)。
 
 ---
 
