@@ -462,7 +462,7 @@
 5. `project_manager.create_project`:不再按 `template_id` 分支,改为查注册表 → 内置 factory 或目录模板 → 写项目配置(`template` = 模板 id,`app` 段为空)。App 界面模板这一步先保持现状(Task 11、Task 12 迁移):在注册表里临时登记一个指向现有生成函数的内置模板,保证弹窗与创建流程统一走注册表。这个临时模板照旧写项目的 `app` 段(`app.app_name`、`app.package_name`,默认值规则与现有 `create_project` 相同),行为不变;弹窗里它的两个字段(应用名称、包名)改用声明式字段表达。
 6. 新建项目弹窗(UX §8、设计稿 `new-project-dialog.html`):模板网格全部来自注册表(隐藏的除外),插件模板排在内置之后;第二步按 `fields` 渲染(文本、单选 chips、开关;单选超过 6 项用底部弹层选择);校验不通过不能创建;选了插件模板时在「已选择模板」下方显示一行「由插件 xx 提供」。
 7. 项目类型判定按设计 §3.4 的顺序。
-8. 运行按钮与动作列表(设计 §7.1、UX 相关部分):类型有 `run` 则点击执行该命令,否则保持现状;类型声明了其他动作或 `project.actions` 有菜单项时,在运行按钮旁显示下拉入口(顺序:run 之外的动作在前、菜单贡献在后),每一项执行对应命令。
+8. 运行按钮与动作列表(设计 §7.1、UX 相关部分):类型有 `run` 则点击执行该命令,否则保持现状;类型既不是 `go`、又没有声明 `run` 时,不显示运行按钮和构建按钮;类型声明了其他动作或 `project.actions` 有菜单项时,在运行按钮旁显示下拉入口(顺序:run 之外的动作在前、菜单贡献在后),每一项执行对应命令。
 9. 项目列表的图标按项目类型的 `icon` 解析;解析不到用默认图标。
 10. 编辑器里菜单上下文的 `project_kind` 改为取 `project_kind_resolver` 判定出的类型 id(Task 6 里临时传的 `template` 换掉)。
 11. 没有 `go.mod` 的项目也要能被识别和打开(否则纯前端这类项目类型做不成):`project_manager` 里「列出项目」「校验项目(`require_gostudio_project_info`)」「保存项目配置」三处,以及最近项目的过滤,改成目录下有 `go.mod` **或**有 `.gostudio/.gostudio-project.json` 即可;没有 `go.mod` 的项目 `go_version` 记为空串;`migrate_legacy_project_config` 只对有 `go.mod` 的目录做。导入与克隆流程保持不变(它们仍要求有 `go.mod`)。
@@ -482,9 +482,9 @@
 
 **Files:**
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/language_registry_host.kt`、`builtin_language_contributions.kt`
-- Create: `app/src/main/kotlin/com/jmwl/gostudio/lsp/guest_language_server.kt`(通用语言服务定义与连接)
+- Create: `app/src/main/kotlin/com/jmwl/gostudio/lsp/guest_lsp_project.kt`(通用语言服务的装配与连接)、`language_lsp_manager.kt`(按语言分派,每个项目一个实例)
 - Modify: `gostudio_application.kt`(`get_language_scope_name`、`init_textmate`)、`activity/editor_activity.kt`(`apply_textmate_language` 与语言服务装配)、`editor_path_helpers.kt`(`is_go_file` 的各处使用)、`modules/editor-core` 的注释符辅助
-- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/language_registry_host_test.kt`
+- Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/language_registry_host_test.kt`、`app/src/test/kotlin/com/jmwl/gostudio/lsp/language_lsp_manager_test.kt`
 
 **Interfaces:**
 - Consumes:运行时的 `registry.languages`(含 `language_def`、`lsp_spec`)。
@@ -499,19 +499,35 @@
   }
   object builtin_language_contributions { fun register() }
   ```
-  `language_def` 的内置登记允许附带一个可选的 `lsp_project_factory`,用于提供带额外能力的语言服务装配(Go 用它接现有的 gopls 装配);插件语言用通用装配。需要因此在 `modules/plugin-runtime` 的 `language_def` 末尾加一个带默认值的字段 `val lsp_project_factory: ((lsp_host) -> lsp_project_handle)? = null`(新增字段带默认值,并更新接口快照)。`lsp_host` 提供项目根路径、当前文件、编辑器视图接入所需的宿主对象;`lsp_project_handle` 提供 `attach(file: String)`、`dispose()` 与诊断列表读取。
+  语言服务的装配全部在 app 层,`language_def` 与 `modules/plugin-runtime` 都不用改(`lsp_spec` 已经带上 `extensions`、`command_provider`、`initialization_options`、`requires_toolchain`)。另产出(包 `com.jmwl.gostudio.lsp`):
+  ```kotlin
+  interface lsp_project_handle {
+      suspend fun connect(file: File, editor: CodeEditor): Boolean
+      fun close_file(file: File)
+      fun dispose()
+  }
+  object language_lsp_manager {
+      fun register_builtin_factory(language_id: String, factory: (project_dir: File) -> lsp_project_handle)
+      suspend fun connect(file: File, editor: CodeEditor): Boolean
+      fun close_file(file: File)
+      fun dispose_project(project_dir: File)
+  }
+  ```
+  `language_lsp_manager` 按「语言 id + 项目目录」各持有一个实例:内置语言用登记的工厂(Go 用它接现有的 `gopls_lsp_project`),其他语言用通用装配 `guest_lsp_project`。
 
 **实现要求:**
 1. 语言匹配(设计 §7.2):先 `file_names` 精确匹配,再 `extensions` 小写匹配;都不命中返回 null,编辑器按纯文本处理(不再默认当成 Go)。
 2. 语法文件:向 TextMate 的 `FileProviderRegistry` 登记一个按插件目录解析文件的 `FileResolver`;语言登记时加载 `grammar`(可带 `configuration`);语言被撤下时其 scope 不再返回(已打开的文件在重开后变为纯文本)。
 3. 注释符:切换行注释、块注释按 `line_comment_for` / `block_comment_for` 取;没有的语言不提供切换。
-4. 通用语言服务:用 `sora-editor-lsp` 现有的 `CustomLanguageServerDefinition` 与 `StreamConnectionProvider`,按 `lsp_spec` 在容器内启动命令(环境含全部已安装工具链),每种语言一个连接,编辑器打开该语言的文件时接入、关闭时按现有方式释放。`requires_toolchain` 未安装时不启动。现有「补全 / 悬浮 / 格式化」等编辑器设置对所有语言服务一样生效。
-5. Go 的登记:语法文件用现有 `textmate` 资产;注释符 `//` 与 `/* */`;语言服务用 `command_provider` 返回现有 gopls 启动命令,并通过 `lsp_project_factory` 接现有的 `gopls_lsp_project`(错误面板、悬浮翻译、跳转定义保持原样)。
-6. 清理特判:决定「这个文件有没有语言支持 / 要不要启动语言服务 / 格式化」的地方改为问 `language_registry_host`;`is_go_file` 只保留给确实只有 Go 才适用的逻辑(例如 go.mod 触发的模块刷新)。
-7. `language_registry_host.install_all()` 在 `plugin_host.init` 里调用,并订阅 `registry.languages` 的变化。
+4. 通用装配 `guest_lsp_project(project_dir, language_id, lsp_spec, disabled_features)`:仿照现有的 `modules/gopls-lsp/.../gopls_lsp_project.kt`(每个项目一个 `LspProject`,每个打开的文件一个 `LspEditor`,`wrapperLanguage` 保留 TextMate 高亮,语言服务只管补全 / 诊断 / 跳转 / 格式化这些语义能力)。连接提供者用 `sora-editor-lsp` 现有的 `CustomLanguageServerDefinition` 与 `StreamConnectionProvider`:按 `lsp_spec.command_provider()` 用 `proot_process_runner.start` 在容器内起进程(环境含全部已安装工具链),停止用 Task 2 的会话停止函数(`stop_guest_session`);`lsp_spec.extensions` 里每个扩展名一个定义;`initialization_options` 原样作为初始化参数。`requires_toolchain` 未安装时不启动(`connect` 返回 false)。`disabled_features` 由现有编辑器设置算出(与 gopls 现在的算法相同),所以「补全 / 悬浮 / 格式化」等开关对所有语言服务一样生效。
+5. Go 的登记:语法文件用现有 `textmate` 资产;注释符 `//` 与 `/* */`;语言服务通过 `language_lsp_manager.register_builtin_factory("go") { project_dir -> … }` 接现有的 `gopls_lsp_project`(错误面板、悬浮翻译、跳转定义保持原样);清单里的 `lsp` 字段对内置语言可以不填。
+6. 编辑器接线:`editor_activity` 里原来直接持有 `gopls_project` 的地方,统一改为调用 `language_lsp_manager.connect(file, editor)` / `close_file(file)` / `dispose_project(project_dir)`;Go 专属的悬浮翻译、跳转定义、错误面板数据保持原样,以「这个文件的语言 id 是 go」为条件。
+7. 清理特判:决定「这个文件有没有语言支持 / 要不要启动语言服务 / 格式化」的地方改为问 `language_registry_host`;`is_go_file` 只保留给确实只有 Go 才适用的逻辑(例如 go.mod 触发的模块刷新)。
+8. `language_registry_host.install_all()` 在 `plugin_host.init` 里调用,并订阅 `registry.languages` 的变化。
 
 **验收:**
 - `language_registry_host_test`:`file_names` 优先于 `extensions`;扩展名大小写不敏感;未登记的扩展名返回 null;撤下语言后不再命中。
+- `language_lsp_manager`:按文件找到语言并分派到对应工厂(Go → 内置工厂,其他 → 通用装配);同一种语言在同一个项目里只建一个实例;文件关闭后对应编辑器被移除;项目关闭后实例被释放;没有语言服务的语言返回 false。工厂与装配都可注入,用假的验证。
 - 编译通过;现有全部单元测试通过。
 
 ---
