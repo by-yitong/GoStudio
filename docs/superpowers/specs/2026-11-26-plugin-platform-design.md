@@ -476,6 +476,7 @@ class plugin_runtime(
     factory: plugin_context_factory,
     sink: plugin_events_sink,
     scope: CoroutineScope,
+    code_loader: plugin_code_loader = dex_plugin_code_loader(),
 ) {
     val registry: extension_registry
     val states: StateFlow<List<plugin_state>>
@@ -489,6 +490,11 @@ class plugin_runtime(
     suspend fun unload(plugin_id: String)
     fun on_uncaught(error: Throwable): String?
     fun is_loaded(plugin_id: String): Boolean
+
+    fun register_command_impl(owner: String, id: String, handler: suspend (CommandArgs) -> Unit)
+    fun register_view_impl(owner: String, id: String, content: @Composable (UiScope) -> Unit)
+    fun register_tool_impl(owner: String, id: String, handler: suspend (String, Map<String, String>) -> String)
+    fun register_event_subscription(owner: String, name: String, handler: suspend (PluginEvent) -> Unit)
 }
 
 data class plugin_source(val id: String, val name: String, val version: String, val dir: File, val manifest: String)
@@ -511,6 +517,9 @@ data class plugin_state(
 | `unload` | 取消插件作用域 → 调 `onUnload`(最多 5 秒)→ 丢弃实现登记。实例与类加载器不再使用(彻底释放要等下次启动)。 |
 | `on_uncaught` | 崩溃归属:沿异常的 cause 链逐层扫描栈帧,只要有一帧的类是**某个已加载插件的类加载器定义的**,就返回该插件 id 并立即 `unload` + 标记 `BROKEN` + `sink.on_broken`。判定方法:`Class.forName(name, false, loader).classLoader === loader`。 |
 | `is_loaded` | 插件当前是否处于已激活状态。 |
+| `register_command_impl` / `register_view_impl` / `register_tool_impl` / `register_event_subscription` | 宿主实现 `PluginContext` 里的 `commands` / `views` / `tools` / `events` 时,把插件登记的实现转交运行时保管的通道。登记了清单里没有的 id 会抛异常(导致 `onLoad` 失败)。 |
+
+`plugin_code_loader` 是加载 `code.jar` 的接口(`fun load(code_file: File, cache_dir: File): ClassLoader`),默认实现 `dex_plugin_code_loader` 用 `DexClassLoader`;单元测试注入别的实现。
 
 ### 5.1 注册表
 
@@ -533,7 +542,20 @@ data class toolchain_def(val id: String, val owner: String, val name: String, va
                          val version: String?, val path: List<String>, val env: Map<String, String>, val requires: List<String>,
                          val detect: () -> String?, val install: (suspend (toolchain_log) -> Boolean)?,
                          val uninstall: (suspend (toolchain_log) -> Boolean)?,
-                         val install_recipe: toolchain_recipe?, val uninstall_recipe: toolchain_recipe?)
+                         val install_recipe: toolchain_recipe?, val uninstall_recipe: toolchain_recipe?,
+                         val detect_recipe: toolchain_detect_recipe? = null)
+sealed interface toolchain_detect_recipe {
+    val file: String?
+    val argv: List<String>
+    val output_pattern: String
+    data class guest_file(override val file: String) : toolchain_detect_recipe {
+        override val argv: List<String> get() = emptyList()
+        override val output_pattern: String get() = ""
+    }
+    data class guest_command(override val argv: List<String>, override val output_pattern: String) : toolchain_detect_recipe {
+        override val file: String get() = ""
+    }
+}
 sealed interface toolchain_recipe {
     val target: String
     data class archive(val url: String?, val mirrors: List<String>, val asset: String?, val sha256: String?,
@@ -675,6 +697,7 @@ class builtin_contribution_builder {
 ### 7.3 工具链
 
 - 环境:`PATH = 全部已安装工具链的 path 之和 + 现有 PATH`,`env` 同理合并;构建环境、插件进程、终端、语言服务共用这一套。
+- 「已安装」的判定由宿主执行:工具链带 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在即已安装,版本取 `version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `detect()`。运行时模块只负责把清单里的 `detect` 解析成 `detect_recipe`,自己不碰容器。
 - 工具页卡片全部来自注册表(内置的 Go、gopls、git、gcc 以 `builtin` 身份登记),分组取 `category`。
 - 安装流程统一:进度弹窗(日志 + 进度,可最小化),沿用现有组件;失败可在弹窗里重试。
 

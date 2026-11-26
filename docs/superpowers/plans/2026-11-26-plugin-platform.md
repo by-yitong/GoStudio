@@ -51,6 +51,7 @@
 - Produces:设计 §4 的全部公开类型,逐字照抄签名;设计 §5、§5.1 的运行时与注册表类型。
 - 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
 - 运行时内部必须提供:`plugin_manifest_parser.parse(json: String): plugin_manifest_v2`、`plugin_manifest_validator.validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String>`(实现设计 §3.5 的 2–5 条,返回给用户看的原因)、`plugin_code_loader`(接口:`fun load(code_file: File, cache_dir: File): ClassLoader`;默认实现用 `DexClassLoader`,父加载器为宿主类加载器)、`builtin_owner == "builtin"`。
+- `plugin_runtime` 的构造函数另有一个带默认值的参数 `code_loader`,并公开设计 §5 列出的四个 `register_*_impl` 方法(宿主实现 `PluginContext` 时转交插件登记的实现);两个模块都启用 `kotlin.compose` 编译器插件(否则 `@Composable` 函数类型在两个模块里的编译产物不一致)。
 
 **实现要求:**
 1. 模块代码不得调用 Android 运行时(日志经 `plugin_events_sink` 或注入的输出,保证 JVM 单测可跑)。
@@ -109,16 +110,18 @@
   ```kotlin
   object toolchain_contributions { fun installed(): List<toolchain_def>; fun set_provider(provider: () -> List<toolchain_def>) }
   object toolchain_environment { fun snapshot(): toolchain_environment_snapshot }
+  object toolchain_detector { suspend fun installed_version(def: toolchain_def): String? }
   object toolchain_installer {
       suspend fun install(def: toolchain_def, log: toolchain_log): Boolean
       suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean
   }
   ```
+  另:在 `modules/plugin-runtime` 的 `toolchain_def` 末尾加一个带默认值的字段 `detect_recipe: toolchain_detect_recipe? = null`(类型定义见设计 §5.1),清单解析器把清单里的 `detect` 解析进去;补对应的解析与校验用例。
 
 **实现要求:**
 1. `guest_process_runner` 复用 `proot_command_builder` 与 `proot_process_runner` 的启动方式(`--kill-on-exit`),命令前加 `exec`,让停止时能准确终止目标程序。标准输出与标准错误各由一个读线程按行送进各自的 `Channel`(缓冲 256 行,`Channel.BUFFERED`);`stdin = true` 时暴露 `process.outputStream`。`stop()` = 关闭 stdin、销毁进程,500ms 后仍存活则强杀;**不调用任何按名字杀进程的函数**。进程退出后两个通道关闭、`exit_code` 更新。
 2. `run` 用 `start` 实现:收集两路输出直到退出或超时;超时 `stop()` 并返回 `timed_out = true`。输出是原始行,不加前缀、不去缩进。
-3. `toolchain_environment.snapshot()`:PATH = `toolchain_contributions.installed()` 里全部工具链的 `path`(容器内路径)依次前置 + 现有 PATH;env = 各工具链 `env` 合并(后者覆盖同名键)。「已安装」的判定 = `def.detect() != null`。
+3. 已安装的判定统一走 `toolchain_detector.installed_version(def)`:有 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在则版本取 `def.version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `def.detect()`;结果非 null 即已安装。`toolchain_contributions.installed()` 与 `toolchain_environment.snapshot()` 都用它。`toolchain_environment.snapshot()`:PATH = 已安装工具链的 `path`(容器内路径)依次前置 + 现有 PATH;env = 各工具链 `env` 合并(后者覆盖同名键)。
 4. `toolchain_manager.project_environment` 组装 PATH 与环境时并入 `toolchain_environment.snapshot()` 的结果;现有 Go 的变量保持不变。
 5. `toolchain_archive_extractor.extract(archive: File, target_dir: File, strip_components: Int)`:支持 `.tar.gz`、`.tgz`、`.tar.xz`、`.tar`、`.zip`,用仓库已有的 Apache Commons Compress 与 xz;保留可执行位;解到临时目录成功后原子改名到目标(目标已存在则先删)。防路径穿越。
 6. `toolchain_installer.install`:有 `install` 函数就执行它;否则按 `install_recipe`:`archive`(先装 `requires`;`url` 失败依次试 `mirrors`,`asset` 取插件目录下的文件;校验 `sha256`;解到 `<rootfs>/<target>`)、`apk`(沿用现有镜像测速与 `apk update && apk add`)、`script`(在容器内执行 `command`)。`uninstall` 同理:函数 → 配方(`delete` / `apk` / `script`);两者都没有时返回 false 并写日志。
