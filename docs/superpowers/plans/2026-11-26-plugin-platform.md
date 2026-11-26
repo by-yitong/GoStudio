@@ -345,6 +345,8 @@
 2. 容器(设计 §3.4、UX §7):`sheet` 用 `ModalBottomSheet`(标题 + 可滚动内容);`page` 用主界面导航的新路由 `plugin_page/{token}`(共享轴转场,层级 2);`screen` 用新 Activity `plugin_screen_activity`(内容是 `plugin_view_host`,带返回按钮和标题;清单属性见设计 §7.5:继承 `AppCompatActivity`,`exported=false`、`windowSoftInputMode=adjustResize`、主题 `@style/Theme.GoStudio.MaterialSharedAxis`、`configChanges="orientation|screenSize|keyboardHidden"`);所有容器(弹层、整页、全屏、悬浮窗)都把插件内容包在宿主根主题里(设计 §7.5),让 `MaterialTheme.colorScheme` 在插件界面里可用;`editor.panel` / `editor.output` 两种容器在 Task 6 接线,本任务的 `plugin_view_host` 是共用的渲染入口。`UiScope.activity` 只在 `screen` 里非空。
 3. `plugin_view_host`:先显示加载态,`resolve_view` 成功后渲染;插件没有登记这个视图时显示一行「该插件没有提供此界面」并调用 `on_unavailable`;组合期间抛出的异常不用接(交给崩溃归属)。视图从注册表里消失时(插件被停用或出错),所在容器自动关闭:弹层关闭、整页返回、全屏界面结束。
 4. 参数与返回值经 `plugin_view_transfers` 传递(路由和 Intent 只带 token)。`open_screen` 在 Activity 关闭时拿到 `UiScope.close(result)` 的值。
+   `open_sheet` 显示在当前前台 Activity 上(复用 Task 3 的叠加层机制 `plugin_dialog_overlay`),不依赖主界面的导航控制器,所以在编辑器里也能用。
+   `open_page` 用的是主界面的导航控制器。调用时如果前台是编辑器或别的全屏界面(编辑器是独立 Activity,盖在主界面上面),要先把主界面带回前台(Intent 到 `main_activity`,`FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`),等导航控制器绑定后推入插件页面;用一个「待打开的页面」队列实现,`bind` 时把队列里的页面依次推入。
 5. 网页预览:登记一个内置视图 `builtin/web`(`screen` 容器,`AndroidView` 承载 WebView),`open_web` 打开它。只在 https 或 localhost 地址下放行明文流量以外的限制不做额外处理(清单已允许明文)。
 6. 悬浮窗:`show_floating` 用 `runtime/floating_window_manager.kt` 显示 `plugin_view_host`;没有悬浮窗权限时用前台 Activity 引导授权,拿不到就返回已关闭的句柄。
 7. 打开文件:`open_file(file, symbol)` 沿用编辑器现有的「打开文件并定位」方式(在编辑器里查找现成入口);没有打开中的编辑器时用当前项目打开它。
