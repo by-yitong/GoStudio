@@ -254,7 +254,7 @@
 18. 停止流程的两个小点:启动 `stop` 之后检查 Job 是否存活(调度器已关闭时 `launch` 不抛异常而是返回已取消的 Job,要按「无法启动」处理并记日志,不要空等);超时取消后等待 `join` 最多 1 秒。
 19. 工具链安装的并发与体验(主 agent 定):`ensureInstalled` 对同一个工具链串行——第二个调用等第一个装完,然后发现已安装就直接返回 true,不重复安装;`installing` 集合用原子更新(按工具链计数),先结束的那个不能把另一个还在用的键摘掉;没有前台 Activity 时**静默安装**(不显示弹窗)并返回真实结果,不再直接返回 false。
 20. 进度弹窗的投递:用带取消回调的 `continuation.resume(handle) { handle.close() }`,避免取消恰好落在「判断活跃」与「记录句柄」之间时留下关不掉的弹窗;安装日志用 `log_lines.update { it + line }` 追加。
-17. 任务停止回调的上下文:`Tasks.start` 被调用时记下 `coroutineContext.minusKey(Job)`(保留插件的单线程调度器等,不要带上那次调用所在协程的 Job),停止时用独立的 `SupervisorJob` 在这个上下文里启动 `stop`——这样登记任务的协程早已结束时 `stop` 仍会被调用,`stop` 协程也不会挂在登记协程上。超时取消后要 `join`。
+17. 任务停止回调的上下文:`Tasks.start` 被调用时记下 `coroutineContext.minusKey(Job)`(保留插件的单线程调度器等,不要带上那次调用所在协程的 Job),停止时用独立的 `SupervisorJob` 在这个上下文里启动 `stop`——这样登记任务的协程早已结束时 `stop` 仍会被调用,`stop` 协程也不会挂在登记协程上。超时取消后等待 `join`,最多 1 秒。
 
 **验收:**
 - 存储:并发 8 线程各写 25 个键全部落盘;文件损坏时写入被放弃、文件保持原样。
@@ -326,6 +326,7 @@
 5. `gostudio_application.onCreate`:在 `plugin_manager` 初始化与内置数据包释放之后调用 `plugin_host.init(this)`;`setup_uncaught_exception_handler` 的处理器第一步 `runCatching { plugin_host.runtime.on_uncaught(error) }`,把返回的插件 id 传给崩溃页(新 extra;`crash_activity` 在堆栈上方显示一行「可能由插件「X」引起,已自动停用」)。
 6. `toolchain_contributions.set_provider { plugin_host.toolchain_defs() }`:`toolchain_defs()` = 注册表里全部工具链按 `id` 去重后的列表(内置优先,其后按注册顺序;同一个 `id` 的定义与先登记的不一致时以先登记的为准,并记一条日志)。工具链的安装器与 `ensureInstalled(id)` 都按这个全局 `id` 查找。
 7. `plugin_host` 未初始化时任何调用都安全返回(供单元测试与预览)。
+8. 开工前顺手修两条 Task 3 遗留的小问题(都在 `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/` 与它的测试里):`editor_task_store.kt` 里启动 `stop` 之后的存活检查从 `!job.isActive` 改成 `job.isCancelled`(秒完成的 `stop` 不应被记成「调度器已拒绝任务」);`app/src/test/.../plugin_toolchains_service_test.kt` 在 `setUp` 里覆写了 `toolchain_contributions` 的 provider、`toolchain_installer.paths_provider`、`plugin_dir_of`,要保存旧值并在 `@After` 里还原(避免影响同一 JVM 里后面的测试)。
 
 **验收:**
 - `install_reject_reasons`:合法代码插件返回空;缺 `code.jar`、`api` 过高、引用不存在的命令各返回一条原因;老数据包清单返回空。
