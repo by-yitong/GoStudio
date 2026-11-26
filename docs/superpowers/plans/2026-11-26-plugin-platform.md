@@ -366,7 +366,7 @@
 8. `main_plugin_navigator` 在 `main_navigation` 进入时 `bind`、离开时 `unbind`,并在 `plugin_host.init` 里赋给 `plugin_ui_navigator_holder.navigator`。
 9. 插件列表页(UX §3):六种状态卡片;顶栏只留「浏览市场」和一个溢出按钮;溢出菜单是底部弹层,含从 ZIP 导入、从文件夹导入、查看插件日志、重新加载全部插件;空状态是图标 + 「暂无插件」+「浏览插件市场」按钮。停用的卡片不置灰。出错的卡片显示「运行出错,已自动停用」和「重新启用」。
 10. 详情页(UX §4,路由 `plugin_detail/{id}`):头部、描述、**固定显示的权限声明卡**、按类型分组的功能清单、设置区(渲染该插件 `scope = plugin` 的声明式设置项,读写用 `plugin_settings_service`;有 `settingsPages` 时显示「插件设置 >」入口)、出错详情(原因、时间、查看日志)、底部操作(启用或停用、卸载)。「重新启用」= 清除出错记录 + 启用。
-11. 日志页(路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自该插件的输出通道与 logger 文件里标签为 `plugin/<id>` 的行。
+11. 日志页(路由 `plugin_log/{id}`):等宽只读,最新在上,数据来自两处——该插件的输出通道(`plugin_output_channels`),以及宿主日志文件里标签为 `plugin/<id>` 的行(文件在 `<cacheDir>/logs/log_yyyy-MM-dd_HH.txt`,是现有 `logger_manager` 的写法;只读最近两个小时段的文件,不要扫描全部日志)。
 12. 市场(UX §5):`plugin_marketplace` 解析 `kind` 与 `api`;新增市场详情页(路由 `plugin_market_detail/{id}`,复用详情页的只读形态 + 安装按钮);安装成功后启用并提示「已安装 xx,已启用」;`api` 或 `min_app_version` 过高时安装按钮禁用并写「需要更新 App」;下载经 `install_progress_dialog`。
 13. `plugin_card_models.all()` 汇总 `plugin_manager.all()`、`source_of`、`broken_of` 与运行时状态;`contributions` 是各类贡献的数量(键用中文名:命令、界面、工具、项目模板、语言、工具链、设置项、AI 技能)。
 
@@ -419,7 +419,7 @@
 5. 运行按钮:当前项目有活动任务时显示停止,点击执行 `editor_task_store.stop_all_of_project`;现有 Go 构建的停止行为不变。
 6. 工具弹窗:标题用工具名;输入框占位文字「输入内容…」;按钮「运行」;按 `tool_def.fields` 渲染选项并把取值(字符串,开关转 `true` / `false`)传给处理函数;结果显示与复制不变;错误显示原因。工具列表 = 数据包工具(现状)+ 注册表工具,都排在「更多」菜单。
 7. 工具弹窗的上次输入与选项改存到独立文件 `plugin_manager` 插件目录下的 `tool-state/<插件id>__<工具id>.json`,不再写 `config.json`;首次读取时兼容 `config.json` 里的旧值。这是修复「工具弹窗覆盖掉插件存储」的缺陷,数据包工具同样受益。
-8. 事件(UX 无关,设计 §7.4):在 `editor_activity` 对应位置调用 `editor_plugin_events`,内部经 `plugin_event_bus.publish` 发出;`files.changed` 用现有文件监听的防抖结果。
+8. 事件(UX 无关,设计 §7.4):在 `editor_activity` 对应位置调用 `editor_plugin_events`,内部经 `plugin_event_bus.publish` 发出;`files.changed` 用现有文件监听的防抖结果。编辑器打开项目时把 Task 3 新增的转交点 `editor_project_holder.current` 设为当前项目(`ProjectHandle(root, name, kind)`),关闭时清空;`project.opened` / `project.closed` 就在这两处发布。
 9. 编辑器里的菜单上下文:`project_kind` 来自当前项目的类型(Task 7 之前先传项目配置里的 `template`),`file` 是当前文件或被长按的文件。
 
 **验收:**
