@@ -465,11 +465,13 @@
 8. 运行按钮与动作列表(设计 §7.1、UX 相关部分):类型有 `run` 则点击执行该命令,否则保持现状;类型声明了其他动作或 `project.actions` 有菜单项时,在运行按钮旁显示下拉入口(顺序:run 之外的动作在前、菜单贡献在后),每一项执行对应命令。
 9. 项目列表的图标按项目类型的 `icon` 解析;解析不到用默认图标。
 10. 编辑器里菜单上下文的 `project_kind` 改为取 `project_kind_resolver` 判定出的类型 id(Task 6 里临时传的 `template` 换掉)。
+11. 没有 `go.mod` 的项目也要能被识别和打开(否则纯前端这类项目类型做不成):`project_manager` 里「列出项目」「校验项目(`require_gostudio_project_info`)」「保存项目配置」三处,以及最近项目的过滤,改成目录下有 `go.mod` **或**有 `.gostudio/.gostudio-project.json` 即可;没有 `go.mod` 的项目 `go_version` 记为空串;`migrate_legacy_project_config` 只对有 `go.mod` 的目录做。导入与克隆流程保持不变(它们仍要求有 `go.mod`)。
 
 **验收:**
 - `project_template_engine_test`:占位符出现在文件名与内容里都会被替换;二进制文件不被改动;`after_create` 失败时结果带原因。
 - `project_kind_resolver_test`:`template` 命中优先于标记文件;只有标记文件全部存在才命中;都不命中返回 `go`。
 - 五个内置模板创建出的项目文件与改造前逐字一致(用现有生成函数的输出直接比对)。
+- 没有 `go.mod`、只有 `.gostudio/.gostudio-project.json` 的目录:能被识别为项目、能读出配置、能出现在最近项目里;有 `go.mod` 的项目行为不变。
 - 编译通过;现有全部单元测试通过。
 
 ---
