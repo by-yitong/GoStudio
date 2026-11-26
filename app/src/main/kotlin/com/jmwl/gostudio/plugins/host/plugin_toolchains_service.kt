@@ -11,6 +11,8 @@ import com.jmwl.gostudio.toolchain.toolchain_key
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class plugin_toolchains_service : Toolchains {
@@ -25,37 +27,50 @@ class plugin_toolchains_service : Toolchains {
 
 internal object plugin_toolchains_state {
 
-    private val installing = MutableStateFlow(emptySet<String>())
+    private val install_locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private val installing_counts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val _states = MutableStateFlow(compute_states(emptySet()))
     val states: StateFlow<List<ToolchainState>> = _states
 
     fun refresh() {
-        _states.value = compute_states(installing.value)
+        _states.value = compute_states(installing_counts.keys)
     }
 
     suspend fun ensure_installed(id: String): Boolean {
         val def = toolchain_contributions.all().firstOrNull { it.id == id } ?: return false
-        if (is_installed(def)) return true
-        val activity = foreground_activity_tracker.current_activity()
-        if (activity == null) {
-            com.jmwl.gostudio.core.logging.logger_manager.e("plugin-host", "没有前台界面,无法安装工具链 ${def.name}")
-            return false
-        }
         val key = toolchain_key(def)
-        installing.value = installing.value + key
-        refresh()
-        try {
-            val ok = plugin_dialog_overlay.install_progress(activity, "安装 ${def.name}") { on_log, on_progress ->
-                withContext(Dispatchers.IO) {
-                    toolchain_installer.install(def, log_of(on_log, on_progress))
+        return lock_of(key).withLock {
+            if (is_installed(def)) return@withLock true
+            val activity = foreground_activity_tracker.current_activity()
+            add_installing(key)
+            try {
+                val ok = plugin_dialog_overlay.install_progress(activity, "安装 ${def.name}") { on_log, on_progress ->
+                    withContext(Dispatchers.IO) {
+                        toolchain_installer.install(def, log_of(on_log, on_progress))
+                    }
                 }
+                refresh()
+                ok && is_installed(def)
+            } finally {
+                remove_installing(key)
+                refresh()
             }
-            refresh()
-            return ok && is_installed(def)
-        } finally {
-            installing.value = installing.value - key
-            refresh()
         }
+    }
+
+    private fun lock_of(key: String): Mutex =
+        install_locks.getOrPut(key) { Mutex() }
+
+    private fun add_installing(key: String) {
+        installing_counts.merge(key, 1) { old, _ -> old + 1 }
+        refresh()
+    }
+
+    private fun remove_installing(key: String) {
+        installing_counts.compute(key) { _, count -> (count ?: 1) - 1 }
+        val remaining = installing_counts[key] ?: 0
+        if (remaining <= 0) installing_counts.remove(key, remaining)
+        refresh()
     }
 
     private fun is_installed(def: toolchain_def): Boolean =

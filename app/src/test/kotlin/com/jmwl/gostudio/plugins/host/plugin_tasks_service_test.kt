@@ -2,9 +2,6 @@ package com.jmwl.gostudio.plugins.host
 
 import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.TaskSpec
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test

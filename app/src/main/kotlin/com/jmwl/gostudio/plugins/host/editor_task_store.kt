@@ -79,7 +79,7 @@ object editor_task_store {
             fun log_safely(message: String) {
                 runCatching { logger_manager.e("plugin/${handle.plugin_id}", message) }
             }
-            runCatching {
+            val job = runCatching {
                 CoroutineScope(SupervisorJob() + caller_context).launch {
                     try {
                         handle.stop_block()
@@ -92,6 +92,12 @@ object editor_task_store {
             }.getOrElse { error ->
                 log_safely("任务停止回调无法启动: ${error.message ?: error::class.java.simpleName}")
                 null
+            }
+            if (job != null && !job.isActive) {
+                log_safely("任务停止回调无法启动: 插件调度器已拒绝任务")
+                null
+            } else {
+                job
             }
         }
 
@@ -181,8 +187,10 @@ object editor_task_store {
         }
         if (finished_in_time == true) return@withContext
         for ((handle, job) in startable) {
-            job?.cancel()
-            job?.join()
+            if (job != null) {
+                job.cancel()
+                withTimeoutOrNull(1_000) { job.join() }
+            }
             if (!handle.completion.isCompleted) {
                 logger_manager.w("plugin/${handle.plugin_id}", "任务「${handle.title}」停止超时,强制结束")
                 remove(handle)

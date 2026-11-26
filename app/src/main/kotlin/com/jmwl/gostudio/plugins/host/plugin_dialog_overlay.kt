@@ -49,6 +49,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -153,7 +154,7 @@ object plugin_dialog_overlay {
         val outcome = CompletableDeferred<Boolean>()
         val live = live_activity(activity)
         fun append_log(line: String) {
-            log_lines.value = log_lines.value + line
+            log_lines.update { it + line }
         }
         coroutineScope {
             val work = launch {
@@ -175,7 +176,6 @@ object plugin_dialog_overlay {
                 gate.withLock {
                     live_activity(live)?.let { target ->
                         show_on(target, Unit) { on_done ->
-                            var result = false
                             com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog(
                                 title = title,
                                 task = { on_log, on_progress ->
@@ -201,7 +201,6 @@ object plugin_dialog_overlay {
                                         val ok = outcome.await()
                                         log_relay.cancel()
                                         percent_relay.cancel()
-                                        result = ok
                                         ok
                                     }
                                 },
@@ -252,8 +251,12 @@ object plugin_dialog_overlay {
                 }
             }
             val handle = placed.getOrNull()
-            runCatching { continuation.resumeWith(Result.success(handle)) }
-                .onFailure { handle?.close() }
+            if (continuation.isActive) {
+                runCatching { continuation.resumeWith(Result.success(handle)) }
+                    .onFailure { handle?.close() }
+            } else {
+                handle?.close()
+            }
         }
     }
 
