@@ -5,7 +5,9 @@ import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.pluginruntime.toolchain_detect_recipe
 import com.jmwl.gostudio.toolchain.runtime.toolchain_runtime_paths
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +46,7 @@ class toolchain_environment_test {
     private fun def_of(
         id: String,
         owner: String = "com.example.test",
+        version: String? = "1.0",
         path: List<String> = emptyList(),
         env: Map<String, String> = emptyMap(),
         detect_recipe: toolchain_detect_recipe? = null
@@ -53,7 +56,7 @@ class toolchain_environment_test {
         name = id,
         category = "development",
         description = "",
-        version = "1.0",
+        version = version,
         path = path,
         env = env,
         requires = emptyList(),
@@ -119,6 +122,42 @@ class toolchain_environment_test {
     }
 
     @Test
+    fun `guest 路径先规范化再换算`() {
+        assertThat(normalize_guest_path("/home/gostudio/../..")).isEqualTo("/")
+        assertThat(normalize_guest_path("/opt/./node")).isEqualTo("/opt/node")
+        assertThat(normalize_guest_path("/usr//local///bin/")).isEqualTo("/usr/local/bin")
+        assertThat(guest_path_to_host_path("/opt/../opt/node", gostudio_dir, home_dir, rootfs_dir))
+            .isEqualTo(File(rootfs_dir, "opt/node"))
+    }
+
+    @Test
+    fun `删除护栏拒绝等于或包含三个根目录的目标`() {
+        assertThrows(IOException::class.java) {
+            safe_host_dir_of("/", gostudio_dir, home_dir, rootfs_dir)
+        }
+        assertThrows(IOException::class.java) {
+            safe_host_dir_of("/home", gostudio_dir, home_dir, rootfs_dir)
+        }
+        assertThrows(IOException::class.java) {
+            safe_host_dir_of("/home/gostudio", gostudio_dir, home_dir, rootfs_dir)
+        }
+        assertThrows(IOException::class.java) {
+            safe_host_dir_of("/home/gostudio/../..", gostudio_dir, home_dir, rootfs_dir)
+        }
+        assertThrows(IOException::class.java) {
+            safe_host_dir_of("/opt/../../..", gostudio_dir, home_dir, rootfs_dir)
+        }
+    }
+
+    @Test
+    fun `删除护栏放行正常子目录并返回规范路径`() {
+        assertThat(safe_host_dir_of("/opt/node", gostudio_dir, home_dir, rootfs_dir))
+            .isEqualTo(File(rootfs_dir, "opt/node").canonicalFile)
+        assertThat(safe_host_dir_of("/home/gostudio/tools/x/", gostudio_dir, home_dir, rootfs_dir))
+            .isEqualTo(File(gostudio_dir, "tools/x").canonicalFile)
+    }
+
+    @Test
     fun `refresh 之前 installed 为空且 snapshot 等于基础环境`() {
         toolchain_contributions.set_provider { listOf(def_of("node", path = listOf("/node/bin"))) }
 
@@ -144,6 +183,19 @@ class toolchain_environment_test {
         toolchain_environment.refresh()
 
         assertThat(toolchain_contributions.installed().map { it.id }).containsExactly("node")
+    }
+
+    @Test
+    fun `guest_file 命中但清单没写 version 时判为已安装且版本为空串`() = runBlocking {
+        File(gostudio_dir, "tools/deno/bin").mkdirs()
+        File(gostudio_dir, "tools/deno/bin/deno").writeText("binary")
+        val def = def_of(
+            "deno",
+            version = null,
+            detect_recipe = toolchain_detect_recipe.guest_file("/home/gostudio/tools/deno/bin/deno")
+        )
+
+        assertThat(toolchain_detector.installed_version(def)).isEmpty()
     }
 
     @Test

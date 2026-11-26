@@ -202,6 +202,57 @@ class toolchain_archive_extractor_test {
     }
 
     @Test
+    fun `zip 条目没有 unix mode 时按文件名回落权限`() {
+        val archive = tmp.root.resolve("nomode.zip")
+        ZipArchiveOutputStream(archive).use { zip ->
+            for (name in listOf("bin/node", "bin/run.sh", "README.txt")) {
+                val entry = ZipArchiveEntry(name)
+                entry.setSize(1)
+                zip.putArchiveEntry(entry)
+                zip.write("x".toByteArray())
+                zip.closeArchiveEntry()
+            }
+            zip.putArchiveEntry(ZipArchiveEntry("bin/"))
+            zip.closeArchiveEntry()
+            zip.finish()
+        }
+        val target = new_target("nomode")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 0)
+
+        assertThat(File(target, "bin/node").canRead()).isTrue()
+        assertThat(File(target, "bin/node").canExecute()).isTrue()
+        assertThat(File(target, "bin/run.sh").canRead()).isTrue()
+        assertThat(File(target, "bin/run.sh").canExecute()).isTrue()
+        assertThat(File(target, "README.txt").canRead()).isTrue()
+        assertThat(File(target, "README.txt").canExecute()).isFalse()
+    }
+
+    @Test
+    fun `mode 回落只作用于缺失权限的条目`() {
+        assertThat(effective_unix_mode(0, "bin/node")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "bin/run.sh")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "README.txt")).isEqualTo(mode_plain)
+        assertThat(effective_unix_mode(mode_plain, "bin/node")).isEqualTo(mode_plain)
+    }
+
+    @Test
+    fun `删除目录时不跟随目录软链`() {
+        val outside = tmp.newFolder("outside")
+        val victim = File(outside, "precious.txt").apply { writeText("keep") }
+        val dir = tmp.newFolder("todelete")
+        File(dir, "plain.txt").writeText("x")
+        java.nio.file.Files.createSymbolicLink(File(dir, "link").toPath(), outside.toPath())
+
+        val ok = delete_without_following_symlinks(dir)
+
+        assertThat(ok).isTrue()
+        assertThat(dir.exists()).isFalse()
+        assertThat(victim.exists()).isTrue()
+        assertThat(victim.readText()).isEqualTo("keep")
+    }
+
+    @Test
     fun `不支持的压缩包格式抛异常`() {
         val archive = tmp.root.resolve("mystery.rar").apply { writeText("not an archive") }
         val target = new_target("rar")

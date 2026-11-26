@@ -15,13 +15,15 @@ object toolchain_archive_downloader {
     suspend fun download(
         url: String,
         target: File,
-        on_progress: (downloaded: Long, total: Long) -> Unit = { _, _ -> }
-    ): Boolean = withContext(Dispatchers.IO) { download_blocking(url, target, on_progress) }
+        on_progress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+        on_error: (message: String) -> Unit = {}
+    ): Boolean = withContext(Dispatchers.IO) { download_blocking(url, target, on_progress, on_error) }
 
     private fun download_blocking(
         url: String,
         target: File,
-        on_progress: (Long, Long) -> Unit
+        on_progress: (Long, Long) -> Unit,
+        on_error: (String) -> Unit
     ): Boolean {
         var connection: HttpURLConnection? = null
         var input: InputStream? = null
@@ -38,7 +40,10 @@ object toolchain_archive_downloader {
             connection.requestMethod = "GET"
             connection.setRequestProperty("User-Agent", "GoStudio/1.0")
             connection.connect()
-            if (connection.responseCode !in 200..299) return false
+            if (connection.responseCode !in 200..299) {
+                on_error("HTTP ${connection.responseCode}")
+                return false
+            }
 
             val total_size = connection.contentLengthLong.coerceAtLeast(0)
             input = connection.inputStream
@@ -69,7 +74,8 @@ object toolchain_archive_downloader {
                 temp_file.delete()
             }
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            on_error(e.message ?: e.javaClass.simpleName)
             false
         } finally {
             runCatching { connection?.disconnect() }

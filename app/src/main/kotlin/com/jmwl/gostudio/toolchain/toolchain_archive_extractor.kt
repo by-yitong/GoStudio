@@ -17,17 +17,17 @@ object toolchain_archive_extractor {
         val staging_dir = File(parent, "${target_dir.name}.staging-${System.nanoTime()}")
         try {
             parent.mkdirs()
-            staging_dir.deleteRecursively()
+            delete_without_following_symlinks(staging_dir)
             if (!staging_dir.mkdirs()) throw IOException("无法创建解压临时目录: $staging_dir")
             extract_into(archive, staging_dir, strip_components)
-            if (target_dir.exists() && !target_dir.deleteRecursively()) {
+            if (target_dir.exists() && !delete_without_following_symlinks(target_dir)) {
                 throw IOException("无法删除已存在的目标目录: $target_dir")
             }
             if (!staging_dir.renameTo(target_dir)) {
                 throw IOException("无法把解压结果移动到目标目录: $target_dir")
             }
         } catch (e: Exception) {
-            staging_dir.deleteRecursively()
+            delete_without_following_symlinks(staging_dir)
             throw e
         }
     }
@@ -52,7 +52,7 @@ object toolchain_archive_extractor {
                 when {
                     entry.isDirectory -> target.mkdirs()
                     entry.isSymbolicLink -> create_symlink(staging_dir, target, entry.linkName)
-                    else -> write_entry_file(input, target, entry.mode)
+                    else -> write_entry_file(input, target, entry.mode, entry.name)
                 }
             }
         }
@@ -70,18 +70,19 @@ object toolchain_archive_extractor {
                     continue
                 }
                 zip.getInputStream(entry).use { input ->
-                    write_entry_file(input, target, entry.unixMode)
+                    write_entry_file(input, target, entry.unixMode, entry.name)
                 }
             }
         }
     }
 
-    private fun write_entry_file(input: InputStream, target: File, mode: Int) {
+    private fun write_entry_file(input: InputStream, target: File, mode: Int, entry_name: String) {
         target.parentFile?.mkdirs()
         target.outputStream().buffered().use { output -> input.copyTo(output) }
-        target.setReadable(mode and 0b100_000_000 != 0, false)
-        target.setWritable(mode and 0b010_000_000 != 0, true)
-        target.setExecutable(mode and 0b001_000_000 != 0, false)
+        val effective = effective_unix_mode(mode, entry_name)
+        target.setReadable(effective and 0b100_000_000 != 0, false)
+        target.setWritable(effective and 0b010_000_000 != 0, true)
+        target.setExecutable(effective and 0b001_000_000 != 0, false)
     }
 
     private fun open_tar_stream(archive: File): TarArchiveInputStream {
@@ -129,4 +130,20 @@ object toolchain_archive_extractor {
         }
         runCatching { Files.createSymbolicLink(target.toPath(), link_target.toPath()) }
     }
+}
+
+internal fun effective_unix_mode(mode: Int, entry_name: String): Int {
+    if (mode != 0) return mode
+    val name = entry_name.substringAfterLast('/').substringAfterLast('\\')
+    return if (!name.contains('.') || name.endsWith(".sh")) 0b111_101_101 else 0b100_100_100
+}
+
+internal fun delete_without_following_symlinks(file: File): Boolean {
+    if (Files.isSymbolicLink(file.toPath())) {
+        return runCatching { Files.delete(file.toPath()) }.isSuccess
+    }
+    if (file.isDirectory) {
+        file.listFiles()?.forEach { if (!delete_without_following_symlinks(it)) return false }
+    }
+    return runCatching { Files.deleteIfExists(file.toPath()) }.getOrDefault(false)
 }

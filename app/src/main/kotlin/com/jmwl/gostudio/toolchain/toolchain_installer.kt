@@ -9,36 +9,29 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object toolchain_installer {
 
     internal var paths_provider: () -> toolchain_runtime_paths = { toolchain_runtime_provider.paths() }
     internal var plugin_dir_of: (String) -> File? = { plugin_manager.dir_of(it) }
 
-    suspend fun install(def: toolchain_def, log: toolchain_log): Boolean {
-        val install = def.install
-        val install_recipe = def.install_recipe
-        val ok = guarded(log, def.id) {
-            when {
-                install != null -> install.invoke(log)
-                install_recipe != null -> install_recipe(def, install_recipe, log, mutableSetOf(toolchain_key(def)))
-                else -> {
-                    log.log("工具链 ${def.id} 未声明安装方式")
-                    false
-                }
-            }
-        }
+    private val install_mutex = Mutex()
+
+    suspend fun install(def: toolchain_def, log: toolchain_log): Boolean = install_mutex.withLock {
+        val ok = guarded(log, def.id) { install_internal(def, log, mutableSetOf()) }
         toolchain_environment.refresh()
-        return ok
+        ok
     }
 
-    suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean {
+    suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean = install_mutex.withLock {
         val uninstall = def.uninstall
         val uninstall_recipe = def.uninstall_recipe
         val ok = guarded(log, def.id) {
             when {
                 uninstall != null -> uninstall.invoke(log)
-                uninstall_recipe != null -> uninstall_recipe(uninstall_recipe, log)
+                uninstall_recipe != null -> uninstall_by_recipe(uninstall_recipe, log)
                 else -> {
                     log.log("工具链 ${def.id} 未声明卸载方式")
                     false
@@ -46,7 +39,7 @@ object toolchain_installer {
             }
         }
         toolchain_environment.refresh()
-        return ok
+        ok
     }
 
     private suspend fun guarded(log: toolchain_log, id: String, step: suspend () -> Boolean): Boolean = try {
@@ -58,7 +51,28 @@ object toolchain_installer {
         false
     }
 
-    private suspend fun install_recipe(
+    private suspend fun install_internal(
+        def: toolchain_def,
+        log: toolchain_log,
+        visiting: MutableSet<String>
+    ): Boolean {
+        if (!visiting.add(toolchain_key(def))) {
+            log.log("工具链 ${def.id} 存在循环依赖")
+            return false
+        }
+        val install = def.install
+        val install_recipe = def.install_recipe
+        return when {
+            install != null -> install.invoke(log)
+            install_recipe != null -> install_by_recipe(def, install_recipe, log, visiting)
+            else -> {
+                log.log("工具链 ${def.id} 未声明安装方式")
+                false
+            }
+        }
+    }
+
+    private suspend fun install_by_recipe(
         def: toolchain_def,
         recipe: toolchain_recipe,
         log: toolchain_log,
@@ -79,7 +93,6 @@ object toolchain_installer {
         log: toolchain_log,
         visiting: MutableSet<String>
     ): Boolean {
-        if (!install_requires(def, log, visiting)) return false
         val expected_sha256 = recipe.sha256?.trim()?.lowercase(Locale.US)
         if (expected_sha256.isNullOrBlank()) {
             log.log("工具链 ${def.id} 的清单缺少 sha256,拒绝安装")
@@ -89,15 +102,22 @@ object toolchain_installer {
             log.log("工具链 ${def.id} 的清单缺少 target")
             return false
         }
-        val source = obtain_archive(def, recipe, log) ?: return false
+        val target_dir = try {
+            safe_target_dir(recipe.target)
+        } catch (e: IOException) {
+            log.log(e.message ?: "工具链目标路径非法: ${recipe.target}")
+            return false
+        }
+        val source = obtain_archive(def, recipe, expected_sha256, log) ?: return false
         val digest = toolchain_archive_downloader.sha256_of(source.file)
         if (digest == null || !digest.equals(expected_sha256, ignoreCase = true)) {
             if (source.is_downloaded) source.file.delete()
             log.log("压缩包校验和不匹配,安装失败")
             return false
         }
-        log.log("校验和通过,开始解压到 ${recipe.target} ...")
-        val target_dir = host_file_of(recipe.target)
+        log.log("校验和通过")
+        if (!install_requires(def, log, visiting)) return false
+        log.log("开始解压到 ${recipe.target} ...")
         try {
             toolchain_archive_extractor.extract(source.file, target_dir, recipe.strip_components)
         } catch (e: IOException) {
@@ -121,12 +141,8 @@ object toolchain_installer {
                 return false
             }
             if (toolchain_detector.installed_version(dep) != null) continue
-            if (!visiting.add(toolchain_key(dep))) {
-                log.log("前置工具链存在循环依赖: $id")
-                return false
-            }
             log.log("先安装前置工具链 $id ...")
-            if (!install(dep, log)) return false
+            if (!install_internal(dep, log, visiting)) return false
         }
         return true
     }
@@ -134,6 +150,7 @@ object toolchain_installer {
     private suspend fun obtain_archive(
         def: toolchain_def,
         recipe: toolchain_recipe.archive,
+        expected_sha256: String,
         log: toolchain_log
     ): archive_source? {
         recipe.asset?.takeIf { it.isNotBlank() }?.let { asset ->
@@ -164,11 +181,24 @@ object toolchain_installer {
         }
         val cache_dir = File(paths_provider().gostudio_dir, "cache/toolchain").apply { mkdirs() }
         val target = File(cache_dir, archive_file_name(def, urls.first()))
+        if (target.isFile) {
+            val cached_digest = toolchain_archive_downloader.sha256_of(target)
+            if (cached_digest != null && cached_digest.equals(expected_sha256, ignoreCase = true)) {
+                log.log("使用已缓存的压缩包")
+                return archive_source(target, is_downloaded = false)
+            }
+            target.delete()
+        }
         for ((index, url) in urls.withIndex()) {
             log.log("下载 ${def.name} (${index + 1}/${urls.size}): $url")
-            val ok = toolchain_archive_downloader.download(url, target) { downloaded, total ->
-                if (total > 0) log.progress((downloaded * 100 / total).toInt().coerceIn(0, 100))
-            }
+            val ok = toolchain_archive_downloader.download(
+                url = url,
+                target = target,
+                on_progress = { downloaded, total ->
+                    if (total > 0) log.progress((downloaded * 100 / total).toInt().coerceIn(0, 100))
+                },
+                on_error = { message -> log.log("下载出错: $message") }
+            )
             if (ok) return archive_source(target, is_downloaded = true)
             log.log("下载失败")
             target.delete()
@@ -203,7 +233,7 @@ object toolchain_installer {
         )
     }
 
-    private suspend fun uninstall_recipe(recipe: toolchain_recipe, log: toolchain_log): Boolean = when (recipe) {
+    private suspend fun uninstall_by_recipe(recipe: toolchain_recipe, log: toolchain_log): Boolean = when (recipe) {
         is toolchain_recipe.delete -> uninstall_delete(recipe, log)
         is toolchain_recipe.apk -> {
             val packages = recipe.packages.joinToString(" ")
@@ -239,12 +269,17 @@ object toolchain_installer {
             log.log("delete 配方缺少 target")
             return false
         }
-        val dir = host_file_of(recipe.target)
+        val dir = try {
+            safe_target_dir(recipe.target)
+        } catch (e: IOException) {
+            log.log(e.message ?: "工具链目标路径非法: ${recipe.target}")
+            return false
+        }
         if (!dir.exists()) {
             log.log("${recipe.target} 不存在,视为已卸载")
             return true
         }
-        if (!dir.deleteRecursively()) {
+        if (!delete_without_following_symlinks(dir)) {
             log.log("删除 ${recipe.target} 失败")
             return false
         }
@@ -252,9 +287,9 @@ object toolchain_installer {
         return true
     }
 
-    private fun host_file_of(guest_path: String): File {
+    private fun safe_target_dir(guest_path: String): File {
         val paths = paths_provider()
-        return guest_path_to_host_path(guest_path, paths.gostudio_dir, paths.home_dir, paths.rootfs_dir)
+        return safe_host_dir_of(guest_path, paths.gostudio_dir, paths.home_dir, paths.rootfs_dir)
     }
 
     private fun archive_file_name(def: toolchain_def, url: String): String {
