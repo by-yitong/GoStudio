@@ -20,7 +20,9 @@ data class plugin_manifest(
     val description: String = "",   // 可选描述
     val author: String = "",        // 可选作者
     val min_app_version: Int = 0,   // 最低宿主版本（预留）
-    val category: String = ""       // 分类：builtin = 内置插件（随 APK 发布，重启自动恢复）
+    val category: String = "",      // 分类：builtin = 内置插件（随 APK 发布，重启自动恢复）
+    val entry: String = "",         // 代码插件入口类全名；空 = 老的数据包插件
+    val api: Int = 0                // 代码插件要求的插件接口等级
 ) {
     companion object {
         // id 段允许连字符（与 dist 包名/常见生态习惯一致），至少两段：com.example.my-plugin
@@ -50,12 +52,20 @@ data class plugin_manifest(
                     description = json.optString("description").trim(),
                     author = json.optString("author").trim(),
                     min_app_version = json.optInt("min_app_version", 0),
-                    category = json.optString("category").trim()
+                    category = json.optString("category").trim(),
+                    entry = json.optString("entry").trim(),
+                    api = json.optInt("api", 0)
                 )
             }.getOrNull()
         }
     }
 }
+
+/** 插件安装来源 */
+enum class plugin_install_source { BUILTIN, MARKET, LOCAL }
+
+/** 插件出错记录（写入 plugins/state.json，供详情页与「重新启用」使用） */
+data class plugin_broken_record(val reason: String, val at: Long, val version: String)
 
 /** 扫描到的插件实例：manifest + 目录 + 状态标记 */
 data class plugin_instance(
@@ -68,6 +78,13 @@ data class plugin_instance(
 
     /** 内置插件（category = builtin） */
     val builtin: Boolean get() = manifest.category == "builtin"
+
+    /** 代码插件（清单里有 entry，可执行代码；否则是老的数据包插件） */
+    val is_code: Boolean get() = manifest.entry.isNotEmpty()
+
+    /** manifest.json 原文（运行时解析声明式贡献用；读取失败返回空串） */
+    fun manifest_text(): String =
+        runCatching { File(dir, "manifest.json").readText() }.getOrDefault("")
 
     /** 插件提供的能力列表（用于 UI 展示；校验到有效条目才显示，目录空壳不算） */
     fun capabilities(): List<String> {

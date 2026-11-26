@@ -65,6 +65,7 @@ class gostudio_application : Application() {
         plugin_manager.init(this)
         // 内置插件随 APK 发布：启动时释放到插件目录（版本升级覆盖，启用状态不动）
         plugin_manager.release_builtin_plugins(this)
+        com.jmwl.gostudio.plugins.host.plugin_host.init(this)
 
         // 旧版本装的 Go 没把 GOPROXY 写进 go env 文件，终端里走默认 proxy.golang.org：
         // 启动时补写一次（文件里已有 GOPROXY 则跳过，不影响用户自定义）。
@@ -141,11 +142,15 @@ class gostudio_application : Application() {
 
     private fun handle_crash(throwable: Throwable) {
         try {
+            val plugin_id = runCatching {
+                com.jmwl.gostudio.plugins.host.plugin_host.runtime.on_uncaught(throwable)
+            }.getOrNull()
             val log = throwable.javaClass.simpleName + ": " + (throwable.message ?: "Unknown error")
             val stack = get_stack_trace_string(throwable)
             val intent = Intent(this, crash_activity::class.java)
             intent.putExtra("crash_log", log)
             intent.putExtra("crash_stack", stack)
+            if (plugin_id != null) intent.putExtra("crash_plugin_id", plugin_id)
             // 只叠加不清栈：保留崩溃前的页面，崩溃页「返回上页」时系统会按需重建上一页
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)

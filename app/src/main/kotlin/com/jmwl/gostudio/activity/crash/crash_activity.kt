@@ -58,6 +58,7 @@ class crash_activity : ComponentActivity() {
 
         val crash_log = intent.getStringExtra("crash_log") ?: return
         val crash_stack = intent.getStringExtra("crash_stack") ?: return
+        val crash_plugin_id = intent.getStringExtra("crash_plugin_id")
 
         // 崩溃可能发生在 Application.onCreate 早期，这里兜底初始化一次。
         feedback_settings_store.init(this)
@@ -67,6 +68,7 @@ class crash_activity : ComponentActivity() {
                 crash_screen(
                     crash_log = crash_log,
                     crash_stack = crash_stack,
+                    plugin_id = crash_plugin_id,
                     on_back = { finish() },
                     on_restart = {
                         val intent = packageManager.getLaunchIntentForPackage(packageName)
@@ -144,6 +146,7 @@ private sealed interface report_step {
 fun crash_screen(
     crash_log: String,
     crash_stack: String,
+    plugin_id: String? = null,
     on_back: () -> Unit,
     on_restart: () -> Unit,
     on_exit: () -> Unit,
@@ -241,6 +244,19 @@ fun crash_screen(
                 fontFamily = FontFamily.Monospace,
                 lineHeight = 16.sp
             )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (!plugin_id.isNullOrBlank()) {
+            crash_section_card(colors = colors) {
+                Text(
+                    text = "可能由插件「$plugin_id」引起,已自动停用",
+                    fontSize = 12.sp,
+                    color = colors.warning,
+                    lineHeight = 17.sp
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
