@@ -1,15 +1,17 @@
 package com.jmwl.gostudio.plugins.host
 
+import com.jmwl.gostudio.core.logging.logger_manager
 import com.jmwl.gostudio.pluginapi.OutputSink
 import com.jmwl.gostudio.pluginapi.TaskHandle
 import com.jmwl.gostudio.pluginapi.TaskSpec
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -30,12 +32,14 @@ class plugin_task_handle internal constructor(
     val plugin_name: String,
     val title: String,
     val project_root: String?,
+    internal val caller_context: CoroutineContext,
     internal val stop_block: suspend () -> Unit,
     private val sink: OutputSink,
     private val on_finished: (plugin_task_handle) -> Unit
 ) : TaskHandle {
 
     internal var internal_id: Long = 0
+    internal val stop_started = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val finished = CompletableDeferred<Unit>()
     private val finished_flag = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -71,6 +75,34 @@ object editor_task_store {
     internal var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal var stop_timeout_millis: Long = 10_000L
 
+    internal val default_stop_launcher: (caller_context: CoroutineContext, handle: plugin_task_handle) -> Job? =
+        { caller_context, handle ->
+            fun log_safely(message: String) {
+                runCatching { logger_manager.e("plugin/${handle.plugin_id}", message) }
+            }
+            val job = caller_context[Job]
+            if (job == null || !job.isActive) {
+                null
+            } else {
+                runCatching {
+                    CoroutineScope(caller_context).launch {
+                        try {
+                            handle.stop_block()
+                        } catch (error: Throwable) {
+                            if (error !is CancellationException) {
+                                log_safely("任务停止回调出错: ${error.message ?: error::class.java.simpleName}")
+                            }
+                        }
+                    }
+                }.getOrElse { error ->
+                    log_safely("任务停止回调无法在插件作用域启动: ${error.message ?: error::class.java.simpleName}")
+                    null
+                }
+            }
+        }
+
+    internal var stop_launcher: (caller_context: CoroutineContext, handle: plugin_task_handle) -> Job? = default_stop_launcher
+
     private val lock = Any()
     private val tasks = LinkedHashMap<Long, plugin_task_handle>()
     private val _active = MutableStateFlow<List<editor_task>>(emptyList())
@@ -84,6 +116,7 @@ object editor_task_store {
             plugin_name = plugin_name,
             title = spec.title,
             project_root = spec.project?.root?.absolutePath,
+            caller_context = coroutineContext,
             stop_block = spec.stop,
             sink = plugin_output_channels.task_sink(plugin_id, plugin_name),
             on_finished = { finished -> remove(finished) }
@@ -130,15 +163,33 @@ object editor_task_store {
     }
 
     private suspend fun stop_handles(targets: List<plugin_task_handle>) = withContext(Dispatchers.IO) {
-        for (handle in targets) {
-            if (handle.completion.isCompleted) continue
-            val stop_job = scope.launch { runCatching { handle.stop_block() } }
-            val finished = withTimeoutOrNull(stop_timeout_millis) {
-                handle.await_finished()
-                true
+        val pending = targets
+            .filter { !it.completion.isCompleted && it.stop_started.compareAndSet(false, true) }
+        if (pending.isEmpty()) return@withContext
+        val jobs = pending.associateWith { handle -> stop_launcher(handle.caller_context, handle) }
+        for ((handle, job) in jobs) {
+            if (job == null) {
+                logger_manager.w(
+                    "plugin/${handle.plugin_id}",
+                    "任务「${handle.title}」的插件作用域已不可用,直接强制结束"
+                )
+                remove(handle)
+                handle.force_finish()
             }
-            if (finished != true) {
-                stop_job.cancelAndJoin()
+        }
+        val startable = jobs.filterValues { it != null }
+        if (startable.isEmpty()) return@withContext
+        val finished_in_time = withTimeoutOrNull(stop_timeout_millis) {
+            for ((handle, _) in startable) {
+                handle.await_finished()
+            }
+            true
+        }
+        if (finished_in_time == true) return@withContext
+        for ((handle, job) in startable) {
+            job?.cancel()
+            if (!handle.completion.isCompleted) {
+                logger_manager.w("plugin/${handle.plugin_id}", "任务「${handle.title}」停止超时,强制结束")
                 remove(handle)
                 handle.force_finish()
             }

@@ -6,6 +6,7 @@ import com.jmwl.gostudio.pluginapi.TaskSpec
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -27,6 +28,7 @@ class editor_task_store_test {
         editor_task_store.scope.cancel()
         editor_task_store.scope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Default)
         editor_task_store.stop_timeout_millis = 500
+        editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
         editor_task_store.clear()
     }
 
@@ -171,7 +173,86 @@ class editor_task_store_test {
         handle.finish(true)
         handle.log("结束后的行不写入")
         val channels = plugin_output_channels.channels.value
-        val tasks_channel = channels.first { it.key == "pid-log/tasks" }
-        assertThat(tasks_channel.lines).containsExactly("[日志插件] 行一", "[日志插件] 行二").inOrder()
+        val tasks_channel = channels.first { it.plugin_id == "pid-log" }
+        assertThat(tasks_channel.lines.map { it.text })
+            .containsExactly("[日志插件] 行一", "[日志插件] 行二")
+            .inOrder()
+        assertThat(tasks_channel.lines.map { it.error }).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    fun `stop 经注进来的钩子在调用方作用域上执行`() = runBlocking<Unit> {
+        val captured_contexts = mutableListOf<kotlin.coroutines.CoroutineContext>()
+        val stop_ran = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+            .asCoroutineDispatcher()
+        editor_task_store.stop_launcher = { caller_context, handle ->
+            captured_contexts.add(caller_context)
+            kotlinx.coroutines.GlobalScope.launch(dispatcher) {
+                handle.stop_block()
+                stop_ran.complete(Unit)
+            }
+        }
+        try {
+            editor_task_store.register(spec(), "pid-hook", "钩子插件")
+            await_active_count(1)
+            editor_task_store.stop_all_of("pid-hook")
+            stop_ran.await()
+            assertThat(captured_contexts.single()).isEqualTo(kotlin.coroutines.coroutineContext)
+            await_active_count(0)
+        } finally {
+            dispatcher.close()
+        }
+    }
+
+    @Test
+    fun `钩子无法启动停止回调时直接强制结束`() = runBlocking {
+        editor_task_store.stop_launcher = { _, _ -> null }
+        val handle = editor_task_store.register(spec(stop = { awaitCancellation() }), "pid-null", "N")
+        await_active_count(1)
+        val start = System.nanoTime()
+        editor_task_store.stop_all_of("pid-null")
+        val elapsed = (System.nanoTime() - start) / 1_000_000
+        assertThat(elapsed).isLessThan(500)
+        await_active_count(0)
+        assertThat(handle.completion.isCompleted).isTrue()
+    }
+
+    @Test
+    fun `停止回调抛异常时任务仍被强制结束`() = runBlocking {
+        editor_task_store.stop_timeout_millis = 300
+        editor_task_store.register(
+            spec(stop = { throw IllegalStateException("停止失败") }),
+            "pid-throw",
+            "T"
+        )
+        await_active_count(1)
+        editor_task_store.stop_all_of("pid-throw")
+        await_active_count(0)
+    }
+
+    @Test
+    fun `并发两次 stop_all_of 只调一次插件的 stop`() = runBlocking<Unit> {
+        var stop_calls = 0
+        val released = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lateinit var handle: plugin_task_handle
+        handle = editor_task_store.register(
+            spec(stop = {
+                stop_calls += 1
+                released.await()
+                handle.finish(true)
+            }),
+            "pid-twice",
+            "双停"
+        )
+        await_active_count(1)
+        val first = launch(Dispatchers.Default) { editor_task_store.stop_all_of("pid-twice") }
+        val second = launch(Dispatchers.Default) { editor_task_store.stop_all_of("pid-twice") }
+        delay(200)
+        released.complete(Unit)
+        first.join()
+        second.join()
+        assertThat(stop_calls).isEqualTo(1)
+        await_active_count(0)
     }
 }

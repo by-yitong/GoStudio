@@ -111,6 +111,49 @@ class plugin_workspace_service_test {
     }
 
     @Test
+    fun `writeFile 目标是已存在目录时返回 false 且目录不被删`() {
+        val workspace = service()
+        val project = project()
+        val dir = File(project.root, "subdir").apply { mkdirs() }
+        assertThat(workspace.writeFile(project, "subdir", "内容")).isFalse()
+        assertThat(dir.isDirectory).isTrue()
+        assertThat(dir.exists()).isTrue()
+    }
+
+    @Test
+    fun `符号链接指向项目外时读写被拒`() {
+        val workspace = service()
+        val project = project()
+        val outside = tmp.newFolder("outside")
+        val outside_file = File(outside, "secret.txt").apply { writeText("机密") }
+        val link = File(project.root, "link.txt")
+        try {
+            java.nio.file.Files.createSymbolicLink(link.toPath(), outside_file.toPath())
+        } catch (_: UnsupportedOperationException) {
+            return
+        } catch (_: java.io.IOException) {
+            return
+        }
+        assertThat(workspace.readFile(project, "link.txt")).isNull()
+        assertThat(workspace.writeFile(project, "link.txt", "覆盖")).isFalse()
+        assertThat(outside_file.readText()).isEqualTo("机密")
+    }
+
+    @Test
+    fun `项目配置损坏时 set 与 save 拒绝且文件保持原样`() {
+        val workspace = service()
+        val project = project()
+        val config_file = File(File(project.root, ".gostudio"), ".gostudio-project.json")
+        val broken = "{ 损坏的配置"
+        config_file.writeText(broken)
+        val config = workspace.config(project)
+        assertThrows(IllegalStateException::class.java) { config.set("app.app_name", "x") }
+        assertThrows(IllegalStateException::class.java) { config.save() }
+        assertThat(config_file.readText()).isEqualTo(broken)
+        assertThat(config.get("app.app_name")).isNull()
+    }
+
+    @Test
     fun `currentProject 取自 editor_project_holder`() {
         val workspace = service()
         val project = project()

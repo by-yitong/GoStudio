@@ -67,7 +67,6 @@ class terminal_activity : ComponentActivity() {
         const val EXTRA_RUN_WORKING_DIR = "run_working_dir"
         /** 额外环境变量，元素格式为 "key=value" */
         const val EXTRA_RUN_ENVIRONMENT = "run_environment"
-        /** 多命令会话标签：元素为 [encode_run_spec] 生成的 JSON 字符串，优先于单命令 extras */
         const val EXTRA_RUN_SPECS = "run_specs"
     }
 
@@ -109,8 +108,6 @@ class terminal_activity : ComponentActivity() {
         // 无运行参数时保持原默认：proot 内工作目录用 guest 路径 /home
         val proot_work_dir = run_working_dir ?: "/home"
 
-        // 运行入口：先建命令会话；terminal_panel 见已有标签就不会再建默认 shell。
-        // 多命令（EXTRA_RUN_SPECS）优先：逐个建标签并选中第一个。
         LaunchedEffect(Unit) {
             if (terminal_state.terminal_tabs.isEmpty()) {
                 if (run_specs.isNotEmpty()) {

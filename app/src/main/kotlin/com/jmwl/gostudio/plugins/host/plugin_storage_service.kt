@@ -12,7 +12,8 @@ internal fun atomic_write_string(target: File, content: String): Boolean {
         try {
             temp.writeText(content)
             if (temp.renameTo(target)) return true
-            target.delete()
+            if (!target.isFile) return false
+            if (!target.delete()) return false
             temp.renameTo(target)
         } finally {
             if (temp.exists()) temp.delete()

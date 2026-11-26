@@ -5,9 +5,25 @@ import org.junit.Test
 
 class host_icon_registry_test {
 
+    private val required_names = listOf(
+        "DataObject", "Code", "Build", "Extension", "Translate",
+        "Add", "AddBox", "AccountTree", "ArrowBack", "ArrowDropDown", "ArrowForward",
+        "BugReport", "Check", "CheckCircle", "ChevronLeft", "ChevronRight", "Clear", "Close",
+        "ContentCopy", "ContentCut", "ContentPaste", "Create", "Dashboard", "DateRange", "Delete",
+        "Done", "Download", "DragHandle", "Edit", "Email", "ErrorOutline", "ExpandLess", "ExpandMore",
+        "FileCopy", "Folder", "FolderOpen", "Fullscreen", "FullscreenExit", "Home", "Info",
+        "KeyboardArrowDown", "KeyboardArrowLeft", "KeyboardArrowRight", "KeyboardArrowUp", "List",
+        "Lock", "Menu", "MoreVert", "MoreHoriz", "OpenInNew", "Pause", "PlayArrow", "Refresh",
+        "RemoveRedEye", "Save", "Search", "Send", "Settings", "Share", "Sort", "Star", "Stop",
+        "Storage", "Sync", "Terminal", "TouchApp", "Undo", "Redo", "Upload", "Visibility",
+        "VisibilityOff", "Warning", "Tune", "Flag", "History", "Layers", "Link", "Palette",
+        "PushPin", "Schedule", "SelectAll", "TextFields", "ViewList", "Widgets"
+    )
+
     @Test
-    fun `白名单与任务卡清单里的每个名字都能解析出图标`() {
-        for (name in host_icon_registry.names) {
+    fun `图标集包含任务卡清单里的全部名字且每个都能解析出图标`() {
+        for (name in required_names) {
+            assertThat(host_icon_registry.names).contains(name)
             assertThat(host_icon_registry.icon(name)).isNotNull()
         }
     }
@@ -23,16 +39,5 @@ class host_icon_registry_test {
     fun `图标集外的名字返回 null`() {
         assertThat(host_icon_registry.icon("NotAnIcon")).isNull()
         assertThat(host_icon_registry.icon("")).isNull()
-    }
-
-    @Test
-    fun `图标集包含工具白名单与新清单`() {
-        for (name in listOf("DataObject", "Code", "Build", "Extension", "Translate")) {
-            assertThat(host_icon_registry.names).contains(name)
-        }
-        for (name in listOf("Add", "AccountTree", "BugReport", "ContentPaste", "Terminal", "Widgets", "PushPin")) {
-            assertThat(host_icon_registry.names).contains(name)
-        }
-        assertThat(host_icon_registry.names).hasSize(host_icon_registry.names.size)
     }
 }

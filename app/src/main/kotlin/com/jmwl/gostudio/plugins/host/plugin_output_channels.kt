@@ -7,12 +7,14 @@ import com.jmwl.gostudio.pluginapi.PluginLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+data class plugin_output_line(val text: String, val error: Boolean)
+
 data class plugin_output_channel(
     val key: String,
     val plugin_id: String,
     val plugin_name: String,
     val name: String,
-    val lines: List<String>
+    val lines: List<plugin_output_line>
 )
 
 object plugin_output_channels {
@@ -21,23 +23,31 @@ object plugin_output_channels {
     private const val tasks_channel_name = "tasks"
 
     private val lock = Any()
-    private val lines_by_key = LinkedHashMap<String, MutableList<String>>()
-    private val names_by_key = LinkedHashMap<String, Pair<String, String>>()
+    private class channel_entry(
+        val plugin_id: String,
+        var plugin_name: String,
+        val name: String,
+        val lines: ArrayDeque<plugin_output_line>
+    )
+
+    private val entries = LinkedHashMap<Pair<String, String>, channel_entry>()
     private val _channels = MutableStateFlow<List<plugin_output_channel>>(emptyList())
     val channels: StateFlow<List<plugin_output_channel>> = _channels
 
     fun log(plugin_id: String, plugin_name: String, channel: String, line: String, error: Boolean) {
-        val key = "$plugin_id/$channel"
+        val map_key = plugin_id to channel
         synchronized(lock) {
-            names_by_key[key] = plugin_id to plugin_name
-            val buffer = lines_by_key.getOrPut(key) { mutableListOf() }
+            val entry = entries.getOrPut(map_key) {
+                channel_entry(plugin_id, plugin_name, channel, ArrayDeque())
+            }
+            entry.plugin_name = plugin_name
             for (part in line.split('\n')) {
-                buffer.add(part)
+                entry.lines.addLast(plugin_output_line(part, error))
             }
-            while (buffer.size > max_lines_per_channel) {
-                buffer.removeAt(0)
+            while (entry.lines.size > max_lines_per_channel) {
+                entry.lines.removeFirst()
             }
-            publish_locked()
+            publish_locked(map_key, entry)
         }
     }
 
@@ -57,15 +67,20 @@ object plugin_output_channels {
         return channel_of(plugin_id, plugin_name, tasks_channel_name)
     }
 
-    private fun publish_locked() {
-        _channels.value = names_by_key.map { (key, meta) ->
-            plugin_output_channel(
-                key = key,
-                plugin_id = meta.first,
-                plugin_name = meta.second,
-                name = key.substringAfter('/'),
-                lines = lines_by_key[key].orEmpty().toList()
-            )
+    private fun publish_locked(map_key: Pair<String, String>, entry: channel_entry) {
+        val updated = plugin_output_channel(
+            key = "${entry.plugin_id}/${entry.name}",
+            plugin_id = entry.plugin_id,
+            plugin_name = entry.plugin_name,
+            name = entry.name,
+            lines = entry.lines.toList()
+        )
+        val current = _channels.value
+        val index = current.indexOfFirst { it.plugin_id == map_key.first && it.name == map_key.second }
+        _channels.value = if (index >= 0) {
+            current.toMutableList().also { it[index] = updated }
+        } else {
+            current + updated
         }
     }
 }

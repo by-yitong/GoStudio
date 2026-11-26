@@ -8,8 +8,10 @@ object foreground_activity_tracker {
 
     @Volatile
     private var resumed: Activity? = null
+    private val registered = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun register(application: Application) {
+        if (!registered.compareAndSet(false, true)) return
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 resumed = activity

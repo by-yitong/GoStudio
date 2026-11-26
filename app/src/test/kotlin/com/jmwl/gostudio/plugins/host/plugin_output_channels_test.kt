@@ -15,8 +15,8 @@ class plugin_output_channels_test {
         }
         val channel = plugin_output_channels.channels.first { it.isNotEmpty() }.first { it.key == "p1/build" }
         assertThat(channel.lines).hasSize(1000)
-        assertThat(channel.lines.first()).isEqualTo("2")
-        assertThat(channel.lines.last()).isEqualTo("1001")
+        assertThat(channel.lines.first().text).isEqualTo("2")
+        assertThat(channel.lines.last().text).isEqualTo("1001")
     }
 
     @Test
@@ -26,22 +26,53 @@ class plugin_output_channels_test {
         plugin_output_channels.log("pa", "A", "test", "t1", error = false)
         plugin_output_channels.log("pb", "B", "build", "b1", error = false)
         val channels = plugin_output_channels.channels.first { channels ->
-            channels.any { it.key == "pb/build" } && channels.any { it.key == "pa/test" }
+            channels.any { it.plugin_id == "pb" } && channels.any { it.plugin_id == "pa" && it.name == "test" }
         }
         assertThat(channels.filter { it.plugin_id == "pa" }.map { it.name })
             .containsExactly("build", "test")
-        assertThat(channels.first { it.key == "pb/build" }.plugin_name).isEqualTo("B")
-        assertThat(channels.first { it.key == "pa/build" }.lines).containsExactly("a1", "a2")
+        assertThat(channels.first { it.plugin_id == "pb" }.plugin_name).isEqualTo("B")
+        assertThat(channels.first { it.plugin_id == "pa" && it.name == "build" }.lines.map { it.text })
+            .containsExactly("a1", "a2")
+    }
+
+    @Test
+    fun `通道名含斜杠时与拼接出来的键不碰撞`() = runBlocking<Unit> {
+        plugin_output_channels.log("pk", "K", "a/b", "行一", error = false)
+        plugin_output_channels.log("pk/a", "K2", "b", "行二", error = false)
+        val channels = plugin_output_channels.channels.first { channels ->
+            channels.any { it.plugin_id == "pk" } && channels.any { it.plugin_id == "pk/a" }
+        }
+        val relevant = channels.filter { it.plugin_id == "pk" || it.plugin_id == "pk/a" }
+        assertThat(relevant).hasSize(2)
+        assertThat(relevant.map { it.key }.distinct()).containsExactly("pk/a/b")
+        assertThat(relevant.first { it.plugin_id == "pk" }.lines.single().text).isEqualTo("行一")
+        assertThat(relevant.first { it.plugin_id == "pk/a" }.lines.single().text).isEqualTo("行二")
     }
 
     @Test
     fun `多行文本按行拆分`() = runBlocking<Unit> {
         plugin_output_channels.log("pm", "M", "split", "第一行\n第二行", error = false)
         val channels = plugin_output_channels.channels.first { channels ->
-            channels.any { it.key == "pm/split" }
+            channels.any { it.plugin_id == "pm" }
         }
-        assertThat(channels.first { it.key == "pm/split" }.lines)
+        assertThat(channels.first { it.plugin_id == "pm" }.lines.map { it.text })
             .containsExactly("第一行", "第二行")
+    }
+
+    @Test
+    fun `用 error 写入的行带错误标记`() = runBlocking<Unit> {
+        val sink = plugin_output_channels.channel_of("pe", "E", "mix")
+        sink.log("正常行")
+        sink.error("出错了")
+        val channels = plugin_output_channels.channels.first { channels ->
+            channels.any { it.plugin_id == "pe" && it.lines.size == 2 }
+        }
+        assertThat(channels.first { it.plugin_id == "pe" }.lines)
+            .containsExactly(
+                plugin_output_line("正常行", false),
+                plugin_output_line("出错了", true)
+            )
+            .inOrder()
     }
 
     @Test
@@ -50,11 +81,14 @@ class plugin_output_channels_test {
         output.channel("build").log("普通行")
         output.channel("build").error("错误行")
         val channels = plugin_output_channels.channels.first { channels ->
-            channels.any { it.key == "po/build" && it.lines.size == 2 }
+            channels.any { it.plugin_id == "po" && it.lines.size == 2 }
         }
-        val channel = channels.first { it.key == "po/build" }
+        val channel = channels.first { it.plugin_id == "po" }
         assertThat(channel.plugin_name).isEqualTo("输出插件")
-        assertThat(channel.lines).containsExactly("普通行", "错误行")
+        assertThat(channel.lines).containsExactly(
+            plugin_output_line("普通行", false),
+            plugin_output_line("错误行", true)
+        )
     }
 
     @Test
@@ -63,10 +97,10 @@ class plugin_output_channels_test {
         sink.log("开始构建")
         sink.error("构建失败")
         val channels = plugin_output_channels.channels.first { channels ->
-            channels.any { it.key == "pt/tasks" && it.lines.size == 2 }
+            channels.any { it.plugin_id == "pt" && it.lines.size == 2 }
         }
-        assertThat(channels.first { it.key == "pt/tasks" }.name).isEqualTo("tasks")
-        assertThat(channels.first { it.key == "pt/tasks" }.lines)
+        assertThat(channels.first { it.plugin_id == "pt" }.name).isEqualTo("tasks")
+        assertThat(channels.first { it.plugin_id == "pt" }.lines.map { it.text })
             .containsExactly("开始构建", "构建失败")
             .inOrder()
     }

@@ -29,6 +29,11 @@ class plugin_terminal_service(private val context: Context) : Terminals {
         val intent = Intent(context, terminal_activity::class.java)
             .putStringArrayListExtra(terminal_activity.EXTRA_RUN_SPECS, ArrayList(specs))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(intent) }.onFailure { error ->
+            com.jmwl.gostudio.core.logging.logger_manager.e(
+                "plugin-terminal",
+                "打开终端失败: ${error.message ?: error::class.java.simpleName}"
+            )
+        }
     }
 }

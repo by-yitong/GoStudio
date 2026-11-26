@@ -15,6 +15,7 @@ class plugin_tasks_service_test {
     fun setUp() {
         editor_task_store.scope.cancel()
         editor_task_store.scope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        editor_task_store.stop_launcher = editor_task_store.default_stop_launcher
         editor_task_store.clear()
     }
 
@@ -38,7 +39,9 @@ class plugin_tasks_service_test {
         handle.log("第 1 步")
         handle.error("第 2 步失败")
         handle.finish(false)
-        val channel = plugin_output_channels.channels.value.first { it.key == "com.example.tasks/tasks" }
-        assertThat(channel.lines).containsExactly("[任务插件] 第 1 步", "[任务插件] 第 2 步失败").inOrder()
+        val channel = plugin_output_channels.channels.value.first { it.plugin_id == "com.example.tasks" }
+        assertThat(channel.lines.map { it.text })
+            .containsExactly("[任务插件] 第 1 步", "[任务插件] 第 2 步失败")
+            .inOrder()
     }
 }

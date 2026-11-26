@@ -23,6 +23,7 @@ class plugin_settings_service_test {
         configuration_def("p", "autoFormat", "自动格式化", "", "boolean", true, emptyList(), "plugin"),
         configuration_def("p", "appName", "应用名", "", "string", "demo", emptyList(), "plugin"),
         configuration_def("p", "retries", "重试次数", "", "number", 3, emptyList(), "plugin"),
+        configuration_def("p", "ratio", "比例", "", "number", 0.5, emptyList(), "plugin"),
         configuration_def("p", "runCommand", "运行命令", "", "string", "go run .", emptyList(), "project")
     )
 
@@ -40,7 +41,8 @@ class plugin_settings_service_test {
         val service = service()
         assertThat(service.get("autoFormat")).isEqualTo(true)
         assertThat(service.get("appName")).isEqualTo("demo")
-        assertThat(service.get("retries")).isEqualTo(3)
+        assertThat(service.get("retries")).isEqualTo(3L)
+        assertThat(service.get("ratio")).isEqualTo(0.5)
     }
 
     @Test
@@ -53,6 +55,19 @@ class plugin_settings_service_test {
         val reloaded = plugin_settings_service("p", tmp.root, defs)
         assertThat(reloaded.get("autoFormat")).isEqualTo(false)
         assertThat(reloaded.get("appName")).isEqualTo("我的应用")
+    }
+
+    @Test
+    fun `数字设置写读往返保持整数而不是 3 点 0`() {
+        val service = service()
+        service.set("retries", 3)
+        val read_back = service.get("retries")
+        assertThat(read_back).isInstanceOf(Long::class.java)
+        assertThat(read_back).isEqualTo(3L)
+        service.set("ratio", 0.5)
+        assertThat(service.get("ratio")).isEqualTo(0.5)
+        val reloaded = plugin_settings_service("p", tmp.root, defs)
+        assertThat(reloaded.get("retries")).isEqualTo(3L)
     }
 
     @Test
@@ -92,10 +107,22 @@ class plugin_settings_service_test {
     }
 
     @Test
-    fun `forProject 里访问非项目级键抛异常`() {
-        val scoped = service().forProject(project())
-        assertThrows(IllegalStateException::class.java) { scoped.get("autoFormat") }
-        assertThrows(IllegalStateException::class.java) { scoped.set("autoFormat", false) }
+    fun `forProject 视图读写插件级键时回落到插件级文件`() {
+        val service = service()
+        val project = project()
+        val scoped = service.forProject(project)
+        scoped.set("appName", "回落名")
+        assertThat(scoped.get("appName")).isEqualTo("回落名")
+        assertThat(settings_file().readText()).contains("回落名")
+        assertThat(project_settings_file(project).exists()).isFalse()
+        assertThat(scoped.get("runCommand")).isEqualTo("go run .")
+    }
+
+    @Test
+    fun `forProject 不支持再嵌套`() {
+        val project = project()
+        val scoped = service().forProject(project)
+        assertThrows(IllegalStateException::class.java) { scoped.forProject(project) }
     }
 
     @Test

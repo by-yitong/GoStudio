@@ -20,6 +20,10 @@ object toolchain_contributions {
         return all().filter { toolchain_key(it) in cached }
     }
 
+    fun installed_version_of(def: toolchain_def): String? {
+        return installed_versions.get()[toolchain_key(def)]
+    }
+
     internal fun update_installed(versions: Map<String, String>) {
         installed_versions.set(versions)
     }

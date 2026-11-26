@@ -89,6 +89,7 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
 
     override fun writeFile(project: ProjectHandle, relativePath: String, content: String): Boolean {
         val file = resolve_within_root(project.root, relativePath) ?: return false
+        if (file.exists() && file.isDirectory) return false
         return runCatching {
             file.parentFile?.mkdirs()
             atomic_write_string(file, content)
@@ -126,11 +127,13 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
         private val lock = Any()
 
         override fun get(key: String): Any? = synchronized(lock) {
-            json_value_of(json_element_at(parse_locked(), key))
+            val root = parse_locked() ?: return null
+            json_value_of(json_element_at(root, key))
         }
 
         override fun set(key: String, value: Any?) = synchronized(lock) {
             val root = parse_locked()
+                ?: throw IllegalStateException("项目配置文件已损坏,拒绝写入: $config_file")
             json_element_set(root, key, json_element_of(value))
             if (!atomic_write_string(config_file, json.toJson(root))) {
                 throw IllegalStateException("项目配置写入失败: $config_file")
@@ -138,16 +141,17 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
         }
 
         override fun save(): Boolean = synchronized(lock) {
-            atomic_write_string(config_file, json.toJson(parse_locked()))
+            val root = parse_locked()
+                ?: throw IllegalStateException("项目配置文件已损坏,拒绝写入: $config_file")
+            atomic_write_string(config_file, json.toJson(root))
         }
 
-        private fun parse_locked(): JsonObject {
+        private fun parse_locked(): JsonObject? {
             if (!config_file.isFile) return JsonObject()
             return runCatching { JsonParser.parseString(config_file.readText()) }
                 .getOrNull()
                 ?.takeIf { it.isJsonObject }
                 ?.asJsonObject
-                ?: JsonObject()
         }
     }
 }

@@ -11,9 +11,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
+internal fun normalize_setting_value(value: Any?): Any? = when (value) {
+    is Int -> value.toLong()
+    is Short -> value.toLong()
+    is Byte -> value.toLong()
+    is Float -> value.toDouble()
+    else -> value
+}
+
 internal fun settings_value_of(raw: Any?, default: Any?): Any? = when (raw) {
-    is Boolean, is Number, is String -> raw
-    else -> default
+    is Boolean, is String -> raw
+    is Double -> if (raw % 1.0 == 0.0 && !raw.isInfinite() && kotlin.math.abs(raw) < 9.2E18) {
+        raw.toLong()
+    } else {
+        raw
+    }
+    else -> normalize_setting_value(default)
 }
 
 class plugin_settings_service(
@@ -36,14 +49,7 @@ class plugin_settings_service(
     override fun set(key: String, value: Any?) {
         val def = def_of(key)
         require_plugin_scope(def)
-        synchronized(lock) {
-            val root = read_json_object(file) ?: throw IllegalStateException("插件设置文件已损坏,拒绝写入: $file")
-            if (value == null) root.remove(key) else root[key] = value
-            if (!atomic_write_string(file, json.toJson(root))) {
-                throw IllegalStateException("插件设置写入失败: $file")
-            }
-        }
-        emit_change(key, value)
+        write_value(file, key, value, "插件设置")
     }
 
     override fun forProject(project: ProjectHandle): Settings = plugin_project_settings(this, project)
@@ -62,15 +68,7 @@ class plugin_settings_service(
     internal fun set_project_value(project: ProjectHandle, key: String, value: Any?) {
         val def = def_of(key)
         require_project_scope(def)
-        val target = settings_file_of(project)
-        synchronized(lock) {
-            val root = read_json_object(target) ?: throw IllegalStateException("项目设置文件已损坏,拒绝写入: $target")
-            if (value == null) root.remove(key) else root[key] = value
-            if (!atomic_write_string(target, json.toJson(root))) {
-                throw IllegalStateException("项目设置写入失败: $target")
-            }
-        }
-        emit_change(key, value)
+        write_value(settings_file_of(project), key, value, "项目设置")
     }
 
     private class plugin_project_settings(
@@ -78,9 +76,23 @@ class plugin_settings_service(
         val project: ProjectHandle
     ) : Settings {
 
-        override fun get(key: String): Any? = owner.get_project_value(project, key)
+        override fun get(key: String): Any? {
+            val def = owner.def_of(key)
+            return if (def.scope == "project") {
+                owner.get_project_value(project, key)
+            } else {
+                owner.get(key)
+            }
+        }
 
-        override fun set(key: String, value: Any?) = owner.set_project_value(project, key, value)
+        override fun set(key: String, value: Any?) {
+            val def = owner.def_of(key)
+            if (def.scope == "project") {
+                owner.set_project_value(project, key, value)
+            } else {
+                owner.set(key, value)
+            }
+        }
 
         override fun forProject(project: ProjectHandle): Settings {
             throw IllegalStateException("项目设置不支持嵌套 forProject")
@@ -89,7 +101,7 @@ class plugin_settings_service(
         override fun changes(key: String): Flow<Any?> = owner.changes(key)
     }
 
-    private fun def_of(key: String): configuration_def {
+    internal fun def_of(key: String): configuration_def {
         return defs.firstOrNull { it.key == key }
             ?: throw IllegalArgumentException("设置项 $key 没有在清单里声明")
     }
@@ -109,6 +121,17 @@ class plugin_settings_service(
     private fun read_value(target: File, def: configuration_def): Any? {
         val root = read_json_object(target) ?: return def.default
         return settings_value_of(root[def.key], def.default)
+    }
+
+    private fun write_value(target: File, key: String, value: Any?, label: String) {
+        synchronized(lock) {
+            val root = read_json_object(target) ?: throw IllegalStateException("$label 文件已损坏,拒绝写入: $target")
+            if (value == null) root.remove(key) else root[key] = normalize_setting_value(value)
+            if (!atomic_write_string(target, json.toJson(root))) {
+                throw IllegalStateException("$label 写入失败: $target")
+            }
+        }
+        emit_change(key, value)
     }
 
     private fun settings_file_of(project: ProjectHandle): File {

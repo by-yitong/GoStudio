@@ -744,9 +744,6 @@ private fun create_terminal_session(
     }
 
     val session = TerminalSession(shell_path, cwd, args, env, transcript_rows, session_client)
-    // TerminalSession 的子进程要等 updateSize（视图挂载）才真正启动：
-    // 创建即用默认 80x24 启动，多标签时后台会话不等点开就跑；
-    // 视图挂载时 attachSession 会以真实尺寸走 resize 路径，不冲突。
     session.updateSize(80, 24, 0, 0)
     return session
 }

@@ -20,11 +20,13 @@ class plugin_ui_service(
     override fun icon(name: String) = host_icon_registry.icon(name)
 
     override fun toast(message: String) {
-        val activity = foreground_activity_tracker.current_activity()
-        if (activity != null) {
-            app_toast.show(activity, message)
-        } else {
-            logger_manager.i("plugin/$plugin_id", "toast(无前台界面): $message")
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val activity = foreground_activity_tracker.current_activity()
+            if (activity != null) {
+                app_toast.show(activity, message)
+            } else {
+                logger_manager.i("plugin/$plugin_id", "toast(无前台界面): $message")
+            }
         }
     }
 
@@ -49,12 +51,11 @@ class plugin_ui_service(
     }
 
     override suspend fun <T> withProgress(title: String, block: suspend (Ui.Progress) -> T): T {
-        val activity = foreground_activity_tracker.current_activity()
-        if (activity == null) {
-            val silent = Ui.Progress { _, _ -> }
-            return block(silent)
-        }
-        return plugin_dialog_overlay.with_progress(activity, title, block)
+        return plugin_dialog_overlay.with_progress(
+            foreground_activity_tracker.current_activity(),
+            title,
+            block
+        )
     }
 
     override suspend fun openSheet(viewId: String, title: String?, input: Any?): Any? {
