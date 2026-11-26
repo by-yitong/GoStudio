@@ -1,0 +1,213 @@
+package com.jmwl.gostudio.toolchain
+
+import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.zip.GZIPOutputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class toolchain_archive_extractor_test {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val mode_exec = 0b111_101_101
+    private val mode_plain = 0b100_100_100
+
+    private data class entry_spec(val name: String, val mode: Int, val content: String?)
+
+    private fun write_tar_gz(file: File, entries: List<entry_spec>): File {
+        TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(file))).use { tar ->
+            for (entry in entries) {
+                val archive_entry = TarArchiveEntry(entry.name)
+                if (entry.content == null) {
+                    tar.putArchiveEntry(archive_entry)
+                    tar.closeArchiveEntry()
+                } else {
+                    archive_entry.mode = entry.mode
+                    archive_entry.size = entry.content.toByteArray().size.toLong()
+                    tar.putArchiveEntry(archive_entry)
+                    tar.write(entry.content.toByteArray())
+                    tar.closeArchiveEntry()
+                }
+            }
+            tar.finish()
+        }
+        return file
+    }
+
+    private fun write_zip(file: File, entries: List<entry_spec>): File {
+        ZipArchiveOutputStream(file).use { zip ->
+            for (entry in entries) {
+                val archive_entry = ZipArchiveEntry(entry.name)
+                if (entry.content == null) {
+                    zip.putArchiveEntry(archive_entry)
+                    zip.closeArchiveEntry()
+                } else {
+                    archive_entry.unixMode = entry.mode
+                    archive_entry.setSize(entry.content.toByteArray().size.toLong())
+                    zip.putArchiveEntry(archive_entry)
+                    zip.write(entry.content.toByteArray())
+                    zip.closeArchiveEntry()
+                }
+            }
+            zip.finish()
+        }
+        return file
+    }
+
+    private fun new_target(name: String = "toolchain"): File {
+        val parent = tmp.newFolder("$name-parent")
+        return File(parent, name)
+    }
+
+    @Test
+    fun `tar gz 正确解出并保留可执行位`() {
+        val archive = write_tar_gz(
+            tmp.root.resolve("sample.tar.gz"),
+            listOf(
+                entry_spec("top/bin/run.sh", mode_exec, "#!/bin/sh\necho ok\n"),
+                entry_spec("top/lib/", mode_plain, null),
+                entry_spec("top/lib/a.txt", mode_plain, "hello")
+            )
+        )
+        val target = new_target()
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        val script = File(target, "bin/run.sh")
+        assertThat(script.isFile).isTrue()
+        assertThat(script.readText()).isEqualTo("#!/bin/sh\necho ok\n")
+        assertThat(script.canExecute()).isTrue()
+        assertThat(File(target, "lib/a.txt").readText()).isEqualTo("hello")
+        assertThat(File(target, "top").exists()).isFalse()
+        assertThat(target.parentFile!!.list()!!.toList()).containsExactly("toolchain")
+    }
+
+    @Test
+    fun `zip 正确解出并保留可执行位`() {
+        val archive = write_zip(
+            tmp.root.resolve("sample.zip"),
+            listOf(
+                entry_spec("top/bin/run.sh", mode_exec, "#!/bin/sh\necho ok\n"),
+                entry_spec("top/bin/", mode_plain, null),
+                entry_spec("top/readme.txt", mode_plain, "readme")
+            )
+        )
+        val target = new_target()
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        val script = File(target, "bin/run.sh")
+        assertThat(script.isFile).isTrue()
+        assertThat(script.readText()).isEqualTo("#!/bin/sh\necho ok\n")
+        assertThat(script.canExecute()).isTrue()
+        assertThat(File(target, "readme.txt").readText()).isEqualTo("readme")
+        assertThat(script.canExecute() && !File(target, "readme.txt").canExecute()).isTrue()
+    }
+
+    @Test
+    fun `去掉指定的目录层数量正确`() {
+        val archive = write_tar_gz(
+            tmp.root.resolve("deep.tar.gz"),
+            listOf(
+                entry_spec("a/b/c/tool", mode_exec, "tool")
+            )
+        )
+        val target = new_target("deep")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 2)
+
+        assertThat(File(target, "c/tool").readText()).isEqualTo("tool")
+
+        val target2 = new_target("deep2")
+        toolchain_archive_extractor.extract(archive, target2, strip_components = 0)
+        assertThat(File(target2, "a/b/c/tool").readText()).isEqualTo("tool")
+    }
+
+    @Test
+    fun `目标目录已存在时先删除再落位`() {
+        val archive = write_tar_gz(
+            tmp.root.resolve("over.tar.gz"),
+            listOf(entry_spec("top/old.txt", mode_plain, "new"))
+        )
+        val target = new_target("overwrite")
+        target.mkdirs()
+        File(target, "stale.txt").writeText("old")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        assertThat(File(target, "old.txt").readText()).isEqualTo("new")
+        assertThat(File(target, "stale.txt").exists()).isFalse()
+    }
+
+    @Test
+    fun `tar 条目路径含点点时抛异常且目标目录不被破坏`() {
+        val archive = write_tar_gz(
+            tmp.root.resolve("evil.tar.gz"),
+            listOf(
+                entry_spec("top/ok.txt", mode_plain, "ok"),
+                entry_spec("top/../../../evil.txt", mode_plain, "evil")
+            )
+        )
+        val target = new_target("guard")
+        target.mkdirs()
+        File(target, "keep.txt").writeText("keep")
+
+        assertThrows(IOException::class.java) {
+            toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+        }
+
+        assertThat(target.list()!!.toList()).containsExactly("keep.txt")
+        assertThat(File(target.parentFile, "evil.txt").exists()).isFalse()
+        assertThat(File(target.parentFile!!.parentFile, "evil.txt").exists()).isFalse()
+        assertThat(target.parentFile!!.list()!!.filter { it != target.name }).isEmpty()
+    }
+
+    @Test
+    fun `zip 条目路径含点点时抛异常且目标目录不被破坏`() {
+        val archive = write_zip(
+            tmp.root.resolve("evil.zip"),
+            listOf(entry_spec("../evil.txt", mode_plain, "evil"))
+        )
+        val target = new_target("guard2")
+        target.mkdirs()
+        File(target, "keep.txt").writeText("keep")
+
+        assertThrows(IOException::class.java) {
+            toolchain_archive_extractor.extract(archive, target, strip_components = 0)
+        }
+
+        assertThat(target.list()!!.toList()).containsExactly("keep.txt")
+        assertThat(File(target.parentFile, "evil.txt").exists()).isFalse()
+    }
+
+    @Test
+    fun `tgz 后缀与未压缩 tar 同样支持`() {
+        val tgz = write_tar_gz(
+            tmp.root.resolve("plain.tgz"),
+            listOf(entry_spec("top/x.txt", mode_plain, "x"))
+        )
+        val target = new_target("tgz")
+        toolchain_archive_extractor.extract(tgz, target, strip_components = 1)
+        assertThat(File(target, "x.txt").readText()).isEqualTo("x")
+    }
+
+    @Test
+    fun `不支持的压缩包格式抛异常`() {
+        val archive = tmp.root.resolve("mystery.rar").apply { writeText("not an archive") }
+        val target = new_target("rar")
+        assertThrows(IOException::class.java) {
+            toolchain_archive_extractor.extract(archive, target, strip_components = 0)
+        }
+        assertThat(target.exists()).isFalse()
+    }
+}
