@@ -47,11 +47,9 @@ class proot_shell_runner(
             working_dir = working_dir,
             extra_environment = guest_environment
         )
-        val children_before = child_pids_of_self()
         val process = ProcessBuilder(proot_command)
             .apply { environment().putAll(proot_env) }
             .start()
-        val spawn_candidates = child_pids_of_self() - children_before
         val coroutine_context = currentCoroutineContext()
 
         val stdout = create_log_reader_thread(process.inputStream, "[OUT] ", on_log)
@@ -63,11 +61,11 @@ class proot_shell_runner(
             val start_time = System.currentTimeMillis()
             while (process.isAlive) {
                 if (!coroutine_context.isActive) {
-                    stop_guest_session(process, session_id, null, spawn_candidates)
+                    stop_guest_session(process, session_id, null)
                     throw CancellationException("proot command cancelled")
                 }
                 if (timeout_millis > 0 && System.currentTimeMillis() - start_time >= timeout_millis) {
-                    stop_guest_session(process, session_id, null, spawn_candidates)
+                    stop_guest_session(process, session_id, null)
                     on_log("执行超时")
                     return@withContext false
                 }
@@ -76,7 +74,7 @@ class proot_shell_runner(
             process.exitValue() == 0
         } finally {
             withContext(NonCancellable) {
-                stop_guest_session(process, session_id, null, spawn_candidates)
+                stop_guest_session(process, session_id, null)
                 stdout.join(1000)
                 stderr.join(1000)
             }

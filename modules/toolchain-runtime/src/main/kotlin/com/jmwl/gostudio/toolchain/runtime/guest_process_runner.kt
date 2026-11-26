@@ -86,66 +86,41 @@ internal fun environ_contains_marker(environ: ByteArray, session_id: String): Bo
     return String(environ, Charsets.UTF_8).split('\u0000').any { it == marker }
 }
 
-internal fun child_pids_of_self(): Set<Int> = runCatching {
-    File("/proc/self/task").listFiles()
-        ?.flatMap { task ->
-            File(task, "children").takeIf { it.isFile }
-                ?.readText()?.split(' ')?.mapNotNull { it.trim().toIntOrNull() }
-                ?: emptyList()
-        }?.toSet()
-        ?: emptySet()
-}.getOrDefault(emptySet())
-
-internal fun guest_session_pid_of(
-    process: Process,
-    spawn_candidates: Set<Int> = emptySet(),
-    session_id: String = ""
-): Int? {
-    val via_pid_method = runCatching {
-        val method = Process::class.java.getMethod("pid")
-        (method.invoke(process) as Number).toInt()
-    }.getOrNull()
-    if (via_pid_method != null) return via_pid_method
-    return spawn_candidates.firstOrNull { pid ->
-        val environ = runCatching { File("/proc/$pid/environ").readBytes() }.getOrNull()
-        environ != null && environ_contains_marker(environ, session_id)
-    }
-}
-
-internal fun kill_marked_processes(session_id: String) {
-    val marker = "$guest_session_id_key=$session_id"
-    val self_pid = runCatching { File("/proc/self").canonicalFile.name.toIntOrNull() }.getOrNull()
-    val entries = File("/proc").listFiles() ?: return
-    for (entry in entries) {
-        val pid = entry.name.toIntOrNull() ?: continue
-        if (pid == self_pid) continue
-        val environ = runCatching { File(entry, "environ").readBytes() }.getOrNull() ?: continue
-        if (!environ_contains_marker(environ, session_id)) continue
-        runCatching { Os.kill(pid, OsConstants.SIGKILL) }
-    }
-}
-
-internal fun stop_guest_session(
-    process: Process,
+internal fun marked_process_pids(
+    entries: List<Pair<Int, ByteArray?>>,
     session_id: String,
-    stdin_stream: OutputStream?,
-    spawn_candidates: Set<Int> = emptySet()
-) {
-    runCatching { stdin_stream?.close() }
-    val pid = guest_session_pid_of(process, spawn_candidates, session_id)
-    if (pid != null) runCatching { Os.kill(pid, OsConstants.SIGTERM) }
-    if (process.waitFor(500, TimeUnit.MILLISECONDS)) {
-        kill_marked_processes(session_id)
-        return
+    self_pid: Int?
+): List<Int> = entries.filter { (pid, environ) ->
+    pid != self_pid && environ != null && environ_contains_marker(environ, session_id)
+}.map { (pid, _) -> pid }
+
+private fun self_pid_of(): Int? =
+    runCatching { File("/proc/self").canonicalFile.name.toIntOrNull() }.getOrNull()
+
+private fun sweep_marked_processes(session_id: String, signal: Int) {
+    val self_pid = self_pid_of()
+    val entries = File("/proc").listFiles()?.mapNotNull { entry ->
+        val pid = entry.name.toIntOrNull() ?: return@mapNotNull null
+        val environ = runCatching { File(entry, "environ").readBytes() }.getOrNull()
+        pid to environ
+    } ?: return
+    for (pid in marked_process_pids(entries, session_id, self_pid)) {
+        runCatching { Os.kill(pid, signal) }
     }
-    runCatching { process.destroyForcibly() }
-    kill_marked_processes(session_id)
+}
+
+internal fun stop_guest_session(process: Process, session_id: String, stdin_stream: OutputStream?) {
+    runCatching { stdin_stream?.close() }
+    sweep_marked_processes(session_id, OsConstants.SIGTERM)
+    if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+        runCatching { process.destroyForcibly() }
+    }
+    sweep_marked_processes(session_id, OsConstants.SIGKILL)
 }
 
 class guest_process_session internal constructor(
     private val process: Process,
     private val session_id: String,
-    private val spawn_candidates: Set<Int>,
     stdin_stream: OutputStream?
 ) {
     val stdin: OutputStream? = stdin_stream
@@ -172,7 +147,7 @@ class guest_process_session internal constructor(
     }
 
     fun stop() {
-        stop_guest_session(process, session_id, stdin, spawn_candidates)
+        stop_guest_session(process, session_id, stdin)
     }
 
     internal fun abandon_outputs() {
@@ -254,15 +229,13 @@ class guest_process_runner(
             extra_environment = guest_environment
         )
         val host_environment = proot_environment(snapshot.path, guest_environment).as_map(paths)
-        val children_before = child_pids_of_self()
         val process = process_factory(command, host_environment)
-        val spawn_candidates = child_pids_of_self() - children_before
         val stdin_stream: OutputStream? = if (spec.stdin) {
             process.outputStream
         } else {
             runCatching { process.outputStream.close() }
             null
         }
-        guest_process_session(process, session_id, spawn_candidates, stdin_stream)
+        guest_process_session(process, session_id, stdin_stream)
     }
 }

@@ -91,6 +91,35 @@ class guest_process_runner_test {
     }
 
     @Test
+    fun `发信号目标只包含带本会话标记的他人进程`() {
+        val session_id = new_guest_session_id()
+        val entries = listOf(
+            100 to "HOME=/home\u0000GOSTUDIO_SESSION_ID=$session_id".toByteArray(),
+            101 to "HOME=/home".toByteArray(),
+            102 to null,
+            103 to "GOSTUDIO_SESSION_ID=another-session".toByteArray(),
+            104 to "XGOSTUDIO_SESSION_ID=$session_id".toByteArray(),
+            999 to "GOSTUDIO_SESSION_ID=$session_id".toByteArray()
+        )
+
+        val targets = marked_process_pids(entries, session_id, self_pid = 999)
+
+        assertThat(targets).containsExactly(100)
+    }
+
+    @Test
+    fun `没有匹配条目时发信号目标为空`() {
+        val session_id = new_guest_session_id()
+        val entries = listOf(
+            100 to "HOME=/home".toByteArray(),
+            101 to null,
+            102 to "GOSTUDIO_SESSION_ID=stale".toByteArray()
+        )
+
+        assertThat(marked_process_pids(entries, session_id, self_pid = 7)).isEmpty()
+    }
+
+    @Test
     fun `每次生成的会话标记不同`() {
         assertThat(new_guest_session_id()).isNotEqualTo(new_guest_session_id())
     }
