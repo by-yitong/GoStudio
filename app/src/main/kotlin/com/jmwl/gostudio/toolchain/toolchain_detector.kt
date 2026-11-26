@@ -45,6 +45,8 @@ internal fun guest_path_to_host_path(
     }
 }
 
+internal val protected_dirs_under_gostudio = listOf("projects", "plugins", "plugin-data", "alpine-rootfs")
+
 internal fun safe_host_dir_of(
     guest_path: String,
     gostudio_root: File,
@@ -53,11 +55,17 @@ internal fun safe_host_dir_of(
 ): File {
     val dir = guest_path_to_host_path(guest_path, gostudio_root, home_root, rootfs_root)
     val canonical = dir.canonicalFile
-    val roots = listOf(gostudio_root.canonicalFile, home_root.canonicalFile, rootfs_root.canonicalFile)
+    val gostudio_canonical = gostudio_root.canonicalFile
+    val roots = listOf(gostudio_canonical, home_root.canonicalFile, rootfs_root.canonicalFile)
+    val protected_dir = protected_dirs_under_gostudio.firstOrNull { canonical == File(gostudio_canonical, it) }
     if (canonical.path == File.separator ||
-        roots.any { it == canonical || it.path.startsWith(canonical.path + File.separator) }
+        roots.any { it == canonical || it.path.startsWith(canonical.path + File.separator) } ||
+        protected_dir != null
     ) {
-        throw IOException("工具链目标路径不得等于或包含根目录本身: $guest_path")
+        throw IOException(
+            if (protected_dir != null) "工具链目标不得指向受保护的用户数据目录: $guest_path"
+            else "工具链目标路径不得等于或包含根目录本身: $guest_path"
+        )
     }
     return canonical
 }

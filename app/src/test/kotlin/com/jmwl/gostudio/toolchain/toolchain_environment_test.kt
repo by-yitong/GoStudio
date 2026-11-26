@@ -158,6 +158,17 @@ class toolchain_environment_test {
     }
 
     @Test
+    fun `删除护栏拒绝 gostudio 下的用户数据目录本身`() {
+        for (name in protected_dirs_under_gostudio) {
+            assertThrows(IOException::class.java) {
+                safe_host_dir_of("/home/gostudio/$name", gostudio_dir, home_dir, rootfs_dir)
+            }
+        }
+        assertThat(safe_host_dir_of("/home/gostudio/projects/demo/app", gostudio_dir, home_dir, rootfs_dir))
+            .isEqualTo(File(gostudio_dir, "projects/demo/app").canonicalFile)
+    }
+
+    @Test
     fun `refresh 之前 installed 为空且 snapshot 等于基础环境`() {
         toolchain_contributions.set_provider { listOf(def_of("node", path = listOf("/node/bin"))) }
 

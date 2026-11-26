@@ -3,6 +3,10 @@ package com.jmwl.gostudio.toolchain.runtime
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
@@ -122,5 +126,40 @@ class guest_process_runner_test {
     @Test
     fun `每次生成的会话标记不同`() {
         assertThat(new_guest_session_id()).isNotEqualTo(new_guest_session_id())
+    }
+
+    @Test
+    fun `启动途中取消调用方时已拉起的进程被停掉`() = runBlocking<Unit> {
+        val process_ref = AtomicReference<Process?>(null)
+        val spec = guest_command_spec(command = "sleep 30")
+        val runner = guest_process_runner(
+            paths = temp_paths(),
+            environment = { toolchain_environment_snapshot("/usr/bin", linkedMapOf("PATH" to "/usr/bin")) },
+            process_factory = { _, host_environment ->
+                Thread.sleep(300)
+                ProcessBuilder("sh", "-c", "sleep 30")
+                    .apply { environment().putAll(host_environment) }
+                    .start()
+                    .also { process_ref.set(it) }
+            }
+        )
+
+        val job = launch { runner.start(spec) }
+        delay(50)
+        val cancelled_at = System.currentTimeMillis()
+        job.cancelAndJoin()
+
+        var stopped = false
+        while (System.currentTimeMillis() - cancelled_at < 1_000) {
+            val process = process_ref.get()
+            if (process != null && !process.isAlive) {
+                stopped = true
+                break
+            }
+            delay(25)
+        }
+
+        assertThat(process_ref.get()).isNotNull()
+        assertThat(stopped).isTrue()
     }
 }

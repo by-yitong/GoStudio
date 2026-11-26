@@ -56,19 +56,24 @@ object toolchain_installer {
         log: toolchain_log,
         visiting: MutableSet<String>
     ): Boolean {
-        if (!visiting.add(toolchain_key(def))) {
+        val key = toolchain_key(def)
+        if (!visiting.add(key)) {
             log.log("工具链 ${def.id} 存在循环依赖")
             return false
         }
-        val install = def.install
-        val install_recipe = def.install_recipe
-        return when {
-            install != null -> install.invoke(log)
-            install_recipe != null -> install_by_recipe(def, install_recipe, log, visiting)
-            else -> {
-                log.log("工具链 ${def.id} 未声明安装方式")
-                false
+        try {
+            val install = def.install
+            val install_recipe = def.install_recipe
+            return when {
+                install != null -> install.invoke(log)
+                install_recipe != null -> install_by_recipe(def, install_recipe, log, visiting)
+                else -> {
+                    log.log("工具链 ${def.id} 未声明安装方式")
+                    false
+                }
             }
+        } finally {
+            visiting.remove(key)
         }
     }
 

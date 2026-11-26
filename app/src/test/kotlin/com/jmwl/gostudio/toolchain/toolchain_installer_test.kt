@@ -6,8 +6,12 @@ import com.jmwl.gostudio.pluginruntime.toolchain_log
 import com.jmwl.gostudio.pluginruntime.toolchain_recipe
 import com.jmwl.gostudio.toolchain.runtime.toolchain_runtime_paths
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.runBlocking
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +59,42 @@ class toolchain_installer_test {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(file.readBytes())
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun diamond_def(id: String, requires: List<String>, plugin_dir: File): toolchain_def {
+        val asset = File(plugin_dir, "$id.tar.gz")
+        TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(asset))).use { tar ->
+            val content = id.toByteArray()
+            val entry = TarArchiveEntry("payload.txt")
+            entry.size = content.size.toLong()
+            tar.putArchiveEntry(entry)
+            tar.write(content)
+            tar.closeArchiveEntry()
+            tar.finish()
+        }
+        return toolchain_def(
+            id = id,
+            owner = "com.example.test",
+            name = id,
+            category = "development",
+            description = "",
+            version = "1.0",
+            path = emptyList(),
+            env = emptyMap(),
+            requires = requires,
+            detect = { null },
+            install = null,
+            uninstall = null,
+            install_recipe = toolchain_recipe.archive(
+                url = null,
+                mirrors = emptyList(),
+                asset = "$id.tar.gz",
+                sha256 = sha256_of_file(asset),
+                strip_components = 0,
+                target = "/opt/$id"
+            ),
+            uninstall_recipe = null
+        )
     }
 
     private fun archive_def(id: String, requires: List<String>, asset: String, target: String, sha256: String): toolchain_def =
@@ -154,5 +194,24 @@ class toolchain_installer_test {
         assertThat(ok).isTrue()
         assertThat(File(gostudio_dir, "tools/hello").exists()).isFalse()
         assertThat(log_lines.joinToString("\n")).contains("已删除 /home/gostudio/tools/hello")
+    }
+
+    @Test
+    fun `菱形依赖不被误判成循环依赖`() = runBlocking {
+        val plugin_dir = tmp.newFolder("plugin-diamond")
+        toolchain_installer.plugin_dir_of = { plugin_dir }
+        val def_a = diamond_def("a", listOf("b", "c"), plugin_dir)
+        val def_b = diamond_def("b", listOf("d"), plugin_dir)
+        val def_c = diamond_def("c", listOf("d"), plugin_dir)
+        val def_d = diamond_def("d", emptyList(), plugin_dir)
+        toolchain_contributions.set_provider { listOf(def_a, def_b, def_c, def_d) }
+        val log_lines = mutableListOf<String>()
+
+        val ok = toolchain_installer.install(def_a, log_of(log_lines))
+
+        assertThat(ok).isTrue()
+        assertThat(log_lines.none { it.contains("循环依赖") }).isTrue()
+        assertThat(File(rootfs_dir, "opt/a/payload.txt").readText()).isEqualTo("a")
+        assertThat(File(rootfs_dir, "opt/d/payload.txt").readText()).isEqualTo("d")
     }
 }

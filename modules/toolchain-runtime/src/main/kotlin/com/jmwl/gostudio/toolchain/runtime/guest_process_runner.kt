@@ -7,6 +7,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -109,13 +111,20 @@ private fun sweep_marked_processes(session_id: String, signal: Int) {
     }
 }
 
+internal const val collect_grace_millis = 2_000L
+
 internal fun stop_guest_session(process: Process, session_id: String, stdin_stream: OutputStream?) {
     runCatching { stdin_stream?.close() }
-    sweep_marked_processes(session_id, OsConstants.SIGTERM)
-    if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
-        runCatching { process.destroyForcibly() }
+    runCatching {
+        try {
+            sweep_marked_processes(session_id, OsConstants.SIGTERM)
+            if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                runCatching { process.destroyForcibly() }
+            }
+        } finally {
+            sweep_marked_processes(session_id, OsConstants.SIGKILL)
+        }
     }
-    sweep_marked_processes(session_id, OsConstants.SIGKILL)
 }
 
 class guest_process_session internal constructor(
@@ -196,6 +205,12 @@ class guest_process_runner(
                     if (finished == null) {
                         timed_out = true
                         withContext(Dispatchers.IO) { session.stop() }
+                        val drained = withTimeoutOrNull(collect_grace_millis) {
+                            stdout_job.join()
+                            stderr_job.join()
+                        }
+                        if (drained == null) session.abandon_outputs()
+                        return@coroutineScope
                     }
                 }
                 stdout_job.join()
@@ -216,7 +231,17 @@ class guest_process_runner(
         }
     }
 
-    suspend fun start(spec: guest_command_spec): guest_process_session = withContext(Dispatchers.IO + NonCancellable) {
+    suspend fun start(spec: guest_command_spec): guest_process_session = suspendCancellableCoroutine { cont ->
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            val outcome = runCatching { start_session(spec) }
+            outcome.fold(
+                onSuccess = { session -> cont.resume(session) { session.stop() } },
+                onFailure = { error -> cont.resumeWith(Result.failure(error)) }
+            )
+        }
+    }
+
+    private fun start_session(spec: guest_command_spec): guest_process_session {
         before_start()
         val snapshot = environment()
         val session_id = new_guest_session_id()
@@ -236,6 +261,6 @@ class guest_process_runner(
             runCatching { process.outputStream.close() }
             null
         }
-        guest_process_session(process, session_id, stdin_stream)
+        return guest_process_session(process, session_id, stdin_stream)
     }
 }

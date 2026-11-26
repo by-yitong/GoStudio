@@ -12,7 +12,10 @@ import java.util.concurrent.TimeUnit
 class proot_shell_runner(
     private val paths: toolchain_runtime_paths,
     private val path: String,
-    private val patcher: rootfs_patcher = rootfs_patcher()
+    private val patcher: rootfs_patcher = rootfs_patcher(),
+    private val stop_session: (process: Process, session_id: String) -> Unit = { process, session_id ->
+        stop_guest_session(process, session_id, null)
+    }
 ) {
     private val builder = proot_command_builder(paths)
 
@@ -61,11 +64,11 @@ class proot_shell_runner(
             val start_time = System.currentTimeMillis()
             while (process.isAlive) {
                 if (!coroutine_context.isActive) {
-                    stop_guest_session(process, session_id, null)
+                    stop_session(process, session_id)
                     throw CancellationException("proot command cancelled")
                 }
                 if (timeout_millis > 0 && System.currentTimeMillis() - start_time >= timeout_millis) {
-                    stop_guest_session(process, session_id, null)
+                    stop_session(process, session_id)
                     on_log("执行超时")
                     return@withContext false
                 }
@@ -74,7 +77,6 @@ class proot_shell_runner(
             process.exitValue() == 0
         } finally {
             withContext(NonCancellable) {
-                stop_guest_session(process, session_id, null)
                 stdout.join(1000)
                 stderr.join(1000)
             }
