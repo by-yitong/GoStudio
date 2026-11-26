@@ -201,7 +201,7 @@
   class plugin_process_service(plugin_id: String, runner: guest_process_runner) : Processes
   class plugin_tasks_service(plugin_id: String, plugin_name: String) : Tasks
   class plugin_terminal_service(context: Context) : Terminals
-  class plugin_toolchains_service(context: Context) : Toolchains
+  class plugin_toolchains_service : Toolchains
   class plugin_ui_service(plugin_id: String, context: Context) : Ui
 
   object plugin_process_registry { suspend fun stop_all_of(plugin_id: String) }
@@ -251,6 +251,9 @@
 14. 契约补齐:输出行带错误标记(`plugin_output_channel` 的行改成带 `error: Boolean` 的数据类);`ToolchainState.installedVersion` 用实际探测到的版本(给 `toolchain_contributions` 加一个只读访问器 `installed_version_of(def): String?`);任务停止回调在插件的作用域上执行——`Tasks.start` 被调用时记下调用方的协程上下文,`stop_all_of*` 用它启动 `stop` 并等待,插件作用域已取消时直接强制结束(启动与等待做成可注入的钩子)。
 15. `choose` 的选项列表可滚动。安装进度的弹窗直接用现有的 `install_progress_dialog`(放在叠加层里),不要另写一份。
 16. 安装流程的执行方式:实际工作(安装器)在调用方协程里跑,日志与进度写进共享的 `StateFlow`;叠加层里的 `install_progress_dialog` 只做观察(传给它的 `task` 只是收集这些日志 / 进度并等待结果)。「后台」按钮 = 收起弹窗、安装继续。
+18. 停止流程的两个小点:启动 `stop` 之后检查 Job 是否存活(调度器已关闭时 `launch` 不抛异常而是返回已取消的 Job,要按「无法启动」处理并记日志,不要空等);超时取消后等待 `join` 最多 1 秒。
+19. 工具链安装的并发与体验(主 agent 定):`ensureInstalled` 对同一个工具链串行——第二个调用等第一个装完,然后发现已安装就直接返回 true,不重复安装;`installing` 集合用原子更新(按工具链计数),先结束的那个不能把另一个还在用的键摘掉;没有前台 Activity 时**静默安装**(不显示弹窗)并返回真实结果,不再直接返回 false。
+20. 进度弹窗的投递:用带取消回调的 `continuation.resume(handle) { handle.close() }`,避免取消恰好落在「判断活跃」与「记录句柄」之间时留下关不掉的弹窗;安装日志用 `log_lines.update { it + line }` 追加。
 17. 任务停止回调的上下文:`Tasks.start` 被调用时记下 `coroutineContext.minusKey(Job)`(保留插件的单线程调度器等,不要带上那次调用所在协程的 Job),停止时用独立的 `SupervisorJob` 在这个上下文里启动 `stop`——这样登记任务的协程早已结束时 `stop` 仍会被调用,`stop` 协程也不会挂在登记协程上。超时取消后要 `join`。
 
 **验收:**
