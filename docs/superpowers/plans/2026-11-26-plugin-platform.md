@@ -304,6 +304,7 @@
 **实现要求:**
 1. `plugin_host.init`:创建运行时 `plugin_runtime(plugin_dirs(plugins_dir, data_dir, cache_dir), plugin_context_factory_impl(…), sink, CoroutineScope(SupervisorJob() + Dispatchers.Default))`(目录见设计 §3.2:`plugins_dir` 沿用现有插件目录,`data_dir = <filesDir>/home/gostudio/plugin-data`,`cache_dir = <cacheDir>/plugins`);调用 `builtin_code_plugins.release`,然后 `sync()`。`sync()` = `runtime.sync(plugin_manager.enabled_code_plugins())`。
    `sink` 的两个回调:`on_user_error` → 写宿主日志 + 提示「插件「X」出错:原因」;`on_broken` → 写宿主日志 + `plugin_manager.record_broken` + `plugin_manager.set_enabled(id, false)` + 提示「插件「X」出错,已停用」。两个回调都必须包在 `runCatching` 里(它们可能在崩溃处理的线程上被调用)。
+   `init` 里给 Task 3 留下的转交点赋值:`plugin_event_bus.dispatcher = runtime::dispatch`、`foreground_activity_tracker.register(context.applicationContext)`(`plugin_ui_navigator_holder.navigator` 由 Task 5 赋值)。
    `init` 末尾:在宿主作用域里异步执行 `toolchain_environment.refresh()` 与 `plugin_event_bus.publish(PluginEvent(PluginEvents.APP_STARTED, null, emptyMap()))`。
 2. 上下文工厂:插件的作用域由运行时创建(每个插件一个单线程执行器),经 `plugin_context_factory.create(loaded, scope)` 传进来;宿主实现把 Task 3 的服务接上(存储目录 `<data_dir>/<id>`),`PluginContext.scope` 就是传入的这个 scope,不要再自己建。
 3. `plugin_manager`:
@@ -316,7 +317,7 @@
    - 启动时发现 `api` 超过宿主等级的代码插件,状态显示为不兼容、开关不可用。
 4. `builtin_code_plugins.release`:遍历 `assets/plugins-code/*.zip`,文件名即插件 id;内置标记记录版本;版本不同就解压覆盖安装目录(数据目录不动),保证其启用。
 5. `gostudio_application.onCreate`:在 `plugin_manager` 初始化与内置数据包释放之后调用 `plugin_host.init(this)`;`setup_uncaught_exception_handler` 的处理器第一步 `runCatching { plugin_host.runtime.on_uncaught(error) }`,把返回的插件 id 传给崩溃页(新 extra;`crash_activity` 在堆栈上方显示一行「可能由插件「X」引起,已自动停用」)。
-6. `toolchain_contributions.set_provider { plugin_host.runtime.registry.toolchains.value }`。
+6. `toolchain_contributions.set_provider { plugin_host.toolchain_defs() }`:`toolchain_defs()` = 注册表里全部工具链按 `id` 去重后的列表(内置优先,其后按注册顺序;同一个 `id` 的定义与先登记的不一致时以先登记的为准,并记一条日志)。工具链的安装器与 `ensureInstalled(id)` 都按这个全局 `id` 查找。
 7. `plugin_host` 未初始化时任何调用都安全返回(供单元测试与预览)。
 
 **验收:**
@@ -635,6 +636,7 @@
 **实现要求:**
 1. 模块只 `compileOnly(project(":modules:plugin-api"))`、compose BOM 下的 runtime / ui / foundation / material3、`kotlinx-coroutines-core`、`com.google.android.material:material`、`androidx.appcompat`、`androidx.core`;其余依赖自己 `implementation` 后打进 dex。**不得依赖 `:app`。**
 2. 迁移范围(设计 §12.3):`runtime/` 包里除 `build_exporter.kt`(通用导出,留在宿主,`ui.saveToDownloads` 复用)以外的全部文件——包括 `floating_window_manager.kt`,它是「App 界面」专用的悬浮窗(按 XML 布局加载),跟着 `runtime_layout_loader` 一起迁;以及 `designer/` 包的全部文件。文件名与类名保持,包名改为 `com.gostudio.appui.*`。
+   现有逻辑在 `activity/editor_activity.kt` 里的位置(开工时核对行号):`open_layout_designer` 约 1241 行、设计器结果处理约 194–207 行、`generate_widget_bindings` 约 1252 行起、`pack_app_ui_project` 约 1538 行起、`upgrade_app_ui_runtime_sdk_if_needed` 约 1743 行起、`build_and_run_app_ui_project` 约 1813 行起、运行分支约 1501 行;模板与 SDK 目录拷贝在 `project/project_manager.kt`(`create_go_project`、`create_app_ui_runtime`、`go_app_ui_template`、`app_ui_layout_template`、`app_ui_float_layout_template`、`go_mod_content` 里 app-ui 的分支)。
 3. 适配插件接口,逐项对照:
    - 进程:`runtime_bridge` 改用 `processes.start(stdin = true)`,从两个行通道读、往 `stdin` 写;停止用 `ProcessHandle.stop()`。
    - 构建:Go 构建用 `tasks.start`,输出进输出面板,停止按钮可中断。
@@ -675,7 +677,7 @@
 
 **实现要求:**
 1. 资产接线:`:plugins:app-ui:buildPluginZip` 把 zip 输出到 `plugins/app-ui/build/plugin-dist/`;App 的 `android.sourceSets.main.assets` 增加这个生成目录的映射(目标路径 `plugins-code/`),并让资产合并任务依赖它。`plugins/app-ui/build/` 已被忽略,不提交二进制。`.zip` 加进 `androidResources.noCompress`(插件 zip 里已经是压缩内容,不必再压)。
-2. 删除 App 里的旧实现:清单里的 `runtime_host_activity` 与 `layout_designer_activity`;`editor_activity` 里 App 界面的运行、打包、设计器启动、SDK 升级、生成控件声明;`project_manager` 里 App 界面的模板字符串与建项目分支;`new_project_dialog` 的 App 界面专属表单;`main_screen` 的 App 界面图标特判;Task 6、Task 7 里为过渡保留的 App 界面内置命令与内置模板登记。
+2. 删除 App 里的旧实现:清单里的 `runtime_host_activity` 与 `layout_designer_activity`;`editor_activity` 里 App 界面的运行、打包、设计器启动、SDK 升级、生成控件声明(import 49–50 行;约 154、194–207、410、984–985、1240–1246、1252 起、1501–1502、1538 起、1743 起、1813 起——开工时逐一核对),以及为它们服务的字段与状态;`project_manager` 里 App 界面的模板字符串与建项目分支;`new_project_dialog` 的 App 界面专属表单;`main_screen` 的 App 界面图标特判;Task 6、Task 7 里为过渡保留的 App 界面内置命令与内置模板登记。
 3. 确认全仓没有残留对已删类的引用;`shell` 模块保持不变(壳模板 APK 的来源)。
 4. 内置代码插件首次释放:版本取自插件清单;旧版本 App 升级上来时,原来由 App 直接提供的 App 界面功能,在新版本里由这个插件提供,用户不需要任何操作。
 5. 释放用例:首次释放、同版本不重复、版本升高覆盖且数据目录保留、zip 损坏时跳过并记日志。
