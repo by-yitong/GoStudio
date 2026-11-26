@@ -241,7 +241,7 @@
 
 ## 4. 公开接口(plugin-api,等级 1)
 
-模块 `modules/plugin-api`,包 `com.jmwl.gostudio.pluginapi`。**公开类名一律 PascalCase**。本节的签名一经发布只增不改。`ImageVector` 来自 `androidx.compose.ui.graphics.vector`(模块对 `androidx.compose.ui:ui-graphics` 是 `compileOnly` 依赖,版本走 compose BOM)。
+模块 `modules/plugin-api`,包 `com.jmwl.gostudio.pluginapi`。**公开类名一律 PascalCase**。本节的签名一经发布只增不改。`ImageVector` 来自 `androidx.compose.ui.graphics.vector`(模块对 `androidx.compose.ui:ui` 与 `androidx.compose.ui:ui-graphics` 是 `compileOnly` 依赖,版本走 compose BOM)。
 
 ```kotlin
 object PluginApi {
@@ -619,7 +619,8 @@ class builtin_contribution_builder {
     fun tool(id: String, name: String, icon: String, description: String, fields: List<form_field_def> = emptyList(),
              timeout_millis: Long = 60000, handler: suspend (String, Map<String, String>) -> String)
     fun project_template(id: String, title: String, icon: String, description: String, fields: List<form_field_def> = emptyList(),
-                         after_create: List<String> = emptyList(), factory: suspend (File, Map<String, String>) -> Unit)
+                         after_create: List<String> = emptyList(), config: Map<String, String> = emptyMap(),
+                         factory: suspend (File, Map<String, String>) -> Unit)
     fun project_kind(id: String, title: String, template: String?, icon: String?, markers: List<String> = emptyList(),
                      actions: Map<String, String> = emptyMap())
     fun language(id: String, name: String, extensions: List<String>, file_names: List<String> = emptyList(),

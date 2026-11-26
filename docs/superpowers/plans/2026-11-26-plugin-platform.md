@@ -50,7 +50,7 @@
 
 **Interfaces:**
 - Produces:设计 §4 的全部公开类型,逐字照抄签名;设计 §5、§5.1 的运行时与注册表类型。
-- 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime`、`androidx.compose.ui:ui-graphics` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
+- 模块形态:两个都是 `com.android.library` + `kotlin.android`;plugin-api 另加 `kotlin.compose` 插件,`compileOnly` 依赖 compose BOM 下的 `androidx.compose.runtime:runtime`、`androidx.compose.ui:ui`、`androidx.compose.ui:ui-graphics` 与 `kotlinx-coroutines-core`;plugin-runtime 只 `api(project(":modules:plugin-api"))`。单元测试加 `testImplementation("org.json:json:20240303")`。
 - 运行时内部必须提供:`plugin_manifest_parser.parse(json: String): plugin_manifest_v2`、`plugin_manifest_validator.validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String>`(实现设计 §3.5 的 2–5 条,返回给用户看的原因)、`plugin_code_loader`(接口:`fun load(code_file: File, cache_dir: File): ClassLoader`;默认实现用 `DexClassLoader`,父加载器为宿主类加载器)、`builtin_owner == "builtin"`。
 - `plugin_runtime` 的构造函数另有一个带默认值的参数 `code_loader`,并公开设计 §5 列出的四个 `register_*_impl` 方法(宿主实现 `PluginContext` 时转交插件登记的实现);两个模块都启用 `kotlin.compose` 编译器插件(否则 `@Composable` 函数类型在两个模块里的编译产物不一致)。
 
@@ -70,6 +70,7 @@
     - `Ui` 增加 `fun icon(name: String): ImageVector?`(`ImageVector` 来自 `androidx.compose.ui.graphics.vector`)。
     - `Processes` 增加 `fun guestPath(hostPath: String): String?`。
     - 清单 `projectTemplates[].config`(对象,键是点路径,值支持占位符)解析进 `plugin_manifest_v2`,并出现在 `project_template_def` 末尾的新字段 `config: Map<String, String>`(内置登记的 builder 方法 `project_template` 同样增加带默认值 `emptyMap()` 的 `config` 参数)。
+13. `sync` 对每份清单调用 `plugin_manifest_validator.validate`(全部模板 id = 这次传入的各清单声明的模板 id 并上注册表里已有的模板 id);有校验原因的插件按「清单解析失败」同样的方式处理(状态、原因文本、只上报一次)。
 
 **验收(必须全部通过的用例):**
 - 清单:完整清单解析出全部贡献;未知键被忽略;无 `entry` 的老数据包清单解析后不是代码插件。
