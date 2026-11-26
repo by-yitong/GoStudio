@@ -380,6 +380,8 @@
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/builtin_editor_commands.kt`、`editor_action_dispatcher.kt`、`editor_plugin_events.kt`
 - Create: `app/src/main/kotlin/com/jmwl/gostudio/ui/screens/editor/editor_plugin_menus.kt`、`editor_plugin_views.kt`
 - Modify: `ui/screens/editor/editor_chrome.kt`、`editor_screen.kt`、`editor_sidebar.kt`、`editor_output_panel.kt`、`activity/editor_activity.kt`、`ui/dialogs/editor/editor_tool_dialog.kt`、`modules/project-file-tree/src/main/kotlin/com/jmwl/gostudio/ui/dialogs/editor/editor_file_tree_dialogs.kt`(及调用它的地方)、`plugins/plugin_manager.kt`(工具弹窗状态文件)
+- 代码位置(开工时核对行号):`editor_chrome.kt` 的 `editor_top_bar`(约 278 行起)——工具栏图标按钮约 342–367 行、「更多」菜单项约 400–454 行、`plugin_tool_icon` 在 264 行(只有 5 个图标的白名单);`editor_output_panel.kt` 的页签枚举 `editor_output_tab`(约 54 行,`Output`「构建输出」与 `Log`「IDE 日志」)与 `editor_output_panel_state`(约 75 行);侧边栏选中状态 `selected_tool` 只在 `editor_screen.kt`(约 173、250、256 行)里,改成字符串键后 `editor_sidebar_tool` 枚举可以删掉;工具列表与工具弹窗的调用在 `editor_screen.kt`(约 198–201、633 行)。
+- `modules/project-file-tree` 是独立模块,**不得依赖** `plugin-runtime` 或 `app`:`editor_file_tree_action_sheet` 的「追加动作」参数用该模块自己声明的小数据类(标题、图标、点击回调),由 app 层从注册表填入。
 - Test: `app/src/test/kotlin/com/jmwl/gostudio/plugins/host/editor_action_dispatcher_test.kt`、`ui/dialogs/editor/tool_dialog_state_test.kt`
 
 **Interfaces:**
