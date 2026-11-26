@@ -12,11 +12,49 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jmwl.gostudio.ui.terminal.launch_command_tab
 import com.jmwl.gostudio.ui.terminal.remember_terminal_state
 import com.jmwl.gostudio.ui.terminal.terminal_close_last_behavior
 import com.jmwl.gostudio.ui.terminal.terminal_panel
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+
+data class terminal_run_spec(
+    val title: String,
+    val command: String,
+    val working_dir: String,
+    val environment: Map<String, String> = emptyMap()
+)
+
+fun encode_run_spec(spec: terminal_run_spec): String {
+    val root = JsonObject()
+    root.addProperty("title", spec.title)
+    root.addProperty("command", spec.command)
+    root.addProperty("working_dir", spec.working_dir)
+    val environment = JsonObject()
+    spec.environment.forEach { (key, value) -> environment.addProperty(key, value) }
+    root.add("environment", environment)
+    return root.toString()
+}
+
+fun decode_run_spec(json: String): terminal_run_spec? {
+    return try {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return null
+        val obj = root.asJsonObject
+        val title = obj.get("title")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+        val command = obj.get("command")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+        val working_dir = obj.get("working_dir")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+        val environment = obj.get("environment")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.entrySet()
+            ?.associate { (key, value) -> key to value.asString }
+            ?: emptyMap()
+        terminal_run_spec(title, command, working_dir, environment)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 class terminal_activity : ComponentActivity() {
 
@@ -29,6 +67,8 @@ class terminal_activity : ComponentActivity() {
         const val EXTRA_RUN_WORKING_DIR = "run_working_dir"
         /** 额外环境变量，元素格式为 "key=value" */
         const val EXTRA_RUN_ENVIRONMENT = "run_environment"
+        /** 多命令会话标签：元素为 [encode_run_spec] 生成的 JSON 字符串，优先于单命令 extras */
+        const val EXTRA_RUN_SPECS = "run_specs"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,6 +84,11 @@ class terminal_activity : ComponentActivity() {
     @Composable
     private fun terminal_screen_content() {
         val terminal_state = remember_terminal_state()
+        val run_specs = remember {
+            intent.getStringArrayListExtra(EXTRA_RUN_SPECS)
+                ?.mapNotNull { decode_run_spec(it) }
+                ?: emptyList()
+        }
         val run_command = remember { intent.getStringExtra(EXTRA_RUN_COMMAND) }
         val run_title = remember { intent.getStringExtra(EXTRA_RUN_TITLE) }
         val run_working_dir = remember { intent.getStringExtra(EXTRA_RUN_WORKING_DIR) }
@@ -64,16 +109,33 @@ class terminal_activity : ComponentActivity() {
         // 无运行参数时保持原默认：proot 内工作目录用 guest 路径 /home
         val proot_work_dir = run_working_dir ?: "/home"
 
-        // 运行入口：先建命令会话；terminal_panel 见已有标签就不会再建默认 shell
+        // 运行入口：先建命令会话；terminal_panel 见已有标签就不会再建默认 shell。
+        // 多命令（EXTRA_RUN_SPECS）优先：逐个建标签并选中第一个。
         LaunchedEffect(Unit) {
-            if (run_command != null && terminal_state.terminal_tabs.isEmpty()) {
-                terminal_state.launch_command_tab(
-                    context = this@terminal_activity,
-                    title = run_title ?: "run",
-                    host_working_dir = cwd,
-                    command = run_command,
-                    extra_environment = run_environment
-                )
+            if (terminal_state.terminal_tabs.isEmpty()) {
+                if (run_specs.isNotEmpty()) {
+                    run_specs.forEach { spec ->
+                        terminal_state.launch_command_tab(
+                            context = this@terminal_activity,
+                            title = spec.title,
+                            host_working_dir = spec.working_dir,
+                            command = spec.command,
+                            extra_environment = spec.environment
+                        )
+                    }
+                    terminal_state.terminal_tabs.firstOrNull()?.let { first_tab ->
+                        terminal_state.selected_tab_index = 0
+                        terminal_state.terminal_session = first_tab.session
+                    }
+                } else if (run_command != null) {
+                    terminal_state.launch_command_tab(
+                        context = this@terminal_activity,
+                        title = run_title ?: "run",
+                        host_working_dir = cwd,
+                        command = run_command,
+                        extra_environment = run_environment
+                    )
+                }
             }
         }
 
