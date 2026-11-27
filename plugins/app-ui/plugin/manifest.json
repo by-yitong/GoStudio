@@ -1,0 +1,81 @@
+{
+  "id": "com.gostudio.appui",
+  "name": "App 界面",
+  "version": "1.0.0",
+  "description": "用 XML 布局 + Go 语言开发 Android 应用:可视化设计、宿主内运行、打包安装",
+  "author": "GoStudio",
+  "category": "builtin",
+  "api": 1,
+  "entry": "com.gostudio.appui.app_ui_plugin",
+  "loadAtStartup": false,
+  "activationEvents": ["project.opened"],
+  "permissions": ["processes", "files", "ui", "floatingWindow", "installApk"],
+  "commands": [
+    { "id": "run", "title": "运行", "icon": "PlayArrow" },
+    { "id": "build", "title": "构建", "icon": "Build" },
+    { "id": "pack", "title": "打包 APK", "icon": "Download" },
+    { "id": "design", "title": "可视化编辑", "icon": "Edit" },
+    { "id": "bindings", "title": "生成控件声明", "icon": "Code" }
+  ],
+  "menus": [
+    { "location": "editor.toolbar", "command": "design", "when": { "projectKind": "app-ui", "fileExtensions": [".xml"] } },
+    { "location": "editor.more", "command": "pack", "when": { "projectKind": "app-ui" } },
+    { "location": "editor.more", "command": "bindings", "when": { "projectKind": "app-ui" } }
+  ],
+  "views": [
+    { "id": "designer", "title": "可视化设计器", "icon": "Edit", "container": "screen" },
+    { "id": "runtime", "title": "运行界面", "icon": "PlayArrow", "container": "screen" }
+  ],
+  "projectTemplates": [
+    {
+      "id": "app-ui",
+      "title": "App 界面",
+      "icon": "Widgets",
+      "description": "XML 布局 + Go 语言,宿主内直接运行,可打包成 APK",
+      "directory": "assets/template",
+      "fields": [
+        { "id": "appName", "title": "应用名称", "type": "text", "placeholder": "默认用项目名" },
+        { "id": "packageName", "title": "包名", "type": "text", "placeholder": "默认 com.gs.项目名" }
+      ],
+      "config": {
+        "app.app_name": "{{appName}}",
+        "app.package_name": "{{packageName}}"
+      }
+    }
+  ],
+  "projectKinds": [
+    {
+      "id": "app-ui",
+      "title": "App 界面",
+      "template": "app-ui",
+      "icon": "Widgets",
+      "actions": { "run": "run", "build": "build", "pack": "pack", "design": "design" }
+    }
+  ],
+  "toolchains": [
+    {
+      "id": "zig",
+      "name": "Zig",
+      "category": "development",
+      "description": "C 交叉编译器:so 打包时经 zig cc 面向 Android arm64",
+      "detect": { "command": ["zig", "version"], "outputPattern": "([0-9.]+)" },
+      "install": { "type": "apk", "packages": ["zig"] },
+      "uninstall": { "type": "apk", "packages": ["zig"] }
+    },
+    {
+      "id": "ndk-sysroot",
+      "name": "NDK Sysroot",
+      "category": "development",
+      "description": "Android arm64 C 头文件与链接桩:so 打包的 cgo 依赖",
+      "version": "r26",
+      "detect": { "file": "/home/gostudio/.ndk-sysroot/usr/include" },
+      "install": {
+        "type": "archive",
+        "asset": "assets/apkpack/ndk-sysroot.tar.gz",
+        "sha256": "44f353485eb1459c94e151263742bd97bdb77fb701c3442d6f8f90767f9b1965",
+        "target": "/home/gostudio/.ndk-sysroot"
+      },
+      "uninstall": { "type": "delete", "target": "/home/gostudio/.ndk-sysroot" }
+    }
+  ]
+}

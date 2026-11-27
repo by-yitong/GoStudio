@@ -34,3 +34,6 @@ _*/
 /.zcode/
 /.hallmark/
 /attachments/
+
+# 插件模块构建产物(含打出的插件 zip)
+plugins/app-ui/build/

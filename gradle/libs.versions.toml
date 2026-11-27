@@ -10,6 +10,12 @@ commonsCodec = "1.11"
 xz = "1.9"
 activityCompose = "1.11.0"
 kotlinxCoroutines = "1.7.3"
+material = "1.12.0"
+apksig = "8.5.2"
+drawerlayout = "1.2.0"
+junit = "4.13.2"
+truth = "1.4.5"
+json = "20240303"
 navigationCompose = "2.9.7"
 lifecycleRuntimeKtx = "2.9.2"
 materialIconsExtended = "1.7.5"
@@ -23,6 +29,7 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 
 [libraries]
 androidx-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 androidx-compose-runtime = { group = "androidx.compose.runtime", name = "runtime" }
 androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
@@ -44,3 +51,10 @@ androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecyc
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended", version.ref = "materialIconsExtended" }
 permissions-dispatcher-processor = { module = "com.github.permissions-dispatcher:permissionsdispatcher-processor", version.ref = "permissionsDispatcher" }
+com-google-android-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+androidx-drawerlayout = { group = "androidx.drawerlayout", name = "drawerlayout", version.ref = "drawerlayout" }
+androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityCompose" }
+com-android-tools-build-apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
+junit4 = { group = "junit", name = "junit", version.ref = "junit" }
+google-truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
+org-json = { group = "org.json", name = "json", version.ref = "json" }

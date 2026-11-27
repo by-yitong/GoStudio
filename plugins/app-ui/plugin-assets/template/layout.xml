@@ -1,0 +1,19 @@
+<LinearLayout orientation="vertical" gravity="center" padding="24dp">
+
+    <TextView
+        id="tv"
+        text="你好，GoStudio！"
+        textSize="24sp"
+        layout_marginBottom="24dp"/>
+
+    <EditText
+        id="input"
+        hint="输入你的名字"
+        layout_width="match_parent"/>
+
+    <Button
+        id="btn"
+        text="打招呼"
+        layout_marginTop="16dp"/>
+
+</LinearLayout>

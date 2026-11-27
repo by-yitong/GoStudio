@@ -31,5 +31,6 @@ include(
     ":modules:plugin-runtime",
     ":modules:toolchain-runtime",
     ":modules:terminal-view",
-    ":modules:terminal-emulator"
+    ":modules:terminal-emulator",
+    ":plugins:app-ui"
 )

@@ -1,0 +1,6 @@
+<LinearLayout orientation="vertical" background="#F21B1C1F" padding="14dp">
+
+    <TextView id="float_text" text="悬浮窗内容" textColor="#E6E6E6" textSize="14sp"/>
+    <Button id="float_btn" text="操作" layout_marginTop="10dp"/>
+
+</LinearLayout>
