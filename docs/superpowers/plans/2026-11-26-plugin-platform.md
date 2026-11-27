@@ -535,6 +535,7 @@
 8. 事件(UX 无关,设计 §7.4):在 `editor_activity` 对应位置调用 `editor_plugin_events`,内部经 `plugin_event_bus.publish` 发出;`files.changed` 用现有文件监听的防抖结果。编辑器打开项目时把 Task 3 新增的转交点 `editor_project_holder.current` 设为当前项目(`ProjectHandle(root, name, kind)`),关闭时清空;`project.opened` / `project.closed` 就在这两处发布。
 9. 编辑器里的菜单上下文:`project_kind` 来自当前项目的类型(Task 7 之前先传项目配置里的 `template`),`file` 是当前文件或被长按的文件。
 
+10. 内置贡献登记改成「合并」(任务 5 的实现者发现的问题):`extension_registry.add_builtin(owner, build)` 现在是把该 owner 的整桶贡献替换掉——任务 5 已经用 `add_builtin("builtin")` 登记了网页预览视图,本任务、Task 7、Task 8、Task 9 还会各自登记内置命令、模板、语言、工具链,后登记的会把先登记的冲掉。请把 `modules/plugin-runtime` 的 `add_builtin` 改成:同一个 owner 再登记时**合并**进已有的桶(同一种类里 id 相同的覆盖,其余追加),`remove_builtin(owner)` 行为不变;补用例(两次登记不同种类的贡献都在;同种类同 id 后者覆盖;`remove_builtin` 后再登记是干净的)。这是本任务对运行时模块允许的改动。
 **验收:**
 - `editor_action_dispatcher`:attach 后 run 能到达宿主;detach 后 run 不抛异常。
 - 工具状态文件:读写互不干扰;旧 `config.json` 的值能读出一次且不再写回 `config.json`。
