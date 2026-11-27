@@ -21,9 +21,6 @@ build/
 # 签名密钥（release 私钥放 local.properties 指向的本地路径，不入库）
 *.jks
 *.keystore
-# 例外：运行时给打包产物签名的公共密钥（PEM 格式，apk_packer.kt 使用），必须随仓库分发
-!app/src/main/assets/apkpack/pack.crt
-!app/src/main/assets/apkpack/pack.key
 
 # 备份 / 临时
 *.tar
@@ -37,3 +34,6 @@ _*/
 
 # 插件模块构建产物(含打出的插件 zip)
 plugins/app-ui/build/
+
+# App 构建期生成的内置插件资产(从插件 zip 拷贝)
+app/build/generated/

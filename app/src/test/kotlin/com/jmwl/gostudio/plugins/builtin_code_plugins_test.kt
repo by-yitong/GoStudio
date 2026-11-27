@@ -58,8 +58,23 @@ class builtin_code_plugins_test {
         assertThat(installed.manifest.version).isEqualTo("1.0.0")
         assertThat(plugin_manager.source_of(builtin_id)).isEqualTo(plugin_install_source.BUILTIN)
         assertThat(plugin_manager.released_record_of(builtin_id))
-            .isEqualTo(plugin_released_record("1.0.0", 999_999))
+            .isEqualTo(record_of(builtin_id, "1.0.0", 999_999))
         assertThat(plugin_manager.enabled_code_plugins().map { it.id }).containsExactly(builtin_id)
+    }
+
+    @Test
+    fun `带 zip 后缀的资产文件名能正常释放`() {
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf("$builtin_id.zip" to { ByteArrayInputStream(release_zip(builtin_id, "1.0.0")) })
+        )
+
+        val installed = plugin_manager.all().single()
+        assertThat(installed.id).isEqualTo(builtin_id)
+        assertThat(installed.enabled).isTrue()
+        assertThat(installed.manifest.version).isEqualTo("1.0.0")
+        assertThat(plugin_manager.released_record_of(builtin_id))
+            .isEqualTo(record_of(builtin_id, "1.0.0", 999_999))
     }
 
     @Test
@@ -107,6 +122,25 @@ class builtin_code_plugins_test {
     }
 
     @Test
+    fun `同版本同摘要同宿主版本启动时不再重复安装`() {
+        release(builtin_id, "1.0.0")
+        val sentinel = File(File(plugins_dir, builtin_id), "sentinel.txt")
+        sentinel.writeText("keep")
+        val generation_before = plugin_manager.generation
+        var opens = 0
+
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf(builtin_id to { opens += 1; ByteArrayInputStream(release_zip(builtin_id, "1.0.0")) })
+        )
+
+        assertThat(opens).isEqualTo(1)
+        assertThat(sentinel.isFile).isTrue()
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("1.0.0")
+        assertThat(plugin_manager.generation).isEqualTo(generation_before)
+    }
+
+    @Test
     fun `版本升高后覆盖安装且数据目录保留`() {
         release(builtin_id, "1.0.0")
         val data_file = File(File(data_dir, builtin_id), "storage.json")
@@ -120,7 +154,49 @@ class builtin_code_plugins_test {
         assertThat(data_file.isFile).isTrue()
         assertThat(plugin_manager.all().single().enabled).isTrue()
         assertThat(plugin_manager.released_record_of(builtin_id))
-            .isEqualTo(plugin_released_record("2.0.0", 1_000_000))
+            .isEqualTo(record_of(builtin_id, "2.0.0", 1_000_000))
+    }
+
+    @Test
+    fun `内置版本低于已安装版本时不覆盖`() {
+        release(builtin_id, "2.0.0")
+        val sentinel = File(File(plugins_dir, builtin_id), "sentinel.txt")
+        sentinel.writeText("keep")
+        val record_before = plugin_manager.released_record_of(builtin_id)
+
+        release(builtin_id, "1.0.0")
+
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("2.0.0")
+        assertThat(sentinel.isFile).isTrue()
+        assertThat(plugin_manager.released_record_of(builtin_id)).isEqualTo(record_before)
+    }
+
+    @Test
+    fun `版本不变但 zip 内容变了时重新释放`() {
+        release(builtin_id, "1.0.0")
+        val sentinel = File(File(plugins_dir, builtin_id), "sentinel.txt")
+        sentinel.writeText("keep")
+
+        val changed = release_zip(builtin_id, "1.0.0", code_bytes = listOf(9, 9, 9))
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf(builtin_id to { ByteArrayInputStream(changed) })
+        )
+
+        assertThat(sentinel.isFile).isFalse()
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("1.0.0")
+        assertThat(plugin_manager.released_record_of(builtin_id)?.digest)
+            .isEqualTo(builtin_code_plugins.zip_digest(changed))
+    }
+
+    @Test
+    fun `zip 损坏时跳过且不安装`() {
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf(builtin_id to { ByteArrayInputStream("这不是一个 zip".toByteArray()) })
+        )
+        assertThat(plugin_manager.all()).isEmpty()
+        assertThat(plugin_manager.released_record_of(builtin_id)).isNull()
     }
 
     @Test
@@ -133,20 +209,6 @@ class builtin_code_plugins_test {
         release(builtin_id, "2.0.0")
 
         assertThat(plugin_manager.all().single().enabled).isTrue()
-    }
-
-    @Test
-    fun `同版本同 App 启动不读 zip`() {
-        release(builtin_id, "1.0.0")
-        var opens = 0
-
-        builtin_code_plugins.release_from(
-            ContextWrapper(null),
-            listOf(builtin_id to { opens += 1; ByteArrayInputStream(release_zip(builtin_id, "1.0.0")) })
-        )
-
-        assertThat(opens).isEqualTo(0)
-        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("1.0.0")
     }
 
     @Test
@@ -164,6 +226,15 @@ class builtin_code_plugins_test {
         assertThat(plugin_manager.all()).isEmpty()
     }
 
+    @Test
+    fun `版本比较按点分数字逐段比较`() {
+        assertThat(builtin_code_plugins.compare_versions("1.0.0", "1.0.0")).isEqualTo(0)
+        assertThat(builtin_code_plugins.compare_versions("2.0.0", "1.9.9")).isGreaterThan(0)
+        assertThat(builtin_code_plugins.compare_versions("1.0.10", "1.0.9")).isGreaterThan(0)
+        assertThat(builtin_code_plugins.compare_versions("1.0", "1.0.0")).isEqualTo(0)
+        assertThat(builtin_code_plugins.compare_versions("1.0.a", "1.0.2")).isGreaterThan(0)
+    }
+
     private fun release(id: String, version: String) {
         builtin_code_plugins.release_from(
             ContextWrapper(null),
@@ -171,17 +242,20 @@ class builtin_code_plugins_test {
         )
     }
 
-    private fun release_zip(id: String, version: String): ByteArray {
+    private fun record_of(id: String, version: String, host_version: Int): plugin_released_record =
+        plugin_released_record(version, host_version, builtin_code_plugins.zip_digest(release_zip(id, version)))
+
+    private fun release_zip(id: String, version: String, code_bytes: List<Byte> = listOf(1, 2, 3, 4)): ByteArray {
         val manifest = "{\"id\":\"$id\",\"name\":\"内置界面\",\"version\":\"$version\",\"category\":\"builtin\"," +
             "\"api\":${PluginApi.LEVEL},\"entry\":\"com.gostudio.builtin.ui.Plugin\"," +
             "\"commands\":[{\"id\":\"pack\",\"title\":\"打包\",\"icon\":\"Build\"}]}"
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
-            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.putNextEntry(ZipEntry("manifest.json").apply { time = 0 })
             zip.write(manifest.toByteArray())
             zip.closeEntry()
-            zip.putNextEntry(ZipEntry("code.jar"))
-            zip.write(dex_jar_bytes())
+            zip.putNextEntry(ZipEntry("code.jar").apply { time = 0 })
+            zip.write(dex_jar_bytes(code_bytes))
             zip.closeEntry()
         }
         return bytes.toByteArray()

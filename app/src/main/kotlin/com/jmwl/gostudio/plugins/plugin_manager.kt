@@ -340,9 +340,9 @@ object plugin_manager {
     fun released_record_of(id: String): plugin_released_record? =
         synchronized(mutation_lock) { released_records[id] }
 
-    fun set_released_record(id: String, version: String, app_version_code: Int) {
+    fun set_released_record(id: String, version: String, app_version_code: Int, digest: String = "") {
         synchronized(mutation_lock) {
-            released_records[id] = plugin_released_record(version, app_version_code)
+            released_records[id] = plugin_released_record(version, app_version_code, digest)
         }
         save_state()
     }
@@ -593,7 +593,8 @@ object plugin_manager {
                 (value["released"] as? Map<*, *>)?.let { released ->
                     val version = released["version"] as? String ?: return@let
                     val app_code = (released["app_code"] as? Number)?.toInt() ?: return@let
-                    released_records[id] = plugin_released_record(version, app_code)
+                    val digest = released["digest"] as? String ?: ""
+                    released_records[id] = plugin_released_record(version, app_code, digest)
                 }
             }
         }
@@ -637,6 +638,7 @@ object plugin_manager {
                         JSONObject()
                             .put("version", record.version)
                             .put("app_code", record.app_version_code)
+                            .put("digest", record.digest)
                     )
                 }
                 root.put(id, entry)

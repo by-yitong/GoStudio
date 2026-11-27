@@ -7,9 +7,42 @@ plugins {
     kotlin("kapt")
 }
 
+val prepareBuiltinPluginAssets = tasks.register("prepareBuiltinPluginAssets") {
+    dependsOn(":plugins:app-ui:buildPluginZip")
+    val outputDir = layout.buildDirectory.dir("generated/pluginsAssets/plugins-code")
+    doLast {
+        val dist = rootProject.projectDir.resolve("plugins/app-ui/build/plugin-dist")
+        val zip = dist.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("com.gostudio.appui-") && it.name.endsWith(".zip") }
+            ?.maxByOrNull { it.name }
+            ?: throw GradleException("找不到插件包:先构建 :plugins:app-ui:buildPluginZip(${dist.absolutePath})")
+        val target = outputDir.get().asFile
+        target.deleteRecursively()
+        target.mkdirs()
+        zip.copyTo(File(target, "com.gostudio.appui.zip"), overwrite = true)
+    }
+}
+
+afterEvaluate {
+    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+        dependsOn(prepareBuiltinPluginAssets)
+    }
+}
+
 android {
     namespace = "com.jmwl.gostudio"
     compileSdk = 36
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/pluginsAssets"))
+        }
+    }
+
+    androidResources {
+        noCompress += "zip"
+    }
+
 
     defaultConfig {
         applicationId = "com.jmwl.gostudio"
