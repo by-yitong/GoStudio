@@ -1,0 +1,11 @@
+// 这是 Demo 语言(demo-everything 插件声明)的示例文件。
+// 行注释用 //,块注释用 /* ... */,在编辑器里试试「切换注释」。
+
+/* 块注释:
+   关键词、字符串、数字各有自己的颜色 */
+
+greeting = "{{greeting}}"
+
+print greeting
+print "作者:{{author}}"
+print 2026

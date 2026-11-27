@@ -153,12 +153,12 @@
 | `description` | 字符串 | 否 | 一句话描述 |
 | `fields` | 数组 | 否 | 创建时让用户填的表单,结构同上面「表单字段」 |
 | `directory` | 字符串 | 否 | 模板文件目录,插件目录下的相对路径。创建项目时整个目录拷贝到新项目根 |
-| `config` | 对象 | 否 | 创建项目时写进项目配置的键值;键是点路径(如 `app.app_name`),值支持占位符 |
+| `config` | 对象 | 否 | 创建项目时写进项目配置的键值;键是点路径(如 `app.app_name`),值支持占位符。**当前宿主只把 `app.*` 这几个键写进项目配置文件**(`app.app_name` / `app.package_name` / `app.version_name` / `app.version_code` / `app.icon_path`),其他键暂为预留、不会写入 |
 | `afterCreate` | 字符串数组 | 否 | 项目创建后,在项目根目录依次执行的容器内 shell 命令(环境包含已安装的全部工具链)。执行期间显示进度;失败时项目保留、提示原因 |
 
 **占位符**:模板目录里的文件名和文本文件内容会被替换——`{{projectName}}` 换成项目名,`{{<字段id>}}` 换成用户填的值。
 
-注意:`config` 写进去的插件专属配置(如 `app` 段)没有编辑界面;要让用户以后能改,做成 `configuration` 里 `scope = "project"` 的设置项。
+注意:`config` 写进项目配置的值没有设置界面;要让用户以后能改,做成 `configuration` 里 `scope = "project"` 的设置项。
 
 ## projectKinds(项目类型)
 

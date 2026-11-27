@@ -1,0 +1,43 @@
+{
+  "name": "Demo",
+  "scopeName": "source.demo",
+  "fileTypes": ["demo"],
+  "patterns": [
+    {
+      "comment": "行注释",
+      "name": "comment.line.double-slash.demo",
+      "match": "//.*$"
+    },
+    {
+      "comment": "块注释",
+      "name": "comment.block.demo",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "comment": "字符串",
+      "name": "string.quoted.double.demo",
+      "begin": "\"",
+      "end": "\""
+    },
+    {
+      "comment": "数字",
+      "name": "constant.numeric.demo",
+      "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+    },
+    {
+      "comment": "关键词",
+      "name": "keyword.control.demo",
+      "match": "\\b(print|greeting|let|if|else|while)\\b"
+    },
+    {
+      "comment": "占位符(演示嵌套作用域)",
+      "name": "meta.placeholder.demo",
+      "match": "\\{\\{[A-Za-z0-9_]+}}",
+      "captures": {
+        "0": { "name": "entity.name.tag.demo" }
+      }
+    }
+  ],
+  "uuid": "6b7f6c1e-3e14-4a5a-9a5d-1e2d3c4b5a69"
+}

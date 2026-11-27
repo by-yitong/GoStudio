@@ -30,7 +30,7 @@ if (icon != null) {
 
 名字不在图标集里时返回 `null`,代码里自己兜底。
 
-## 宿主图标集全部名字(共 84 个)
+## 宿主图标集全部名字(共 87 个)
 
 | 名字 | 含义 | 名字 | 含义 |
 |---|---|---|---|
@@ -64,18 +64,20 @@ if (icon != null) {
 | `Pause` | 暂停 | `PlayArrow` | 运行(播放) |
 | `PushPin` | 图钉 | `Redo` | 重做 |
 | `Refresh` | 刷新 | `RemoveRedEye` | 预览(眼睛) |
-| `Save` | 保存 | `Schedule` | 时钟 |
-| `Search` | 搜索 | `SelectAll` | 全选 |
-| `Send` | 发送 | `Settings` | 设置(齿轮) |
-| `Share` | 分享 | `Sort` | 排序 |
+| `Rocket` | 火箭(发布) | `Save` | 保存 |
+| `Schedule` | 时钟 | `Search` | 搜索 |
+| `SelectAll` | 全选 | `Send` | 发送 |
+| `Settings` | 设置(齿轮) | `Share` | 分享 |
+| `Smartphone` | 手机(移动设备) | `Sort` | 排序 |
 | `Star` | 星标 | `Stop` | 停止(方块) |
 | `Storage` | 存储(数据库) | `Sync` | 同步 |
-| `Terminal` | 终端 | `TextFields` | 文本输入 |
-| `TouchApp` | 点按 | `Translate` | 翻译 |
-| `Tune` | 调节(滑块) | `Undo` | 撤销 |
-| `Upload` | 上传 | `ViewList` | 视图列表 |
-| `Visibility` | 显示(眼睛) | `VisibilityOff` | 隐藏(闭眼) |
-| `Warning` | 警告 | `Widgets` | 小部件 |
+| `TableChart` | 表格(数据表) | `Terminal` | 终端 |
+| `TextFields` | 文本输入 | `TouchApp` | 点按 |
+| `Translate` | 翻译 | `Tune` | 调节(滑块) |
+| `Undo` | 撤销 | `Upload` | 上传 |
+| `ViewList` | 视图列表 | `Visibility` | 显示(眼睛) |
+| `VisibilityOff` | 隐藏(闭眼) | `Warning` | 警告 |
+| `Widgets` | 小部件 |  |  |
 
 全部名字以宿主源码 `app/src/main/kotlin/com/jmwl/gostudio/plugins/host/host_icon_registry.kt` 的 `names` 集合为准;新版本宿主增加了图标会同步更新这里。
 

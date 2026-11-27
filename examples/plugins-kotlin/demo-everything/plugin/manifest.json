@@ -1,0 +1,167 @@
+{
+  "id": "com.gostudio.demo.everything",
+  "name": "示例",
+  "version": "1.0.0",
+  "description": "官方示例插件(demo-everything):一个插件覆盖全部插槽,并自带真机验收钩子",
+  "author": "GoStudio",
+  "api": 1,
+  "entry": "com.gostudio.demo.everything.DemoEverythingPlugin",
+  "loadAtStartup": false,
+  "activationEvents": [
+    "app.started",
+    "project.opened",
+    "project.closed",
+    "file.saved",
+    "files.changed",
+    "editor.file.opened",
+    "editor.file.closed"
+  ],
+  "permissions": ["processes", "files", "ui", "clipboard", "floatingWindow"],
+  "commands": [
+    { "id": "hello", "title": "演示:打招呼", "icon": "Info" },
+    { "id": "open-fullscreen", "title": "演示:全屏页", "icon": "Fullscreen" },
+    { "id": "file-info", "title": "演示:文件信息", "icon": "Folder" },
+    { "id": "run", "title": "运行", "icon": "PlayArrow" },
+    { "id": "preview", "title": "预览", "icon": "RemoveRedEye" },
+    { "id": "open-events", "title": "演示:事件记录", "icon": "History" },
+    { "id": "open-settings-page", "title": "演示:设置页", "icon": "Settings" },
+    { "id": "fail-next-load", "title": "演示:下次加载时故意失败", "icon": "Warning" },
+    { "id": "throw-command", "title": "演示:命令里抛错", "icon": "BugReport" },
+    { "id": "long-output", "title": "演示:超长输出 400 行", "icon": "List" },
+    { "id": "stream-output", "title": "演示:持续输出 30 秒", "icon": "Send" },
+    { "id": "bg-start", "title": "演示:启动后台进程", "icon": "PlayArrow" },
+    { "id": "bg-stop", "title": "演示:停止后台进程", "icon": "Stop" },
+    { "id": "bg-list", "title": "演示:列出我的进程", "icon": "ViewList" }
+  ],
+  "menus": [
+    { "location": "editor.more", "command": "hello", "when": { "projectKind": "demo-everything" } },
+    { "location": "editor.toolbar", "command": "open-fullscreen", "when": { "fileExtensions": [".demo"] } },
+    { "location": "fileTree.context", "command": "file-info", "when": { "fileNames": ["demo.config.json"] } },
+    { "location": "project.actions", "command": "preview", "when": { "projectKind": "demo-everything" } },
+    { "location": "tools.page", "command": "open-events" },
+    { "location": "settings.main", "command": "open-settings-page" },
+    { "location": "editor.more", "command": "fail-next-load" },
+    { "location": "editor.more", "command": "throw-command" },
+    { "location": "editor.more", "command": "long-output" },
+    { "location": "editor.more", "command": "stream-output" },
+    { "location": "editor.more", "command": "bg-start" },
+    { "location": "editor.more", "command": "bg-stop" },
+    { "location": "editor.more", "command": "bg-list" }
+  ],
+  "views": [
+    { "id": "hello-sheet", "title": "示例:弹层", "icon": "Widgets", "container": "sheet" },
+    { "id": "main-page", "title": "示例主页", "icon": "Dashboard", "container": "page" },
+    { "id": "fullscreen-page", "title": "示例:全屏", "icon": "Fullscreen", "container": "screen" },
+    { "id": "demo-panel", "title": "示例面板", "icon": "Widgets", "container": "editor.panel" },
+    { "id": "demo-output", "title": "示例输出", "icon": "ViewList", "container": "editor.output" },
+    { "id": "events", "title": "事件记录", "icon": "History", "container": "page" },
+    { "id": "settings-view", "title": "示例设置页", "icon": "Settings", "container": "page" }
+  ],
+  "tools": [
+    {
+      "id": "echo-options",
+      "name": "演示:选项回显",
+      "icon": "Tune",
+      "description": "把输入内容和表单选项原样显示出来,验证工具表单(text / select / boolean)",
+      "timeoutMs": 30000,
+      "fields": [
+        { "id": "nickname", "title": "昵称", "type": "text", "required": true, "pattern": "^[a-zA-Z0-9_-]{1,12}$", "placeholder": "1-12 位字母、数字、下划线或连字符" },
+        { "id": "framework", "title": "框架", "type": "select", "default": "react", "options": [
+          { "value": "react", "label": "React" },
+          { "value": "vue", "label": "Vue" },
+          { "value": "svelte", "label": "Svelte" },
+          { "value": "solid", "label": "Solid" },
+          { "value": "angular", "label": "Angular" },
+          { "value": "preact", "label": "Preact" },
+          { "value": "qwik", "label": "Qwik" },
+          { "value": "astro", "label": "Astro" }
+        ] },
+        { "id": "verbose", "title": "详细模式", "type": "boolean", "default": false }
+      ]
+    }
+  ],
+  "projectTemplates": [
+    {
+      "id": "demo-app",
+      "title": "示例 Demo 项目",
+      "icon": "Widgets",
+      "description": "官方示例模板:纯文本小项目,不依赖 Go,演示字段、占位符与 afterCreate",
+      "directory": "assets/demo-template",
+      "fields": [
+        { "id": "author", "title": "作者名", "type": "text", "required": true, "placeholder": "会写进生成的文件里" },
+        { "id": "greeting", "title": "问候语", "type": "text", "default": "你好" }
+      ],
+      "config": {
+        "app.app_name": "{{projectName}}",
+        "demo.author": "{{author}}"
+      },
+      "afterCreate": ["echo after-create-ok > after-create.txt"]
+    }
+  ],
+  "projectKinds": [
+    {
+      "id": "demo-everything",
+      "title": "示例项目",
+      "template": "demo-app",
+      "icon": "Widgets",
+      "markers": ["demo.config.json"],
+      "actions": { "run": "run", "preview": "preview" }
+    }
+  ],
+  "languages": [
+    {
+      "id": "demo",
+      "name": "Demo",
+      "extensions": [".demo"],
+      "fileNames": ["Demofile"],
+      "grammar": "assets/demo-language/demo.tmLanguage.json",
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"]
+    }
+  ],
+  "toolchains": [
+    {
+      "id": "demo-kit",
+      "name": "Demo 工具链",
+      "category": "development",
+      "description": "示例工具链:在容器内装一个 demo-kit 命令,打印版本号",
+      "path": ["/home/gostudio/.demo-kit/bin"],
+      "env": { "DEMO_KIT_HOME": "/home/gostudio/.demo-kit" },
+      "detect": { "command": ["/home/gostudio/.demo-kit/bin/demo-kit", "--version"], "outputPattern": "([0-9.]+)" },
+      "install": {
+        "type": "script",
+        "command": "mkdir -p /home/gostudio/.demo-kit/bin && printf '#!/bin/sh\\necho demo-kit version 1.0.0\\n' > /home/gostudio/.demo-kit/bin/demo-kit && chmod +x /home/gostudio/.demo-kit/bin/demo-kit"
+      },
+      "uninstall": { "type": "delete", "target": "/home/gostudio/.demo-kit" }
+    }
+  ],
+  "configuration": [
+    {
+      "key": "failNextLoad",
+      "title": "下次加载时故意失败",
+      "description": "验收钩子:打开后,插件下次加载会在 onLoad 里抛异常(自动停用);标志只读一次,读后自动关闭",
+      "type": "boolean",
+      "default": false,
+      "scope": "plugin"
+    },
+    {
+      "key": "editorGreeting",
+      "title": "编辑器问候语",
+      "description": "scope = editor 的设置项,显示在「编辑器设置」页的插件分组",
+      "type": "string",
+      "default": "hello from demo",
+      "scope": "editor"
+    },
+    {
+      "key": "projectToken",
+      "title": "项目令牌",
+      "description": "scope = project 的设置项,按项目保存在项目目录内",
+      "type": "string",
+      "default": "",
+      "scope": "project"
+    }
+  ],
+  "settingsPages": [
+    { "id": "settings", "title": "示例设置", "view": "settings-view" }
+  ]
+}

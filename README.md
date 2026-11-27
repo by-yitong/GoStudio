@@ -81,7 +81,7 @@ GoStudio 的插件分两类：
 
 插件默认启用，可随时禁用或卸载。
 
-插件开发文档（Kotlin 插件接口、清单格式、示例）见 [`docs/plugins/`](docs/plugins/)；数据包插件示例见 `examples/plugins/`，Kotlin 插件模板与官方示例见 `examples/plugins-kotlin/`。
+Kotlin 插件开发：[`docs/plugins/README.md`](docs/plugins/README.md) 是文档总入口（快速开始、清单字段参考、各扩展区域写法、服务参考、线程与出错规则、兼容性、发布流程、真机验收清单）；工程起点是模板 [`examples/plugins-kotlin/template/`](examples/plugins-kotlin/template/)，覆盖全部插槽的官方示例是 [`examples/plugins-kotlin/demo-everything/`](examples/plugins-kotlin/demo-everything/)；数据包插件示例见 `examples/plugins/`。
 
 ```bash
 cd examples/plugins/com.example.go-skills

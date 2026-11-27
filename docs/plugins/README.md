@@ -47,6 +47,8 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 
 所有可调用的服务(执行命令、界面、存储、剪贴板……)见 [services.md](services.md);`manifest.json` 每个字段见 [manifest.md](manifest.md)。
 
+想看「全部插槽都用上」长什么样,直接读官方示例插件 `examples/plugins-kotlin/demo-everything/`(它的 [README](../../examples/plugins-kotlin/demo-everything/README.md) 有一张「插槽 → 清单字段 → 实现文件」对照表)。
+
 ## 快速开始
 
 前置条件:
