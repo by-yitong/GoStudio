@@ -194,6 +194,85 @@ class extension_registry_test {
         assertThat(registry.commands.value.map { it.id }).containsExactly("go.build", "go.test").inOrder()
     }
 
+    @Test
+    fun `同 owner 两次登记同一菜单只保留一项`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+            menu("editor.more", "go.build")
+        }
+        registry.add_builtin("builtin") {
+            command("go.test", "测试", "BugReport") { }
+            menu("editor.more", "go.test")
+            menu("editor.more", "go.build")
+        }
+
+        assertThat(menu_command_ids(registry, "editor.more", menu_context()))
+            .containsExactly("go.build", "go.test")
+    }
+
+    @Test
+    fun `工具链按 id 去重先登记的为准`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            toolchain("node", "Node.js", "development", "内置", null, detect = { null })
+        }
+        registry.publish(
+            publication("com.example.demo", "示例插件", toolchains = listOf(
+                toolchain_def("node", "com.example.demo", "Node(插件)", "development", "", null,
+                    emptyList(), emptyMap(), emptyList(), detect = { null }, install = null, uninstall = null,
+                    install_recipe = null, uninstall_recipe = null)
+            ))
+        )
+
+        val toolchains = registry.toolchains.value.filter { it.id == "node" }
+
+        assertThat(toolchains).hasSize(1)
+        assertThat(toolchains.single().owner).isEqualTo("builtin")
+    }
+
+    @Test
+    fun `菜单可见条件在每次查询时求值`() {
+        val registry = extension_registry()
+        val visible = java.util.concurrent.atomic.AtomicBoolean(true)
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+            menu("editor.more", "go.build", visible = { visible.get() })
+        }
+
+        assertThat(menu_command_ids(registry, "editor.more", menu_context())).containsExactly("go.build")
+
+        visible.set(false)
+        assertThat(menu_command_ids(registry, "editor.more", menu_context())).isEmpty()
+
+        visible.set(true)
+        assertThat(menu_command_ids(registry, "editor.more", menu_context())).containsExactly("go.build")
+    }
+
+    @Test
+    fun `清单登记的菜单默认可见`() {
+        val registry = extension_registry()
+        registry.publish(
+            publication("com.example.demo", "示例插件", commands = listOf(command("com.example.demo", "hi")),
+                menus = listOf(registered_menu("editor.more", "hi", null, emptyList(), emptyList())))
+        )
+
+        assertThat(registry.menu("editor.more", menu_context()).map { it.id }).containsExactly("hi")
+    }
+
+    @Test
+    fun `hidden 模板字段被带上`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            project_template("go-hidden", "隐藏模板", "Go", "描述", hidden = true) { _, _ -> }
+            project_template("go-shown", "显示模板", "Go", "描述") { _, _ -> }
+        }
+
+        val templates = registry.project_templates.value.associateBy { it.id }
+        assertThat(templates.getValue("go-hidden").hidden).isTrue()
+        assertThat(templates.getValue("go-shown").hidden).isFalse()
+    }
+
     private fun registry_with_menus(): extension_registry {
         val registry = extension_registry()
         registry.add_builtin("builtin") {
@@ -215,9 +294,17 @@ class extension_registry_test {
 
     private fun command(owner: String, id: String): command_def = command_def(owner, id, "标题", "Icon")
 
-    private fun publication(owner: String, name: String, commands: List<command_def> = emptyList()): registry_publication {
+    private fun publication(
+        owner: String,
+        name: String,
+        commands: List<command_def> = emptyList(),
+        menus: List<registered_menu> = emptyList(),
+        toolchains: List<toolchain_def> = emptyList(),
+    ): registry_publication {
         val publication = registry_publication(owner, name)
         publication.commands += commands
+        publication.menus += menus
+        publication.toolchains += toolchains
         return publication
     }
 }

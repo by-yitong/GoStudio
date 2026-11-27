@@ -8,11 +8,16 @@ import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.PluginEvent
 import com.jmwl.gostudio.pluginapi.UiScope
 import java.io.File
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -54,9 +59,11 @@ data class plugin_state(
     val status: plugin_status, val error: String?, val error_at: Long?
 )
 
+private class captured_plugin(val instance: GostudioPlugin?, val dispatcher: ExecutorCoroutineDispatcher?, val plugin_thread: Thread?)
+
 private class plugin_entry(
     val id: String,
-    val name: String,
+    var name: String,
     var version: String,
     var source: plugin_source,
     var manifest: plugin_manifest_v2,
@@ -69,6 +76,8 @@ private class plugin_entry(
     var instance: GostudioPlugin? = null
     var plugin_scope: CoroutineScope? = null
     var dispatcher: ExecutorCoroutineDispatcher? = null
+    var plugin_thread: Thread? = null
+    var on_load_started = false
     val command_impls = HashMap<String, suspend (CommandArgs) -> Unit>()
     val view_impls = HashMap<String, @Composable (UiScope) -> Unit>()
     val tool_impls = HashMap<String, suspend (String, Map<String, String>) -> String>()
@@ -88,13 +97,21 @@ class plugin_runtime(
     internal var on_load_timeout_millis: Long = ON_LOAD_TIMEOUT_MILLIS
     internal var dispatch_timeout_millis: Long = EVENT_TIMEOUT_MILLIS
     internal var unload_timeout_millis: Long = UNLOAD_TIMEOUT_MILLIS
+    internal var sync_pause_hook: (() -> Unit)? = null
 
     private val lock = Any()
+    private val sync_lock = Any()
     private val entries = LinkedHashMap<String, plugin_entry>()
     private val _states = MutableStateFlow<List<plugin_state>>(emptyList())
     val states: StateFlow<List<plugin_state>> get() = _states
 
     fun sync(sources: List<plugin_source>) {
+        synchronized(sync_lock) {
+            sync_locked(sources)
+        }
+    }
+
+    private fun sync_locked(sources: List<plugin_source>) {
         val removed = mutableListOf<plugin_entry>()
         synchronized(lock) {
             val incoming_ids = sources.map { it.id }.toSet()
@@ -122,12 +139,17 @@ class plugin_runtime(
                 parse_failures += source to "清单解析失败:${error_message(error)}"
                 continue
             }
+            if (manifest.id != source.id) {
+                sync_invalid(source, placeholder_manifest(source), "清单 id「${manifest.id}」与插件 id「${source.id}」不一致")
+                continue
+            }
             parsed[source.id] = source to manifest
             all_template_ids += manifest.project_templates.map { it.id }
         }
         for ((source, reason) in parse_failures) {
             sync_invalid(source, placeholder_manifest(source), reason)
         }
+        sync_pause_hook?.invoke()
         for ((source, manifest) in parsed.values) {
             if (manifest.api != null && manifest.api > PluginApi.LEVEL) {
                 sync_incompatible(source, manifest, synchronized(lock) { entries[source.id] })
@@ -161,7 +183,7 @@ class plugin_runtime(
             }
             val source_snapshot = synchronized(lock) { entry.source }
             val loaded = try {
-                load_plugin(entry)
+                load_plugin(entry, source_snapshot)
             } catch (cancellation: CancellationException) {
                 discard_loaded(entry)
                 throw cancellation
@@ -207,9 +229,14 @@ class plugin_runtime(
         } catch (error: Throwable) {
             return Result.failure(error)
         }
-        val (handler, plugin_scope_snapshot, declared) = synchronized(lock) {
-            Triple(entry.command_impls[id], entry.plugin_scope, entry.manifest.commands.any { it.id == id })
+        val handler_snapshot = synchronized(lock) {
+            if (!entry_usable_locked(owner, entry)) null
+            else Triple(entry.command_impls[id], entry.plugin_scope, entry.manifest.commands.any { it.id == id })
         }
+        if (handler_snapshot == null) {
+            return Result.failure(IllegalStateException("插件 ${entry.name} 不可用"))
+        }
+        val (handler, plugin_scope_snapshot, declared) = handler_snapshot
         if (handler == null) {
             if (declared) {
                 mark_broken(entry, "命令「$id」在清单里声明了但没有实现", run_on_unload = true)
@@ -241,9 +268,14 @@ class plugin_runtime(
         } catch (error: Throwable) {
             return Result.failure(error)
         }
-        val (handler, plugin_scope_snapshot, declared) = synchronized(lock) {
-            Triple(entry.tool_impls[id], entry.plugin_scope, entry.manifest.tools.any { it.id == id })
+        val handler_snapshot = synchronized(lock) {
+            if (!entry_usable_locked(owner, entry)) null
+            else Triple(entry.tool_impls[id], entry.plugin_scope, entry.manifest.tools.any { it.id == id })
         }
+        if (handler_snapshot == null) {
+            return Result.failure(IllegalStateException("插件 ${entry.name} 不可用"))
+        }
+        val (handler, plugin_scope_snapshot, declared) = handler_snapshot
         if (handler == null) {
             if (declared) {
                 mark_broken(entry, "工具「$id」在清单里声明了但没有实现", run_on_unload = true)
@@ -271,10 +303,14 @@ class plugin_runtime(
             return null
         }
         val (content, declared) = synchronized(lock) {
-            entry.view_impls[id] to entry.manifest.views.any { it.id == id }
+            if (!entry_usable_locked(owner, entry)) null to false
+            else entry.view_impls[id] to entry.manifest.views.any { it.id == id }
         }
-        if (content == null && declared) {
-            mark_broken(entry, "视图「$id」在清单里声明了但没有实现", run_on_unload = true)
+        if (content == null) {
+            if (declared) {
+                mark_broken(entry, "视图「$id」在清单里声明了但没有实现", run_on_unload = true)
+            }
+            return null
         }
         return content
     }
@@ -327,9 +363,9 @@ class plugin_runtime(
 
     suspend fun unload(plugin_id: String) {
         val entry = synchronized(lock) { entries[plugin_id] } ?: return
-        val (instance, dispatcher) = capture_and_clear(entry)
+        val captured = capture_and_clear(entry)
         synchronized(lock) {
-            if (entry.status != plugin_status.BROKEN) {
+            if (entry.status != plugin_status.BROKEN && entry.status != plugin_status.INCOMPATIBLE) {
                 entry.status = plugin_status.DISABLED
                 entry.error = null
                 entry.error_at = null
@@ -337,7 +373,7 @@ class plugin_runtime(
             refresh_states_locked()
         }
         registry.remove(entry.id)
-        takedown_captured(entry.id, entry.name, instance, dispatcher)
+        takedown_captured(entry.id, entry.name, captured)
     }
 
     fun on_uncaught(error: Throwable): String? {
@@ -345,27 +381,47 @@ class plugin_runtime(
             entries.values.mapNotNull { entry -> entry.loaded?.class_loader?.let { it to entry.id } }
         }
         if (loaders.isEmpty()) return null
-        var cause: Throwable? = error
-        val visited = HashSet<Throwable>()
-        while (cause != null && visited.add(cause)) {
-            for (frame in cause.stackTrace) {
-                for ((loader, plugin_id) in loaders) {
-                    val resolved = try {
-                        Class.forName(frame.className, false, loader)
-                    } catch (not_found: Throwable) {
-                        null
-                    } ?: continue
-                    if (resolved.classLoader === loader) {
+        val chain = linked_chain_of(error)
+        for (require_unique_owner in booleanArrayOf(true, false)) {
+            for (throwable in chain) {
+                for (frame in throwable.stackTrace) {
+                    val owners = frame_owners_of(frame, loaders)
+                    if (owners.size == 1 || (owners.isNotEmpty() && !require_unique_owner)) {
+                        val plugin_id = owners.first()
                         val entry = synchronized(lock) { entries[plugin_id] }
                         if (entry != null) mark_broken(entry, "未捕获异常:${error_message(error)}", run_on_unload = true)
                         return plugin_id
                     }
                 }
             }
-            cause = cause.cause
         }
         return null
     }
+
+    private fun linked_chain_of(error: Throwable): List<Throwable> {
+        val chain = mutableListOf<Throwable>()
+        val visited = HashSet<Throwable>()
+        val queue = ArrayDeque<Throwable>()
+        queue.addLast(error)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (!visited.add(current)) continue
+            chain.add(current)
+            current.cause?.let { queue.addLast(it) }
+            for (suppressed in current.suppressed) queue.addLast(suppressed)
+        }
+        return chain
+    }
+
+    private fun frame_owners_of(frame: StackTraceElement, loaders: List<Pair<ClassLoader, String>>): List<String> =
+        loaders.mapNotNull { (loader, plugin_id) ->
+            val resolved = try {
+                Class.forName(frame.className, false, loader)
+            } catch (not_found: Throwable) {
+                null
+            } ?: return@mapNotNull null
+            if (resolved.classLoader === loader) plugin_id else null
+        }
 
     fun is_loaded(plugin_id: String): Boolean = synchronized(lock) { entries[plugin_id]?.loaded != null }
 
@@ -437,11 +493,11 @@ class plugin_runtime(
     }
 
     private fun sync_changed(source: plugin_source, manifest: plugin_manifest_v2, entry: plugin_entry) {
-        val (instance, dispatcher) = capture_and_clear(entry)
+        val captured = capture_and_clear(entry)
         apply_new_manifest(source, manifest, entry)
         registry.publish(registry_publication_of(source, manifest))
-        unload_in_background(entry.id, entry.name, instance, dispatcher)
-        if (manifest.load_at_startup) launch_activation(source.id)
+        val teardown = unload_in_background(entry.id, entry.name, captured)
+        if (manifest.load_at_startup) launch_activation(source.id, teardown)
     }
 
     private fun sync_revived(source: plugin_source, manifest: plugin_manifest_v2, entry: plugin_entry) {
@@ -458,8 +514,9 @@ class plugin_runtime(
                 refresh_states_locked()
             }
         }
-        val (instance, dispatcher) = capture_and_clear(entry)
+        val captured = capture_and_clear(entry)
         synchronized(lock) {
+            entry.name = source.name
             entry.version = source.version
             entry.source = source
             entry.manifest = manifest
@@ -469,15 +526,21 @@ class plugin_runtime(
             refresh_states_locked()
         }
         registry.remove(source.id)
-        unload_in_background(entry.id, entry.name, instance, dispatcher)
+        unload_in_background(entry.id, entry.name, captured)
     }
 
     private fun sync_invalid(source: plugin_source, manifest: plugin_manifest_v2, reason: String) {
         val entry = synchronized(lock) {
             entries.getOrPut(source.id) { plugin_entry(source.id, source.name, source.version, source, manifest) }
         }
-        val already_broken = synchronized(lock) { entry.status == plugin_status.BROKEN }
-        if (already_broken) return
+        synchronized(lock) {
+            if (entry.status == plugin_status.BROKEN) return
+            entry.name = source.name
+            entry.version = source.version
+            entry.source = source
+            entry.manifest = manifest
+            refresh_states_locked()
+        }
         mark_broken(entry, reason, run_on_unload = true)
     }
 
@@ -493,6 +556,7 @@ class plugin_runtime(
 
     private fun apply_new_manifest(source: plugin_source, manifest: plugin_manifest_v2, entry: plugin_entry) {
         synchronized(lock) {
+            entry.name = source.name
             entry.version = source.version
             entry.source = source
             entry.manifest = manifest
@@ -504,15 +568,14 @@ class plugin_runtime(
     }
 
     private fun unload_in_background(entry: plugin_entry) {
-        val (instance, dispatcher) = capture_and_clear(entry)
-        unload_in_background(entry.id, entry.name, instance, dispatcher)
+        unload_in_background(entry.id, entry.name, capture_and_clear(entry))
     }
 
-    private fun unload_in_background(plugin_id: String, plugin_name: String, instance: GostudioPlugin?, dispatcher: ExecutorCoroutineDispatcher?) {
-        if (instance == null && dispatcher == null) return
-        scope.launch {
+    private fun unload_in_background(plugin_id: String, plugin_name: String, captured: captured_plugin): Job? {
+        if (captured.instance == null && captured.dispatcher == null) return null
+        return scope.launch {
             try {
-                takedown_captured(plugin_id, plugin_name, instance, dispatcher)
+                takedown_captured(plugin_id, plugin_name, captured)
             } catch (cancellation: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancellation
             } catch (error: Throwable) {
@@ -520,48 +583,64 @@ class plugin_runtime(
         }
     }
 
-    private fun launch_activation(plugin_id: String) {
+    private fun launch_activation(plugin_id: String, after: Job? = null) {
         scope.launch {
             try {
+                after?.join()
                 activate(plugin_id)
             } catch (cancellation: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancellation
             } catch (error: Throwable) {
+                println("DEBUG-launch-activation: $plugin_id -> ${error::class.java.simpleName}: ${error.message}")
             }
         }
     }
 
-    private suspend fun load_plugin(entry: plugin_entry): loaded_plugin {
+    private suspend fun load_plugin(entry: plugin_entry, source_snapshot: plugin_source): loaded_plugin {
         val entry_class = entry.manifest.entry
             ?: throw IllegalStateException("插件 ${entry.id} 缺少 entry")
         val code_file = File(entry.source.dir, "code.jar")
-        val loader = try {
-            code_loader.load(code_file, File(dirs.cache_dir, entry.id))
-        } catch (error: Throwable) {
-            throw IllegalStateException("加载 code.jar 失败:${error_message(error)}", error)
+        val cache_dir = File(dirs.cache_dir, entry.id)
+        val (loader, instance) = withContext(Dispatchers.IO) {
+            val class_loader = try {
+                code_loader.load(code_file, cache_dir)
+            } catch (error: Throwable) {
+                throw IllegalStateException("加载 code.jar 失败:${error_message(error)}", error)
+            }
+            val plugin_instance = try {
+                val clazz = Class.forName(entry_class, true, class_loader)
+                clazz.getDeclaredConstructor().newInstance() as GostudioPlugin
+            } catch (error: Throwable) {
+                throw IllegalStateException("入口类加载失败:$entry_class(${error_message(error)})", error)
+            }
+            class_loader to plugin_instance
         }
-        val instance = try {
-            val clazz = Class.forName(entry_class, true, loader)
-            clazz.getDeclaredConstructor().newInstance() as GostudioPlugin
-        } catch (error: Throwable) {
-            throw IllegalStateException("入口类加载失败:$entry_class(${error_message(error)})", error)
-        }
-        val dispatcher = Executors.newSingleThreadExecutor { task -> Thread(task, "plugin-${entry.id}") }
-            .asCoroutineDispatcher()
+        val plugin_thread = AtomicReference<Thread?>(null)
+        val executor = ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            LinkedBlockingQueue(),
+        ) { task -> Thread(task, "plugin-${entry.id}").also { plugin_thread.set(it) } }
+        executor.prestartCoreThread()
+        val dispatcher = executor.asCoroutineDispatcher()
         val plugin_scope = CoroutineScope(SupervisorJob() + dispatcher)
         val loaded = loaded_plugin(entry.id, entry.name, entry.version, entry.source.dir, loader)
         synchronized(lock) {
             entry.instance = instance
             entry.plugin_scope = plugin_scope
             entry.dispatcher = dispatcher
+            entry.plugin_thread = plugin_thread.get()
         }
+        if (!activation_still_valid(entry, source_snapshot)) {
+            throw IllegalStateException("插件 ${entry.name} 在激活期间被移除、停用或更新")
+        }
+        synchronized(lock) { entry.on_load_started = true }
         val context = factory.create(loaded, plugin_scope)
         var failure: Throwable? = null
         val job = plugin_scope.launch {
             try {
                 instance.onLoad(context)
             } catch (cancellation: CancellationException) {
-                if (!currentCoroutineContext().isActive) failure = cancellation else throw cancellation
+                failure = cancellation
             } catch (error: Throwable) {
                 failure = error
             }
@@ -571,62 +650,83 @@ class plugin_runtime(
             throw IllegalStateException("onLoad 超时(${on_load_timeout_millis} 毫秒)")
         }
         failure?.let { error ->
-            if (error is CancellationException) throw error
+            if (error is CancellationException && !plugin_scope.coroutineContext.isActive) throw error
             throw IllegalStateException("onLoad:${error_message(error)}", error)
         }
         return loaded
     }
 
-    private fun capture_and_clear(entry: plugin_entry): Pair<GostudioPlugin?, ExecutorCoroutineDispatcher?> {
+    private fun capture_and_clear(entry: plugin_entry): captured_plugin {
         val result = synchronized(lock) {
-            val instance = entry.instance
-            val dispatcher = entry.dispatcher
+            val captured = captured_plugin(entry.instance, entry.dispatcher, entry.plugin_thread)
             entry.instance = null
             entry.loaded = null
             entry.plugin_scope?.cancel()
             entry.plugin_scope = null
             entry.dispatcher = null
+            entry.plugin_thread = null
+            entry.on_load_started = false
             entry.command_impls.clear()
             entry.view_impls.clear()
             entry.tool_impls.clear()
             entry.event_subscriptions.clear()
-            instance to dispatcher
+            captured
         }
         return result
     }
 
-    private suspend fun takedown_captured(plugin_id: String, plugin_name: String, instance: GostudioPlugin?, dispatcher: ExecutorCoroutineDispatcher?) {
+    private suspend fun takedown_captured(plugin_id: String, plugin_name: String, captured: captured_plugin) {
+        val unload_job = captured.instance?.let { instance ->
+            scope.launch {
+                try {
+                    withContext(captured.dispatcher ?: EmptyCoroutineContext) {
+                        instance.onUnload()
+                    }
+                } catch (cancellation: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw cancellation
+                } catch (error: Throwable) {
+                    sink.on_user_error(plugin_id, plugin_name, "onUnload 出错:${error_message(error)}")
+                }
+            }
+        }
         try {
-            if (instance != null) {
-                withTimeoutOrNull(unload_timeout_millis) {
-                    withContext(dispatcher ?: EmptyCoroutineContext) { instance.onUnload() }
+            if (unload_job != null) {
+                val finished = withTimeoutOrNull(unload_timeout_millis) { unload_job.join(); true }
+                if (finished != true) {
+                    unload_job.cancel()
+                    captured.plugin_thread?.interrupt()
+                    sink.on_user_error(plugin_id, plugin_name, "onUnload 超过 ${unload_timeout_millis} 毫秒未完成,已放弃等待")
                 }
             }
         } catch (cancellation: CancellationException) {
             if (!currentCoroutineContext().isActive) throw cancellation
-        } catch (error: Throwable) {
-            sink.on_user_error(plugin_id, plugin_name, "onUnload 出错:${error_message(error)}")
         } finally {
-            dispatcher?.close()
+            captured.dispatcher?.close()
         }
     }
 
-    private fun discard_loaded(entry: plugin_entry) {
-        val (plugin_scope, dispatcher) = synchronized(lock) {
-            val plugin_scope = entry.plugin_scope
-            val dispatcher = entry.dispatcher
+    private suspend fun discard_loaded(entry: plugin_entry) {
+        val captured = synchronized(lock) {
+            val captured = captured_plugin(entry.instance, entry.dispatcher, entry.plugin_thread)
             entry.instance = null
             entry.loaded = null
+            entry.plugin_scope?.cancel()
             entry.plugin_scope = null
             entry.dispatcher = null
+            entry.plugin_thread = null
+            val started = entry.on_load_started
+            entry.on_load_started = false
             entry.command_impls.clear()
             entry.view_impls.clear()
             entry.tool_impls.clear()
             entry.event_subscriptions.clear()
-            plugin_scope to dispatcher
+            captured to started
         }
-        plugin_scope?.cancel()
-        dispatcher?.close()
+        if (captured.first.instance != null && captured.second) {
+            takedown_captured(entry.id, entry.name, captured.first)
+        } else {
+            captured.first.dispatcher?.close()
+        }
     }
 
     private fun activation_still_valid(entry: plugin_entry, source_snapshot: plugin_source): Boolean =
@@ -636,25 +736,30 @@ class plugin_runtime(
         entries[entry.id] === entry && entry.source === source_snapshot && entry.status == plugin_status.READY
 
     private fun mark_broken(entry: plugin_entry, reason: String, run_on_unload: Boolean) {
-        val (instance, dispatcher) = capture_and_clear(entry)
         synchronized(lock) {
+            if (entry.status == plugin_status.BROKEN) return
             entry.status = plugin_status.BROKEN
             entry.error = reason
             entry.error_at = System.currentTimeMillis()
             refresh_states_locked()
         }
+        val captured = capture_and_clear(entry)
         registry.remove(entry.id)
         sink.on_broken(entry.id, entry.name, reason)
-        if (run_on_unload && instance != null) {
-            unload_in_background(entry.id, entry.name, instance, dispatcher)
+        if (run_on_unload && captured.instance != null) {
+            unload_in_background(entry.id, entry.name, captured)
         } else {
-            dispatcher?.close()
+            captured.dispatcher?.close()
         }
     }
+
+    private fun entry_usable_locked(owner: String, entry: plugin_entry): Boolean =
+        entries[owner] === entry && entry.status == plugin_status.ACTIVE && entry.loaded != null
 
     private class handler_outcome<T> {
         var result: T? = null
         var failure: Throwable? = null
+        var completed = false
     }
 
     private suspend fun <T> run_handler_in_scope(
@@ -667,7 +772,10 @@ class plugin_runtime(
         plugin_scope.coroutineContext.ensureActive()
         val job = plugin_scope.launch {
             try {
-                entry.handler_mutex.withLock { outcome.result = block() }
+                entry.handler_mutex.withLock {
+                    outcome.result = block()
+                    outcome.completed = true
+                }
             } catch (cancellation: CancellationException) {
                 outcome.failure = cancellation
             } catch (error: Throwable) {
@@ -685,9 +793,9 @@ class plugin_runtime(
             throw error
         }
         outcome.failure?.let { failure -> throw failure }
-        val result = outcome.result ?: throw CancellationException("插件作用域已取消")
+        if (!outcome.completed) throw CancellationException("插件作用域已取消")
         @Suppress("UNCHECKED_CAST")
-        return result as T
+        return outcome.result as T
     }
 
     private suspend fun <T> guarded(owner: String, block: suspend () -> T): Result<T> = try {
@@ -710,8 +818,10 @@ class plugin_runtime(
         sink.on_user_error(plugin_id, display_name(plugin_id), message)
     }
 
-    private fun display_name(plugin_id: String): String =
-        synchronized(lock) { entries[plugin_id]?.name } ?: plugin_id
+    private fun display_name(plugin_id: String): String {
+        if (plugin_id == builtin_owner) return BUILTIN_DISPLAY_NAME
+        return synchronized(lock) { entries[plugin_id]?.name } ?: plugin_id
+    }
 
     private fun refresh_states_locked() {
         _states.value = entries.values.map { entry ->
@@ -724,6 +834,7 @@ class plugin_runtime(
         const val ON_LOAD_TIMEOUT_MILLIS = 30000L
         const val EVENT_TIMEOUT_MILLIS = 30000L
         const val UNLOAD_TIMEOUT_MILLIS = 5000L
+        const val BUILTIN_DISPLAY_NAME = "内置功能"
     }
 }
 

@@ -5,10 +5,6 @@ import com.jmwl.gostudio.pluginapi.PluginApi
 import org.junit.Test
 import java.io.File
 
-/**
- * 官方示例插件(demo-everything)回归:清单必须能被运行时的解析器接受且校验零错误,
- * 并且逐项覆盖任务要求的插槽(六个菜单位置、五种容器、工具、模板、项目类型、语言、工具链、设置、设置页)。
- */
 class demo_everything_manifest_test {
 
     private val builtin_template_ids = setOf("hello", "http-request", "http", "cli", "webapi", "database", "gin", "gorm", "imported")

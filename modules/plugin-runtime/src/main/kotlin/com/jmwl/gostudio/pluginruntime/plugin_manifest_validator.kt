@@ -5,7 +5,14 @@ import com.jmwl.gostudio.pluginapi.PluginApi
 object plugin_manifest_validator {
 
     private val version_pattern = Regex("^\\d+\\.\\d+\\.\\d+$")
+    private val id_pattern = Regex("^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$")
+    private val package_name_pattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
     private val known_containers = setOf("sheet", "page", "screen", "editor.panel", "editor.output")
+    private val known_locations = setOf("editor.more", "editor.toolbar", "fileTree.context", "project.actions", "tools.page", "settings.main")
+    private val known_toolchain_categories = setOf("core", "languageServer", "development")
+    private val known_field_types = setOf("text", "select", "boolean")
+    private val known_configuration_types = setOf("boolean", "string", "number", "select")
+    private val known_configuration_scopes = setOf("plugin", "editor", "project")
     private val action_keys = setOf("run", "build", "preview", "pack", "design")
 
     fun validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String> {
@@ -15,12 +22,47 @@ object plugin_manifest_validator {
             reasons += "代码插件缺少 api 字段,请更新插件"
         } else if (api > PluginApi.LEVEL) {
             reasons += "插件需要插件接口等级 $api,当前 App 只支持 ${PluginApi.LEVEL},请更新 App"
+        } else if (api <= 0) {
+            reasons += "插件的 api 应为正整数,现在是 $api"
+        }
+        if (manifest.id == builtin_owner) {
+            reasons += "插件 id 不能使用保留名「builtin」"
+        }
+        if (!id_pattern.matches(manifest.id)) {
+            reasons += "插件 id「${manifest.id}」不是合法格式(应为点分小写,如 com.example.demo)"
         }
         if (manifest.entry == null) {
             reasons += "代码插件缺少 entry 字段,请更新插件"
         }
         if (!version_pattern.matches(manifest.version)) {
             reasons += "版本号「${manifest.version}」不是语义化版本(应为 x.y.z)"
+        }
+        for (id in duplicated_ids(manifest.commands.map { it.id })) {
+            reasons += "命令 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.views.map { it.id })) {
+            reasons += "视图 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.tools.map { it.id })) {
+            reasons += "工具 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.project_templates.map { it.id })) {
+            reasons += "项目模板 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.project_kinds.map { it.id })) {
+            reasons += "项目类型 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.languages.map { it.id })) {
+            reasons += "语言 id「$id」重复"
+        }
+        for (id in duplicated_ids(manifest.toolchains.map { it.id })) {
+            reasons += "工具链 id「$id」重复"
+        }
+        for (key in duplicated_ids(manifest.configurations.map { it.key })) {
+            reasons += "设置项 key「$key」重复"
+        }
+        for (id in duplicated_ids(manifest.settings_pages.map { it.id })) {
+            reasons += "设置页 id「$id」重复"
         }
         val command_ids = manifest.commands.map { it.id }.toSet()
         val view_ids = manifest.views.map { it.id }.toSet()
@@ -30,8 +72,32 @@ object plugin_manifest_validator {
             }
         }
         for (menu in manifest.menus) {
+            if (menu.location !in known_locations) {
+                reasons += "菜单的 location「${menu.location}」无法识别"
+            }
             if (menu.command !in command_ids) {
                 reasons += "菜单「${menu.location}」引用了不存在的命令「${menu.command}」"
+            }
+        }
+        for (tool in manifest.tools) {
+            if (tool.timeout_millis <= 0) {
+                reasons += "工具「${tool.id}」的 timeoutMs 应大于 0"
+            }
+            for (reason in field_reasons_of("工具「${tool.id}」", tool.fields)) {
+                reasons += reason
+            }
+        }
+        for (template in manifest.project_templates) {
+            for (reason in field_reasons_of("项目模板「${template.id}」", template.fields)) {
+                reasons += reason
+            }
+        }
+        for (configuration in manifest.configurations) {
+            if (configuration.type !in known_configuration_types) {
+                reasons += "设置项「${configuration.key}」的 type「${configuration.type}」无法识别"
+            }
+            if (configuration.scope !in known_configuration_scopes) {
+                reasons += "设置项「${configuration.key}」的 scope「${configuration.scope}」无法识别"
             }
         }
         for (kind in manifest.project_kinds) {
@@ -55,15 +121,62 @@ object plugin_manifest_validator {
             }
         }
         for (toolchain in manifest.toolchains) {
+            if (toolchain.category !in known_toolchain_categories) {
+                reasons += "工具链「${toolchain.id}」的 category「${toolchain.category}」无法识别"
+            }
+            val detect = toolchain.detect
+            if (detect != null) {
+                val has_file = !detect.file.isNullOrBlank()
+                val has_command = !detect.command.isNullOrEmpty()
+                if (has_file == has_command) {
+                    reasons += "工具链「${toolchain.id}」的 detect 必须在 file 与 command 里二选一"
+                }
+            }
             val install = toolchain.install
             if (install is toolchain_recipe.delete && install.target.isBlank()) {
                 reasons += "工具链「${toolchain.id}」的 install 配方缺少 target"
+            }
+            if (install is toolchain_recipe.apk) {
+                for (name in invalid_package_names_of(install.packages)) {
+                    reasons += "工具链「${toolchain.id}」的 install 包名「$name」不是合法的 apk 包名"
+                }
             }
             val uninstall = toolchain.uninstall
             if (uninstall is toolchain_recipe.delete && uninstall.target.isBlank()) {
                 reasons += "工具链「${toolchain.id}」的 uninstall 配方缺少 target"
             }
+            if (uninstall is toolchain_recipe.apk) {
+                for (name in invalid_package_names_of(uninstall.packages)) {
+                    reasons += "工具链「${toolchain.id}」的 uninstall 包名「$name」不是合法的 apk 包名"
+                }
+            }
         }
         return reasons
     }
+
+    private fun field_reasons_of(owner: String, fields: List<manifest_form_field>): List<String> {
+        val reasons = mutableListOf<String>()
+        for (field in fields) {
+            if (field.type !in known_field_types) {
+                reasons += "${owner}的字段「${field.id}」的 type「${field.type}」无法识别"
+            }
+            val pattern = field.pattern
+            if (pattern != null && runCatching { Regex(pattern) }.isFailure) {
+                reasons += "${owner}的字段「${field.id}」的 pattern「$pattern」不是合法正则"
+            }
+        }
+        return reasons
+    }
+
+    private fun duplicated_ids(ids: List<String>): Set<String> {
+        val seen = HashSet<String>()
+        val duplicated = LinkedHashSet<String>()
+        for (id in ids) {
+            if (!seen.add(id)) duplicated += id
+        }
+        return duplicated
+    }
+
+    private fun invalid_package_names_of(packages: List<String>): List<String> =
+        packages.filter { !package_name_pattern.matches(it) }
 }

@@ -128,9 +128,152 @@ class plugin_manifest_validator_test {
         assertThat(uninstall_reasons.single()).contains("工具链「node」的 uninstall 配方缺少 target")
     }
 
-    private fun base_json(api: Int = 1): JSONObject {
+    @Test
+    fun `id 是保留名 builtin 返回原因`() {
+        val reasons = validate(base_json_with_extra(id = "builtin"))
+        assertThat(reasons.any { it.contains("保留名") }).isTrue()
+        assertThat(reasons.any { it.contains("点分小写") }).isTrue()
+    }
+
+    @Test
+    fun `id 不是点分小写返回原因`() {
+        assertThat(validate(base_json_with_extra(id = "demo")).single()).contains("点分小写")
+        assertThat(validate(base_json_with_extra(id = "Com.Example")).single()).contains("点分小写")
+        assertThat(validate(base_json_with_extra(id = "nodot")).single()).contains("点分小写")
+        assertThat(validate(base_json_with_extra(id = "com.example.go-skills"))).isEmpty()
+    }
+
+    @Test
+    fun `api 不是正数返回原因`() {
+        assertThat(validate(base_json(api = 0).toString()).single()).contains("api 应为正整数")
+        assertThat(validate(base_json(api = -1).toString()).single()).contains("api 应为正整数")
+    }
+
+    @Test
+    fun `同一插件内重复 id 返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject(
+                    """
+                    {
+                      "commands": [
+                        { "id": "build", "title": "构建", "icon": "Build" },
+                        { "id": "build", "title": "再构建", "icon": "Build" }
+                      ],
+                      "views": [ { "id": "dashboard", "title": "看板" }, { "id": "dashboard", "title": "再看板" } ],
+                      "tools": [ { "id": "t", "name": "工具", "description": "" }, { "id": "t", "name": "工具2", "description": "" } ],
+                      "toolchains": [
+                        { "id": "node", "name": "Node", "category": "development" },
+                        { "id": "node", "name": "Node2", "category": "development" }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+            )
+        )
+        assertThat(reasons.any { it.contains("命令 id「build」重复") }).isTrue()
+        assertThat(reasons.any { it.contains("视图 id「dashboard」重复") }).isTrue()
+        assertThat(reasons.any { it.contains("工具 id「t」重复") }).isTrue()
+        assertThat(reasons.any { it.contains("工具链 id「node」重复") }).isTrue()
+    }
+
+    @Test
+    fun `工具 timeoutMs 不为正数返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"tools": [ { "id": "slow", "name": "慢", "description": "", "timeoutMs": 0 } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("timeoutMs 应大于 0")
+    }
+
+    @Test
+    fun `未知的菜单 location 返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"menus": [ { "location": "sidebar", "command": "build" } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("location「sidebar」无法识别")
+    }
+
+    @Test
+    fun `未知的工具链 category 返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "node", "name": "Node", "category": "runtime" } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("category「runtime」无法识别")
+    }
+
+    @Test
+    fun `未知的设置项 type 与 scope 返回原因`() {
+        val type_reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"configuration": [ { "key": "autoFormat", "title": "自动格式化", "type": "switch", "scope": "plugin" } ]}""")
+            )
+        )
+        assertThat(type_reasons.single()).contains("type「switch」无法识别")
+
+        val scope_reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"configuration": [ { "key": "autoFormat", "title": "自动格式化", "type": "boolean", "scope": "global" } ]}""")
+            )
+        )
+        assertThat(scope_reasons.single()).contains("scope「global」无法识别")
+    }
+
+    @Test
+    fun `未知的表单字段 type 返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"tools": [ { "id": "t", "name": "工具", "description": "", "fields": [ { "id": "f", "title": "字段", "type": "slider" } ] } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("type「slider」无法识别")
+    }
+
+    @Test
+    fun `表单字段的 pattern 不是合法正则返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"tools": [ { "id": "t", "name": "工具", "description": "", "fields": [ { "id": "f", "title": "字段", "type": "text", "pattern": "[a-" } ] } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("不是合法正则")
+    }
+
+    @Test
+    fun `detect 没有二选一返回原因`() {
+        val both = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "node", "name": "Node", "category": "development", "detect": { "file": "/usr/bin/node", "command": ["node"] } } ]}""")
+            )
+        )
+        assertThat(both.single()).contains("二选一")
+
+        val neither = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "node", "name": "Node", "category": "development", "detect": {} } ]}""")
+            )
+        )
+        assertThat(neither.single()).contains("二选一")
+    }
+
+    @Test
+    fun `apk 配方的包名不合法返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"toolchains": [ { "id": "bad", "name": "Bad", "category": "development", "install": { "type": "apk", "packages": ["go", "rm -rf /home"] } } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("包名「rm -rf /home」不是合法的 apk 包名")
+    }
+
+    private fun base_json(api: Int = 1, id: String = "com.example.demo"): JSONObject {
         val json = JSONObject()
-        json.put("id", "com.example.demo")
+        json.put("id", id)
         json.put("name", "示例插件")
         json.put("version", VERSION_OK)
         json.put("api", api)
@@ -140,8 +283,13 @@ class plugin_manifest_validator_test {
         return json
     }
 
-    private fun base_json_with_extra(extra: JSONObject = JSONObject(), version: String = VERSION_OK, api: Int = 1): String {
-        val json = base_json(api)
+    private fun base_json_with_extra(
+        extra: JSONObject = JSONObject(),
+        version: String = VERSION_OK,
+        api: Int = 1,
+        id: String = "com.example.demo",
+    ): String {
+        val json = base_json(api, id)
         json.put("version", version)
         for (key in extra.keys()) json.put(key, extra.get(key))
         return json.toString()

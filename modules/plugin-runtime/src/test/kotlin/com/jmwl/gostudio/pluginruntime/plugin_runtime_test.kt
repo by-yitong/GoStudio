@@ -15,6 +15,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
@@ -947,7 +948,398 @@ class plugin_runtime_test {
         }
     }
 
-    private class harness(runtime_scope: CoroutineScope) {
+    @Test
+    fun `code 加载不占用调用方线程`() {
+        runtime_test { _ ->
+            var load_thread: String? = null
+            val sink = recording_sink()
+            val factory = recording_factory()
+            val loading_runtime = plugin_runtime(
+                dirs = plugin_dirs(
+                    plugins_dir = File("/tmp/plugin-runtime-test/plugins"),
+                    data_dir = File("/tmp/plugin-runtime-test/data"),
+                    cache_dir = File("/tmp/plugin-runtime-test/cache"),
+                ),
+                factory = factory,
+                sink = sink,
+                scope = CoroutineScope(Dispatchers.IO),
+                code_loader = object : plugin_code_loader {
+                    override fun load(code_file: File, cache_dir: File): ClassLoader {
+                        load_thread = Thread.currentThread().name
+                        return fixture_loader("demo_plugin")
+                    }
+                },
+            )
+            factory.runtime = loading_runtime
+            loading_runtime.sync(listOf(demo_source()))
+
+            val caller_thread = Thread.currentThread().name
+            assertThat(loading_runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            assertThat(load_thread).isNotNull()
+            assertThat(load_thread).isNotEqualTo(caller_thread)
+        }
+    }
+
+    @Test
+    fun `onLoad 里自己的超时异常按加载失败处理`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(timeout_on_load_source()))
+
+            val error = runCatching { harness.runtime.activate(TIMEOUT_ON_LOAD_ID) }.exceptionOrNull()
+
+            assertThat(error).isNotNull()
+            assertThat(error!!.message).contains("onLoad")
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `onUnload 无挂起点的死循环不会拖住卸载`() {
+        runtime_test { harness ->
+            harness.runtime.unload_timeout_millis = 300
+            harness.runtime.sync(listOf(blocking_unload_source()))
+            assertThat(harness.runtime.invoke(BLOCKING_UNLOAD_ID, "hi", command_args()).isSuccess).isTrue()
+
+            withTimeout(8_000) { harness.runtime.unload(BLOCKING_UNLOAD_ID) }
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.runtime.is_loaded(BLOCKING_UNLOAD_ID)).isFalse()
+            assertThat(harness.sink.user_errors.any { it.third.contains("onUnload") }).isTrue()
+        }
+    }
+
+    @Test
+    fun `激活期间调用方取消后已开始的 onLoad 会被补 onUnload`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(cancelling_source()))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(CANCELLING_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                await_until { harness.factory.logs.contains("i:onLoad:start") }
+                job.cancel()
+                job.join()
+            }
+
+            await_until { harness.factory.logs.contains("i:onUnload") }
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.sink.broken).isEmpty()
+        }
+    }
+
+    @Test
+    fun `卸载发生在代码加载期间时 onLoad 不会运行且不留半加载状态`() {
+        val loader_started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release_loader = kotlinx.coroutines.CompletableDeferred<Unit>()
+        runtime_test_with_loader(object : plugin_code_loader {
+            override fun load(code_file: File, cache_dir: File): ClassLoader {
+                loader_started.complete(Unit)
+                return kotlinx.coroutines.runBlocking { release_loader.await(); fixture_loader("demo_plugin") }
+            }
+        }) { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+
+            coroutineScope {
+                val job = launch {
+                    try {
+                        harness.runtime.activate(DEMO_ID)
+                    } catch (error: Throwable) {
+                    }
+                }
+                loader_started.await()
+                harness.runtime.unload(DEMO_ID)
+                release_loader.complete(Unit)
+                job.join()
+            }
+
+            assertThat(harness.factory.logs).doesNotContain("i:onLoad")
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
+            assertThat(harness.runtime.is_loaded(DEMO_ID)).isFalse()
+            assertThat(harness.sink.broken).isEmpty()
+
+            val result = harness.runtime.invoke(DEMO_ID, "hello", command_args())
+            assertThat(result.isFailure).isTrue()
+            assertThat(harness.sink.broken).isEmpty()
+        }
+    }
+
+    @Test
+    fun `升级后新实例的 onLoad 在旧实例 onUnload 结束后才开始`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(startup_unload_source("1.0.0", load_at_startup = true)))
+            await_until { harness.runtime.is_loaded(STARTUP_UNLOAD_ID) }
+            harness.factory.logs.clear()
+
+            harness.runtime.sync(listOf(startup_unload_source("2.0.0", load_at_startup = true)))
+
+            await_until { harness.factory.logs.contains("i:onLoad") }
+            val unload_end = harness.factory.logs.indexOf("i:onUnload:end")
+            val second_load = harness.factory.logs.lastIndexOf("i:onLoad")
+            assertThat(unload_end).isAtLeast(0)
+            assertThat(second_load).isGreaterThan(unload_end)
+        }
+    }
+
+    @Test
+    fun `插件改名后状态里的名字跟着更新`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            harness.runtime.sync(listOf(demo_source(name = "改名插件")))
+
+            assertThat(harness.runtime.states.value.single().name).isEqualTo("改名插件")
+        }
+    }
+
+    @Test
+    fun `INCOMPATIBLE 条目卸载后保持原状态`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source(api = 99)))
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.INCOMPATIBLE)
+
+            harness.runtime.unload(DEMO_ID)
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.INCOMPATIBLE)
+        }
+    }
+
+    @Test
+    fun `内置命令出错提示用内置功能而不是 builtin`() {
+        runtime_test { harness ->
+            harness.runtime.registry.add_builtin(builtin_owner) {
+                command("go.bad", "出错", "Build") { _ -> throw IllegalStateException("内置命令出错") }
+            }
+
+            assertThat(harness.runtime.invoke(builtin_owner, "go.bad", command_args()).isFailure).isTrue()
+
+            assertThat(harness.sink.user_errors.single().second).isEqualTo("内置功能")
+        }
+    }
+
+    @Test
+    fun `两个调用同时发现缺实现时只上报一次`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(unimplemented_source()))
+
+            val results = coroutineScope {
+                listOf(
+                    async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
+                    async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
+                ).awaitAll()
+            }
+
+            assertThat(results.all { it.isFailure }).isTrue()
+            assertThat(harness.sink.broken).hasSize(1)
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+        }
+    }
+
+    @Test
+    fun `并发 sync 串行执行不交错`() {
+        runtime_test { harness ->
+            val both = listOf(demo_source(), startup_source(load_at_startup = false))
+            val hook_entered = java.util.concurrent.CountDownLatch(1)
+            val release_hook = java.util.concurrent.CountDownLatch(1)
+            val consumed = java.util.concurrent.atomic.AtomicBoolean(false)
+            harness.runtime.sync_pause_hook = {
+                if (consumed.compareAndSet(false, true)) {
+                    hook_entered.countDown()
+                    release_hook.await()
+                }
+            }
+            val adding = Thread { harness.runtime.sync(both) }
+            adding.start()
+            assertThat(hook_entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+            val removing = Thread { harness.runtime.sync(listOf(demo_source())) }
+            removing.start()
+            release_hook.countDown()
+            adding.join(5_000)
+            removing.join(5_000)
+            assertThat(adding.isAlive).isFalse()
+            assertThat(removing.isAlive).isFalse()
+
+            assertThat(harness.runtime.states.value.map { it.id }).containsExactly(DEMO_ID)
+        }
+    }
+
+    @Test
+    fun `多个插件都能解析共享类时归属到唯一能解析的插件`() {
+        runtime_test_with_loader(ambiguous_shared_code_loader()) { harness ->
+            harness.runtime.sync(listOf(amb_source(AMB_B_ID), amb_source(AMB_A_ID)))
+            assertThat(harness.runtime.invoke(AMB_A_ID, "boom", command_args()).isFailure).isTrue()
+            assertThat(harness.runtime.invoke(AMB_B_ID, "boom", command_args()).isFailure).isTrue()
+
+            val error = harness.runtime.invoke(AMB_A_ID, "boom", command_args()).exceptionOrNull()!!
+            val owner = harness.runtime.on_uncaught(error)
+
+            assertThat(owner).isEqualTo(AMB_A_ID)
+            assertThat(harness.runtime.states.value.first { it.id == AMB_A_ID }.status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.runtime.states.value.first { it.id == AMB_B_ID }.status).isEqualTo(plugin_status.ACTIVE)
+        }
+    }
+
+    @Test
+    fun `藏在 suppressed 里的异常也能归属`() {
+        runtime_test_with_loader(ambiguous_shared_code_loader()) { harness ->
+            harness.runtime.sync(listOf(amb_source(AMB_B_ID), amb_source(AMB_A_ID)))
+            val inner = harness.runtime.invoke(AMB_A_ID, "boom", command_args()).exceptionOrNull()!!
+            val outer = IllegalStateException("宿主失败")
+            outer.addSuppressed(inner)
+
+            val owner = harness.runtime.on_uncaught(outer)
+
+            assertThat(owner).isEqualTo(AMB_A_ID)
+            assertThat(harness.runtime.states.value.first { it.id == AMB_A_ID }.status).isEqualTo(plugin_status.BROKEN)
+        }
+    }
+
+    @Test
+    fun `已有条目遇到坏清单时改用占位清单 clear_broken 后不再恢复旧贡献`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(demo_source()))
+            assertThat(harness.runtime.invoke(DEMO_ID, "hello", command_args()).isSuccess).isTrue()
+
+            val bad = plugin_source(DEMO_ID, "坏清单插件", "1.0.0", File("/tmp/plugins/demo"), "{ 这不是 JSON")
+            harness.runtime.sync(listOf(bad))
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+
+            harness.runtime.clear_broken(DEMO_ID)
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.runtime.states.value.single().name).isEqualTo("坏清单插件")
+        }
+    }
+
+    @Test
+    fun `sync 里清单 id 与插件 id 不一致按无效处理`() {
+        runtime_test { harness ->
+            val mismatched = plugin_json(id = DEMO_ID, name = "不一致插件").let { json ->
+                val obj = JSONObject(json)
+                obj.put("id", "com.example.other")
+                obj.toString()
+            }
+            val source = plugin_source(DEMO_ID, "不一致插件", "1.0.0", File("/tmp/plugins/demo"), mismatched)
+
+            harness.runtime.sync(listOf(source))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.sink.broken.single().third).contains("不一致")
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+        }
+    }
+
+    private fun runtime_test_with_loader(code_loader: plugin_code_loader, block: suspend (harness) -> Unit) {
+        val dispatcher = Executors.newSingleThreadExecutor { task -> Thread(task, "plugin-runtime-test-scope") }
+            .asCoroutineDispatcher()
+        try {
+            runBlocking { block(harness(CoroutineScope(dispatcher), code_loader)) }
+        } finally {
+            dispatcher.close()
+        }
+    }
+
+    private class ambiguous_shared_code_loader : plugin_code_loader {
+
+        override fun load(code_file: File, cache_dir: File): ClassLoader {
+            val plugin_id = requireNotNull(code_file.parentFile?.name)
+            val own = if (plugin_id == AMB_A_ID) "a" else "b"
+            val allowed_prefixes = listOf(
+                "$AMBSHARED_PACKAGE.common.",
+                "$AMBSHARED_PACKAGE.$own.",
+            )
+            val probe = com.jmwl.gostudio.pluginruntime.fixtures.demo_plugin::class.java
+            val location = probe.protectionDomain?.codeSource?.location
+                ?: throw AssertionError("无法定位测试类目录")
+            return object : java.net.URLClassLoader(arrayOf(location), probe.classLoader) {
+                override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                    if (allowed_prefixes.any { name.startsWith(it) }) {
+                        findLoadedClass(name)?.let { loaded ->
+                            if (resolve) resolveClass(loaded)
+                            return loaded
+                        }
+                        val resolved = try {
+                            findClass(name)
+                        } catch (not_found: ClassNotFoundException) {
+                            null
+                        } ?: throw ClassNotFoundException(name)
+                        if (resolve) resolveClass(resolved)
+                        return resolved
+                    }
+                    return super.loadClass(name, resolve)
+                }
+            }
+        }
+    }
+
+    private fun timeout_on_load_source(): plugin_source = source(
+        plugin_json(
+            id = TIMEOUT_ON_LOAD_ID,
+            name = "onLoad 超时插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.timeout_on_load_plugin",
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun blocking_unload_source(): plugin_source = source(
+        plugin_json(
+            id = BLOCKING_UNLOAD_ID,
+            name = "阻塞卸载插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.blocking_unload_plugin",
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun cancelling_source(): plugin_source = source(
+        plugin_json(
+            id = CANCELLING_ID,
+            name = "取消加载插件",
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.cancelling_plugin",
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun startup_unload_source(version: String, load_at_startup: Boolean): plugin_source = source(
+        plugin_json(
+            id = STARTUP_UNLOAD_ID,
+            name = "启动卸载插件",
+            version = version,
+            entry = "com.jmwl.gostudio.pluginruntime.fixtures.startup_unload_plugin",
+            load_at_startup = load_at_startup,
+            commands = """[{"id":"hi","title":"问好","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private fun amb_source(id: String): plugin_source = source(
+        plugin_json(
+            id = id,
+            name = "共享类插件",
+            entry = "$AMBSHARED_PACKAGE.${if (id == AMB_A_ID) "a" else "b"}.${if (id == AMB_A_ID) "amb_plugin_a" else "amb_plugin_b"}",
+            commands = """[{"id":"boom","title":"爆炸","icon":"Build"}]""",
+            views = "[]",
+            tools = "[]",
+        )
+    )
+
+    private class harness(
+        runtime_scope: CoroutineScope,
+        code_loader: plugin_code_loader = test_fixture_code_loader { id -> ENTRY_CLASSES.getValue(id) },
+    ) {
         val sink = recording_sink()
         val factory = recording_factory()
         val runtime = plugin_runtime(
@@ -959,7 +1351,7 @@ class plugin_runtime_test {
             factory = factory,
             sink = sink,
             scope = runtime_scope,
-            code_loader = test_fixture_code_loader { id -> ENTRY_CLASSES.getValue(id) },
+            code_loader = code_loader,
         )
 
         init {
@@ -980,10 +1372,10 @@ class plugin_runtime_test {
     private fun on_load_count(harness: harness): Int =
         harness.factory.logs.count { it == "i:onLoad" || it == "i:onLoad:start" }
 
-    private suspend fun await_until(condition: () -> Boolean) {
+    private suspend fun await_until(label: String? = null, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MILLIS
         while (!condition()) {
-            if (System.currentTimeMillis() > deadline) throw AssertionError("等待插件状态超时")
+            if (System.currentTimeMillis() > deadline) throw AssertionError("等待插件状态超时: $label")
             withContext(Dispatchers.IO) { Thread.sleep(10) }
         }
     }
@@ -994,9 +1386,10 @@ class plugin_runtime_test {
     private fun demo_source(
         version: String = "1.0.0",
         api: Int? = 1,
+        name: String = "示例插件",
         command_title: String = "问候",
     ): plugin_source = source(
-        plugin_json(version = version, api = api, commands = """[{"id":"hello","title":"$command_title","icon":"Build"}]""")
+        plugin_json(name = name, version = version, api = api, commands = """[{"id":"hello","title":"$command_title","icon":"Build"}]""")
     )
 
     private fun broken_source(): plugin_source = source(
@@ -1183,6 +1576,13 @@ class plugin_runtime_test {
         const val INVALID_ID = "com.example.invalid"
         const val TEMPLATE_ID = "com.example.tpl"
         const val KIND_ID = "com.example.kind"
+        const val BLOCKING_UNLOAD_ID = "com.example.blocking-unload"
+        const val TIMEOUT_ON_LOAD_ID = "com.example.timeout-on-load"
+        const val CANCELLING_ID = "com.example.cancelling"
+        const val STARTUP_UNLOAD_ID = "com.example.startup-unload"
+        const val AMB_A_ID = "com.example.amb-a"
+        const val AMB_B_ID = "com.example.amb-b"
+        const val AMBSHARED_PACKAGE = "com.jmwl.gostudio.pluginruntime.fixtures.ambshared"
         const val AWAIT_TIMEOUT_MILLIS = 10_000L
 
         val ENTRY_CLASSES = mapOf(
@@ -1197,6 +1597,12 @@ class plugin_runtime_test {
             EVENT_ID to "com.jmwl.gostudio.pluginruntime.fixtures.event_plugin",
             UNIMPLEMENTED_ID to "com.jmwl.gostudio.pluginruntime.fixtures.unimplemented_plugin",
             EXTRA_ID to "com.jmwl.gostudio.pluginruntime.fixtures.extra_registration_plugin",
+            BLOCKING_UNLOAD_ID to "com.jmwl.gostudio.pluginruntime.fixtures.blocking_unload_plugin",
+            TIMEOUT_ON_LOAD_ID to "com.jmwl.gostudio.pluginruntime.fixtures.timeout_on_load_plugin",
+            CANCELLING_ID to "com.jmwl.gostudio.pluginruntime.fixtures.cancelling_plugin",
+            STARTUP_UNLOAD_ID to "com.jmwl.gostudio.pluginruntime.fixtures.startup_unload_plugin",
+            AMB_A_ID to "$AMBSHARED_PACKAGE.a.amb_plugin_a",
+            AMB_B_ID to "$AMBSHARED_PACKAGE.b.amb_plugin_b",
         )
     }
 }

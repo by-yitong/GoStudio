@@ -66,6 +66,7 @@ internal data class registered_menu(
     val project_kind: String?,
     val file_extensions: List<String>,
     val file_names: List<String>,
+    val visible: () -> Boolean = { true },
 )
 
 internal class registry_publication(val owner: String, val owner_name: String) {
@@ -103,8 +104,9 @@ class builtin_contribution_builder internal constructor(private val owner: Strin
     }
 
     fun menu(location: String, command: String, project_kind: String? = null,
-             file_extensions: List<String> = emptyList(), file_names: List<String> = emptyList()) {
-        menus += registered_menu(location, command, project_kind, file_extensions, file_names)
+             file_extensions: List<String> = emptyList(), file_names: List<String> = emptyList(),
+             visible: () -> Boolean = { true }) {
+        menus += registered_menu(location, command, project_kind, file_extensions, file_names, visible)
     }
 
     fun view(id: String, title: String, icon: String, container: String, content: @Composable (UiScope) -> Unit) {
@@ -185,12 +187,13 @@ class extension_registry {
         synchronized(lock) {
             val result = mutableListOf<command_def>()
             for (bucket in sorted_buckets()) {
-                for (menu in bucket.menus) {
-                    if (menu.location != location) continue
-                    if (!menu_matches(menu, context)) continue
-                    val command = bucket.commands.firstOrNull { it.id == menu.command } ?: continue
-                    result += command
-                }
+            for (menu in bucket.menus) {
+                if (menu.location != location) continue
+                if (!menu.visible()) continue
+                if (!menu_matches(menu, context)) continue
+                val command = bucket.commands.firstOrNull { it.id == menu.command } ?: continue
+                result += command
+            }
             }
             return result
         }
@@ -269,7 +272,7 @@ class extension_registry {
         _project_templates.value = ordered.flatMap { it.project_templates }
         _project_kinds.value = ordered.flatMap { it.project_kinds }
         _languages.value = ordered.flatMap { it.languages }
-        _toolchains.value = ordered.flatMap { it.toolchains }
+        _toolchains.value = ordered.flatMap { it.toolchains }.distinctBy { it.id }
         _configurations.value = ordered.flatMap { it.configurations }
         _settings_pages.value = ordered.flatMap { it.settings_pages }
     }
@@ -321,9 +324,8 @@ private class owner_bucket(val owner: String, val name: String, val is_builtin: 
         tool_handlers += builder.tool_handlers
     }
 
-    /** 同 owner 再次登记:已有贡献保留,新贡献合并进来;同一种类里 id 相同的以新登记为准 */
     fun merge_with(previous: owner_bucket, builder: builtin_contribution_builder) {
-        menus += previous.menus + builder.menus
+        menus += merge_menus(previous.menus, builder.menus)
         commands += merge_by_id(previous.commands, builder.commands) { it.id }
         command_handlers.putAll(previous.command_handlers)
         command_handlers.putAll(builder.command_handlers)
@@ -342,6 +344,18 @@ private class owner_bucket(val owner: String, val name: String, val is_builtin: 
         configurations += merge_by_id(previous.configurations, builder.configurations) { it.key }
         settings_pages += merge_by_id(previous.settings_pages, builder.settings_pages) { it.id }
     }
+
+    private fun merge_menus(previous: List<registered_menu>, incoming: List<registered_menu>): List<registered_menu> {
+        val result = previous.toMutableList()
+        for (menu in incoming) {
+            val index = result.indexOfFirst { menu_key_of(it) == menu_key_of(menu) }
+            if (index >= 0) result[index] = menu else result += menu
+        }
+        return result
+    }
+
+    private fun menu_key_of(menu: registered_menu): String =
+        "${menu.location}|${menu.command}|${menu.project_kind}|${menu.file_extensions}|${menu.file_names}"
 
     private fun <T> merge_by_id(existing: List<T>, incoming: List<T>, id_of: (T) -> String): List<T> {
         val result = existing.toMutableList()
