@@ -10,6 +10,16 @@
   "loadAtStartup": false,
   "activationEvents": ["project.opened"],
   "permissions": ["processes", "files", "ui", "floatingWindow", "installApk"],
+  "configuration": [
+    {
+      "key": "packAutoInstall",
+      "title": "打包后自动安装",
+      "description": "打包完成后直接安装 APK;关闭后每次打包让你选择安装、导出到下载或分享",
+      "type": "boolean",
+      "default": true,
+      "scope": "plugin"
+    }
+  ],
   "commands": [
     { "id": "run", "title": "运行", "icon": "PlayArrow" },
     { "id": "build", "title": "构建", "icon": "Build" },

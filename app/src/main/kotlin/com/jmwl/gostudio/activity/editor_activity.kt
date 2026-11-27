@@ -46,8 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.jmwl.gostudio.core.logging.logger_manager
-import com.jmwl.gostudio.runtime.runtime_host_activity
-import com.jmwl.gostudio.runtime.so_build_support
 import com.jmwl.gostudio.toolchain.proot_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
@@ -196,32 +194,6 @@ class editor_activity : ComponentActivity() {
             import_editor_font_from_uri(uri)
         }
     }
-    private val layout_designer_launcher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != RESULT_OK) return@registerForActivityResult
-        refresh_files_after_ai_edit(
-            listOf(
-                result.data?.getStringExtra(
-                    com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_LAYOUT_FILE
-                ) ?: File(project_dir, "layout.xml").absolutePath,
-                File(project_dir, "images").absolutePath
-            )
-        )
-        val data = result.data ?: return@registerForActivityResult
-        val component_id = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_COMPONENT_ID
-        )
-        val event_type = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_TYPE
-        )
-        val component_tag = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_COMPONENT_TAG
-        )
-        if (!component_id.isNullOrBlank() && !event_type.isNullOrBlank()) {
-            open_component_event(component_id, event_type, component_tag ?: "")
-        }
-    }
 
     /** Android 9 及以下导出到公共 Download 需要写存储权限；授权后补做挂起的导出。 */
     private val storage_permission_launcher = registerForActivityResult(
@@ -269,6 +241,7 @@ class editor_activity : ComponentActivity() {
         editor_action_dispatcher.attach { key, args ->
             withContext(Dispatchers.Main) { run_editor_command(key, args) }
         }
+        editor_action_dispatcher.attach_save_open_files { save_dirty_open_files(show_toast = false) }
         com.jmwl.gostudio.plugins.host.builtin_go_lsp.stderr_sink = { line ->
             val message = clean_gopls_log_line(line)
             if (message != null) {
@@ -937,9 +910,6 @@ class editor_activity : ComponentActivity() {
         // 创建 AI agent（带项目文件工具）
         setup_ai_agent()
 
-        // 打开旧 App 项目时立即升级 SDK，避免等用户点击构建/运行才发现导入名过期
-        upgrade_app_ui_runtime_sdk_if_needed()
-
         reload_file_tree {
             lifecycleScope.launch {
                 if (!state.project_exists) {
@@ -1213,164 +1183,6 @@ class editor_activity : ComponentActivity() {
         open_file(file_path)
     }
 
-    /** 设计器里点击事件按钮后：已有事件直接定位，没有则生成并定位。 */
-    private fun open_component_event(component_id: String, event_type: String, component_tag: String) {
-        lifecycleScope.launch {
-            val component = editor_layout_component(
-                id = component_id,
-                tag = component_tag,
-                title = "${component_tag} #$component_id"
-            )
-            val template = editor_component_event_templates(component)
-                .firstOrNull { it.id == event_type }
-            if (template == null) {
-                app_toast.show(this@editor_activity, "该组件暂不支持此事件", app_toast.LENGTH_SHORT)
-                return@launch
-            }
-
-            val build = project_manager.read_project_build_config(project_dir.absolutePath)
-            val entry = File(project_dir, build.run_entry).canonicalFile
-            val target = if (entry.isFile) entry else File(project_dir, "main.go").canonicalFile
-            if (state.current_file_path != target.absolutePath) {
-                val index = find_tab_index(target.absolutePath)
-                if (index >= 0) {
-                    attach_editor_tab(index)
-                } else {
-                    val loaded = withContext(Dispatchers.IO) {
-                        load_project_file(project_dir, target.absolutePath)
-                    }.getOrElse { error ->
-                        app_toast.show(this@editor_activity, "打开事件代码失败: ${error.message}", app_toast.LENGTH_LONG)
-                        return@launch
-                    }
-                    open_loaded_file_tab(loaded)
-                }
-            }
-            if (state.read_only) {
-                app_toast.show(this@editor_activity, "只读模式不能生成事件", app_toast.LENGTH_SHORT)
-                return@launch
-            }
-
-            val text = editor.text
-            val existing_line = find_component_event_line(text, component_id, event_type)
-            if (existing_line != null) {
-                move_cursor_to(existing_line, 0)
-                app_toast.show(this@editor_activity, "已跳转事件", app_toast.LENGTH_SHORT)
-                return@launch
-            }
-
-            val run_line = (0 until text.lineCount).firstOrNull { line ->
-                text.getLineString(line).trim() == "app.Run()"
-            }
-            val closing_line = if (run_line == null) {
-                (text.lineCount - 1 downTo 0).firstOrNull { line ->
-                    text.getLineString(line).trim() == "}"
-                }
-            } else null
-            val insert_line = run_line ?: closing_line ?: text.lineCount - 1
-            val indent = text.getLineString(insert_line).takeWhile { it == ' ' || it == '\t' }
-            val snippet = template.code.prependIndent(indent)
-            text.beginBatchEdit()
-            text.insert(insert_line, 0, snippet + "\n")
-            text.endBatchEdit()
-            capture_active_tab_state()
-            active_tab()?.has_changes = true
-            state.has_changes = true
-            schedule_editor_recovery_persist()
-            update_history_state()
-            move_cursor_to(insert_line, indent.length)
-            app_toast.show(this@editor_activity, "已生成并跳转事件", app_toast.LENGTH_SHORT)
-        }
-    }
-
-    private fun find_component_event_line(
-        text: Content,
-        component_id: String,
-        event_type: String
-    ): Int? {
-        val id = "\"$component_id\""
-        return (0 until text.lineCount).firstOrNull { line ->
-            val code = text.getLineString(line).replace(" ", "").replace("\t", "")
-            when (event_type) {
-                "click" -> code.contains("app.OnClick($id") ||
-                    code.contains("app.Button($id).OnClick(")
-                "long_click" -> code.contains("app.OnLongClick($id")
-                "text_change" -> code.contains("app.OnTextChanged($id")
-                "checked_change" -> code.contains("app.OnCheckedChange($id")
-                "progress_change" -> code.contains("app.OnProgressChange($id")
-                "rating_change" -> code.contains("app.OnRatingChange($id")
-                "date_change" -> code.contains("app.OnDateChange($id")
-                "time_change" -> code.contains("app.OnTimeChange($id")
-                "item_click" -> code.contains("app.OnItemClick($id")
-                else -> false
-            }
-        }
-    }
-
-    /** 打开独立布局设计器：编辑当前打开的 xml 文件，未打开 xml 时编辑项目 layout.xml。 */
-    private fun open_layout_designer() {
-        lifecycleScope.launch { save_dirty_open_files(show_toast = false) }
-        val intent = android.content.Intent(this, com.jmwl.gostudio.designer.layout_designer_activity::class.java)
-            .putExtra(com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_PROJECT_DIR, project_dir.absolutePath)
-        state.current_file_path?.takeIf { it.endsWith(".xml") }?.let {
-            intent.putExtra(com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_LAYOUT_FILE, it)
-        }
-        layout_designer_launcher.launch(intent)
-    }
-
-    /** 更多菜单「生成控件声明」：把当前布局 xml 中带 id 的控件生成为 ui.go，并在入口文件插入 bind 调用。 */
-    private fun generate_widget_bindings() {
-        val xml_path = state.current_file_path?.takeIf { it.endsWith(".xml") } ?: return
-        if (state.read_only) {
-            app_toast.show(this, "只读模式不能生成控件声明", app_toast.LENGTH_SHORT)
-            return
-        }
-        lifecycleScope.launch {
-            save_dirty_open_files(show_toast = false)
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val xml_file = File(xml_path)
-                    val generation = editor_generate_widget_bindings(xml_file.readText(), xml_file.name)
-                        .getOrThrow()
-                    val ui_file = File(project_dir, generation.source.file_name)
-                    ui_file.writeText(generation.content)
-
-                    // 入口文件（run_entry 或 main.go）里插入 bind 调用
-                    val build = project_manager.read_project_build_config(project_dir.absolutePath)
-                    val entry = File(project_dir, build.run_entry).canonicalFile
-                    val target = (entry.takeIf { it.isFile } ?: File(project_dir, "main.go")).canonicalFile
-                    var bind_status = editor_bind_call_status.ANCHOR_MISSING
-                    if (target.isFile) {
-                        val insertion = editor_insert_bind_call(target.readText(), generation.source.bind_func)
-                        if (insertion.status == editor_bind_call_status.INSERTED) {
-                            target.writeText(insertion.content)
-                        }
-                        bind_status = insertion.status
-                    }
-                    val message = buildString {
-                        append("已生成 ${ui_file.name}（${generation.bindings.size} 个控件）")
-                        when (bind_status) {
-                            editor_bind_call_status.INSERTED ->
-                                append("，已插入 ${generation.source.bind_func}(app)")
-                            editor_bind_call_status.ALREADY_PRESENT -> {}
-                            editor_bind_call_status.ANCHOR_MISSING ->
-                                append("；请手动调用 ${generation.source.bind_func}(app)")
-                        }
-                    }
-                    message to listOfNotNull(
-                        ui_file.absolutePath,
-                        target.takeIf { it.isFile }?.absolutePath
-                    )
-                }
-            }
-            result.onSuccess { (message, changed_paths) ->
-                refresh_files_after_ai_edit(changed_paths)
-                app_toast.show(this@editor_activity, message, app_toast.LENGTH_LONG)
-            }.onFailure { error ->
-                app_toast.show(this@editor_activity, "生成失败：${error.message.orEmpty()}", app_toast.LENGTH_LONG)
-            }
-        }
-    }
-
     private fun request_select_tab(file_path: String) {
         if (file_path == state.current_file_path) return
 
@@ -1481,12 +1293,8 @@ class editor_activity : ComponentActivity() {
             "builtin/build" -> handle_build_button_click()
             "builtin/test" -> run_go_tests()
             "builtin/tidy" -> run_go_mod_tidy()
-            "builtin/pack" -> pack_app_ui_project()
-            "builtin/run" -> run_go_project()
-            "builtin/generate-widget-bindings" -> generate_widget_bindings()
             "builtin/open-project-config" -> project_config_open_trigger++
             "builtin/toggle-markdown-preview" -> markdown_preview_toggle_trigger++
-            "builtin/open-designer" -> open_layout_designer()
             else -> logger_manager.w("editor_plugin", "未知的内置命令: $key")
         }
     }
@@ -1574,8 +1382,6 @@ class editor_activity : ComponentActivity() {
                 output_panel_state.task_stopping = false
                 return@launch
             }
-            val sdk_changed_files = upgrade_app_ui_runtime_sdk_if_needed()
-            if (sdk_changed_files.isNotEmpty()) refresh_files_after_ai_edit(sdk_changed_files)
 
             val success = try {
                 val build = project_manager.read_project_build_config(project_dir.absolutePath)
@@ -1619,11 +1425,6 @@ class editor_activity : ComponentActivity() {
             app_toast.show(this, "当前项目不是 Go 项目", app_toast.LENGTH_SHORT)
             return
         }
-        // AndLua 式 App 项目：layout.xml + Go 逻辑，构建后在宿主界面内运行
-        if (File(project_dir, "layout.xml").isFile) {
-            build_and_run_app_ui_project()
-            return
-        }
 
         val project_environment = toolchain_manager.project_environment(project_dir.absolutePath)
         if (project_environment.missing.isNotEmpty()) {
@@ -1650,347 +1451,6 @@ class editor_activity : ComponentActivity() {
                         ArrayList(project_environment.environment.map { (key, value) -> "$key=$value" })
                     )
             )
-        }
-    }
-
-    /**
-     * 打包独立 APK：构建 → 注入壳模板 → apksig 签名 → 保存到项目 bin/ 目录。
-     */
-    private fun pack_app_ui_project() {
-        sidebar_log_open_trigger++
-        if (detected_project_info.kind != project_kind.GO) {
-            app_toast.show(this, "当前项目不是 Go 项目", app_toast.LENGTH_SHORT)
-            return
-        }
-        if (!File(project_dir, "layout.xml").isFile) {
-            app_toast.show(this, "不是 App 界面项目（缺少 layout.xml）", app_toast.LENGTH_SHORT)
-            return
-        }
-        val project_environment = toolchain_manager.project_environment(project_dir.absolutePath)
-        if (project_environment.missing.isNotEmpty()) {
-            app_toast.show(this, project_environment.missing.joinToString("；"), app_toast.LENGTH_LONG)
-            return
-        }
-        if (go_build_job?.isActive == true || go_run_job?.isActive == true) {
-            app_toast.show(this, "任务正在运行中", app_toast.LENGTH_SHORT)
-            return
-        }
-        go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output.key
-            output_panel_state.clear_output()
-            output_panel_state.task_running = true
-            output_panel_state.task_stopping = false
-            output_panel_state.append_output("正在打包 APK...", editor_output_line_level.INFO)
-            if (!save_dirty_open_files(show_toast = false)) {
-                output_panel_state.append_output("打包取消，文件保存失败", editor_output_line_level.ERROR)
-                output_panel_state.task_running = false
-                return@launch
-            }
-            val sdk_changed_files = upgrade_app_ui_runtime_sdk_if_needed()
-            if (sdk_changed_files.isNotEmpty()) refresh_files_after_ai_edit(sdk_changed_files)
-
-            // 1. 编译（so 模式：先备好内置 NDK sysroot 与 zig，再 cgo c-shared 构建 .so）
-            val build = project_manager.read_project_build_config(project_dir.absolutePath)
-            val bin_dir = File(project_dir, "bin")
-            bin_dir.mkdirs()
-            val binary = File(bin_dir, so_build_support.SO_OUTPUT_NAME)
-            val zig_ready = try {
-                so_build_support.ensure_sysroot(this@editor_activity) { line ->
-                    output_panel_state.append_output(line, output_level_for_line(line))
-                }
-                so_build_support.ensure_zig_installed { line ->
-                    output_panel_state.append_output(line, output_level_for_line(line))
-                }
-            } catch (_: CancellationException) {
-                output_panel_state.append_output("打包已停止", editor_output_line_level.WARNING)
-                return@launch
-            } catch (e: Exception) {
-                output_panel_state.append_output("so 构建环境准备失败: ${e.message}", editor_output_line_level.ERROR)
-                app_toast.show(this@editor_activity, "打包失败", app_toast.LENGTH_LONG)
-                return@launch
-            }
-            if (!zig_ready) {
-                output_panel_state.append_output("zig 不可用，打包终止", editor_output_line_level.ERROR)
-                app_toast.show(this@editor_activity, "打包失败", app_toast.LENGTH_LONG)
-                return@launch
-            }
-            val build_ok = try {
-                proot_manager.execute_command_with_environment(
-                    command = build_go_build_command(
-                        // so 标签与用户已有 tags 合成单个 -tags，避免两个 -tags 冲突
-                        build.copy(build_tags = so_build_support.append_build_tag(build.build_tags, "so"))
-                    ) + " -buildmode=c-shared -o " + shell_quote(binary.absolutePath) + " " + shell_quote(build.run_entry),
-                    working_dir = project_dir.absolutePath,
-                    // 打包产物是 cgo c-shared 的 arm64 .so，由壳 App 从 lib/arm64-v8a/ 加载：
-                    // 按 GOOS=android 编译让标准库原生适配 Android（CA 证书目录等）；
-                    // cgo 交叉由 zig cc + 内置 NDK sysroot 完成（配方见 so_build_support）
-                    extra_environment = project_environment.environment + mapOf(
-                        "GOOS" to "android",
-                        "GOARCH" to "arm64"
-                    ) + so_build_support.cgo_build_environment(
-                        sysroot_guest_dir = so_build_support.guest_sysroot_dir(),
-                        zig_cache_guest_dir = so_build_support.guest_zig_cache_dir()
-                    ),
-                    on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
-                )
-            } catch (_: CancellationException) {
-                output_panel_state.append_output("打包已停止", editor_output_line_level.WARNING)
-                return@launch
-            }
-
-            if (!build_ok) {
-                output_panel_state.append_output("构建失败，打包终止", editor_output_line_level.ERROR)
-                app_toast.show(this@editor_activity, "构建失败", app_toast.LENGTH_LONG)
-                return@launch
-            }
-
-            // 2. 注入 + 改写 App 信息 + 签名（后台执行）
-            val ide_config = project_manager.read_project_ide_config(project_dir.absolutePath)
-            val app_config = ide_config.app
-            val icon_file = app_config.icon_path.takeIf { it.isNotBlank() }?.let { File(project_dir, it) }
-            // 包名留空时按项目名推导（与建项目时的默认规则一致），并校验合法性
-            val package_name = app_config.package_name.ifBlank { "com.gs.${project_dir.name}" }
-            if (!valid_android_package_name(package_name)) {
-                output_panel_state.append_output(
-                    "包名不合法: $package_name（需形如 com.example.app），已用默认包名打包",
-                    editor_output_line_level.WARNING
-                )
-            }
-            val effective_package = if (valid_android_package_name(package_name)) package_name else "com.gs.${project_dir.name}"
-            val output_apk = File(bin_dir, project_dir.name + ".apk")
-            val result = withContext(Dispatchers.IO) {
-                com.jmwl.gostudio.runtime.apk_packer.pack(
-                    context = this@editor_activity,
-                    layout_file = File(project_dir, "layout.xml"),
-                    binary_file = binary,
-                    output_apk = output_apk,
-                    app_name = app_config.app_name.ifBlank { project_dir.name },
-                    package_name = effective_package,
-                    version_name = app_config.version_name,
-                    version_code = app_config.version_code,
-                    icon_file = icon_file,
-                    image_dir = File(project_dir, "images"),
-                    float_dir = File(project_dir, "floats"),
-                    audio_dir = File(project_dir, "audio")
-                )
-            }
-            output_panel_state.task_running = false
-            output_panel_state.task_stopping = false
-
-            result.fold(
-                onSuccess = {
-                    val size_mb = "%.1f".format(output_apk.length() / 1024.0 / 1024.0)
-                    output_panel_state.append_output(
-                        "打包完成: ${output_apk.absolutePath} (${size_mb}MB) · 包名 $effective_package · 版本 v${app_config.version_name}(${app_config.version_code})",
-                        editor_output_line_level.SUCCESS
-                    )
-                    if (state.editor_settings.pack_auto_install) {
-                        app_toast.show(this@editor_activity, "打包完成，正在安装…", app_toast.LENGTH_SHORT)
-                        install_packed_apk(output_apk)
-                    } else {
-                        export_packed_apk(output_apk, project_dir.name, app_config.version_name)
-                    }
-                },
-                onFailure = { e ->
-                    logger_manager.e("editor_activity", "APK 打包失败", e)
-                    output_panel_state.append_output("打包失败: ${e.message}", editor_output_line_level.ERROR)
-                    app_toast.show(this@editor_activity, "打包失败", app_toast.LENGTH_LONG)
-                }
-            )
-        }
-    }
-
-    /**
-     * 未开启「打包后自动安装」时，把 APK 导出到公共 Download/gostudio/apks，
-     * 命名「项目名-v版本名.apk」（如 ggsh-v1.0.1.apk）。
-     */
-    private fun export_packed_apk(apk_file: File, project_name: String, version_name: String) {
-        val display_version = version_name.trim().ifBlank { "1.0" }.removePrefix("v")
-        val display_name = "$project_name-v$display_version.apk"
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                com.jmwl.gostudio.runtime.build_exporter.export_to_downloads(
-                    this@editor_activity, apk_file, display_name, subdir = "apks"
-                )
-            }
-            result.fold(
-                onSuccess = { path ->
-                    output_panel_state.append_output("APK 已导出: $path", editor_output_line_level.SUCCESS)
-                    app_toast.show(this@editor_activity, "已导出 $display_name", app_toast.LENGTH_LONG)
-                },
-                onFailure = { e ->
-                    output_panel_state.append_output("APK 导出失败: ${e.message}", editor_output_line_level.ERROR)
-                    app_toast.show(this@editor_activity, "导出失败，APK 在 bin/${apk_file.name}", app_toast.LENGTH_LONG)
-                }
-            )
-        }
-    }
-
-    /** Android 包名：至少两段，每段以字母开头，仅限字母/数字/下划线。 */
-    private fun valid_android_package_name(name: String): Boolean {
-        return Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(name.trim())
-    }
-
-    /** 打包完成后自动调起系统安装器（复用应用内更新的 FileProvider 目录）。 */
-    private fun install_packed_apk(apk_file: File) {
-        runCatching {
-            val update_dir = File(filesDir, "update").apply { mkdirs() }
-            val install_copy = File(update_dir, "pack-${apk_file.name}")
-            apk_file.copyTo(install_copy, overwrite = true)
-
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                this, "$packageName.file_provider", install_copy
-            )
-            startActivity(
-                android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                    addFlags(
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                }
-            )
-        }.onFailure { e ->
-            output_panel_state.append_output("调起安装失败: ${e.message}", editor_output_line_level.ERROR)
-            app_toast.show(this, "APK 已保存到 bin/${apk_file.name}", app_toast.LENGTH_LONG)
-        }
-    }
-
-    /**
-     * 旧项目 App SDK 缺新 API 或仍使用旧导入名时，自动升级并迁移。
-     * 判定两层：文件存在性（老迁移）+ sdk_version.txt 版本号（模板改动递增，
-     * 老项目没有版本文件或版本落后时重拷，让 page.go 等文件级新增 API 生效）。
-     */
-    private fun upgrade_app_ui_runtime_sdk_if_needed(): List<String> {
-        if (!File(project_dir, "layout.xml").isFile) return emptyList()
-        val changed_paths = mutableListOf<String>()
-        val sdk_dir = File(project_dir, "gostudio")
-        val sdk_file = File(sdk_dir, "gostudio.go")
-        val root_mod = File(project_dir, "go.mod")
-        val template_version = runCatching {
-            gostudio_application.instance.assets.open("templates/app-ui/gostudio/sdk_version.txt")
-                .bufferedReader().use { it.readText().trim() }
-        }.getOrNull()
-        val version_is_current = template_version == null ||
-            File(sdk_dir, "sdk_version.txt").takeIf { it.isFile }?.readText()?.trim() == template_version
-        val sdk_is_current = version_is_current &&
-            sdk_file.isFile &&
-            sdk_file.readText().contains("package appsdk") &&
-            File(sdk_dir, "view.go").isFile &&
-            File(sdk_dir, "image.go").isFile &&
-            File(sdk_dir, "collection.go").isFile &&
-            File(sdk_dir, "float.go").isFile &&
-            File(sdk_dir, "netdns.go").isFile
-        val mod_is_current = root_mod.isFile && root_mod.readText().contains(
-            "replace gostudio/appsdk => ./gostudio"
-        )
-        if (sdk_is_current && mod_is_current) return emptyList()
-
-        sdk_dir.mkdirs()
-        val asset_dir = "templates/app-ui/gostudio"
-        gostudio_application.instance.assets.list(asset_dir)?.forEach { file_name ->
-            gostudio_application.instance.assets.open("$asset_dir/$file_name").use { input ->
-                File(sdk_dir, file_name).outputStream().use { output -> input.copyTo(output) }
-                changed_paths += File(sdk_dir, file_name).absolutePath
-            }
-        }
-
-        if (root_mod.isFile) {
-            val old_mod = root_mod.readText()
-            val new_mod = old_mod
-                .replace("require gostudio v0.0.0", "require gostudio/appsdk v0.0.0")
-                .replace("replace gostudio => ./gostudio", "replace gostudio/appsdk => ./gostudio")
-            if (new_mod != old_mod) {
-                root_mod.writeText(new_mod)
-                changed_paths += root_mod.absolutePath
-            }
-        }
-
-        project_dir.walkTopDown()
-            .filter {
-                it.isFile && it.extension == "go" &&
-                    it.absolutePath != sdk_file.absolutePath &&
-                    !it.absolutePath.contains("/gostudio/") &&
-                    !it.absolutePath.contains("/bin/") &&
-                    !it.absolutePath.contains("/vendor/") &&
-                    !it.absolutePath.contains("/.git/")
-            }
-            .forEach { file ->
-                val old = file.readText()
-                val updated = old
-                    .replace("\"gostudio\"", "\"gostudio/appsdk\"")
-                    .replace("gostudio.Start()", "appsdk.Start()")
-                    .replace(Regex("""\bgostudio\."""), "appsdk.")
-                if (updated != old) {
-                    file.writeText(updated)
-                    changed_paths += file.absolutePath
-                }
-            }
-        return changed_paths
-    }
-
-    /**
-     * 构建并运行 AndLua 式 App 项目：go build 产出二进制后，
-     * 打开宿主运行界面（layout.xml 渲染 + Go 逻辑进程通过 JSON 行协议驱动界面）。
-     */
-    private fun build_and_run_app_ui_project() {
-        sidebar_log_open_trigger++
-        val project_environment = toolchain_manager.project_environment(project_dir.absolutePath)
-        if (project_environment.missing.isNotEmpty()) {
-            val message = project_environment.missing.joinToString("；")
-            app_toast.show(this, message, app_toast.LENGTH_LONG)
-            output_panel_state.append_output("错误: $message", editor_output_line_level.ERROR)
-            return
-        }
-        if (go_build_job?.isActive == true || go_run_job?.isActive == true) {
-            app_toast.show(this, "任务正在运行中", app_toast.LENGTH_SHORT)
-            return
-        }
-        go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output.key
-            output_panel_state.clear_output()
-            output_panel_state.task_running = true
-            output_panel_state.task_stopping = false
-            output_panel_state.append_output("正在构建...", editor_output_line_level.INFO)
-            if (!save_dirty_open_files(show_toast = false)) {
-                output_panel_state.append_output("运行取消，文件保存失败", editor_output_line_level.ERROR)
-                output_panel_state.task_running = false
-                output_panel_state.task_stopping = false
-                return@launch
-            }
-            val sdk_changed_files = upgrade_app_ui_runtime_sdk_if_needed()
-            if (sdk_changed_files.isNotEmpty()) refresh_files_after_ai_edit(sdk_changed_files)
-
-            val success = try {
-                val build = project_manager.read_project_build_config(project_dir.absolutePath)
-                val bin_dir = File(project_dir, "bin")
-                bin_dir.mkdirs()
-                val output = File(bin_dir, project_dir.name).absolutePath
-                proot_manager.execute_command_with_environment(
-                    command = build_go_build_command(build) + " -o " + shell_quote(output) + " " + shell_quote(build.run_entry),
-                    working_dir = project_dir.absolutePath,
-                    extra_environment = project_environment.environment,
-                    on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
-                )
-            } catch (_: CancellationException) {
-                output_panel_state.append_output("运行已停止", editor_output_line_level.WARNING)
-                return@launch
-            } finally {
-                output_panel_state.task_running = false
-                output_panel_state.task_stopping = false
-            }
-
-            if (success) {
-                output_panel_state.append_output("启动宿主运行: ${project_dir.name}", editor_output_line_level.SUCCESS)
-                sidebar_log_close_trigger++
-                startActivity(
-                    Intent(this@editor_activity, runtime_host_activity::class.java)
-                        .putExtra(runtime_host_activity.EXTRA_PROJECT_DIR, project_dir.absolutePath)
-                )
-            } else {
-                output_panel_state.append_output("构建失败", editor_output_line_level.ERROR)
-                app_toast.show(this@editor_activity, "构建失败", app_toast.LENGTH_LONG)
-            }
         }
     }
 

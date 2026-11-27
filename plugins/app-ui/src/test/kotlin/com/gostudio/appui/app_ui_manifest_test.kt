@@ -115,4 +115,12 @@ class app_ui_manifest_test {
         val install = zig.install as com.jmwl.gostudio.pluginruntime.toolchain_recipe.apk
         assertThat(install.packages).contains("zig")
     }
+
+    @Test
+    fun `pack auto install setting is a plugin-scoped boolean defaulting to true`() {
+        val setting = manifest().configurations.single { it.key == SETTING_PACK_AUTO_INSTALL }
+        assertThat(setting.type).isEqualTo("boolean")
+        assertThat(setting.scope).isEqualTo("plugin")
+        assertThat(setting.default).isEqualTo(true)
+    }
 }

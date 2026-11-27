@@ -253,41 +253,6 @@ require (
 )
 """.trim() + "\n"
 
-    private val TEMPLATE_APP_UI_MAIN =
-"""
-package main
-
-import "gostudio/appsdk"
-
-func main() {
-	app := appsdk.Start()
-	tv := app.Text("tv")
-
-	app.Button("btn").OnClick(func() {
-		name, _ := app.Text("input").GetText()
-		if name == "" {
-			name = "GoStudio"
-		}
-		tv.SetText("你好，" + name + "！")
-	})
-
-	app.Run()
-}
-
-""".trim() + "\n"
-
-    private val TEMPLATE_APP_UI_MOD =
-"""
-module demo
-
-go 1.21
-
-require gostudio/appsdk v0.0.0
-
-replace gostudio/appsdk => ./gostudio
-""".trim() + "\n"
-
-
     @Test
     fun `hello_template_files_are_byte_identical`() {
         val dir = tmp.newFolder()
@@ -324,13 +289,4 @@ replace gostudio/appsdk => ./gostudio
         assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_GORM_MOD)
     }
 
-    @Test
-    fun `app_ui_layout_files_are_byte_identical`() {
-        val dir = tmp.newFolder()
-        project_manager.write_app_ui_layout_files(dir, "demo")
-        assertThat(File(dir, "main.go").readText()).isEqualTo(TEMPLATE_APP_UI_MAIN)
-        assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_APP_UI_MOD)
-        assertThat(File(dir, "layout.xml").isFile).isTrue()
-        assertThat(File(dir, "floats/note.xml").isFile).isTrue()
-    }
 }

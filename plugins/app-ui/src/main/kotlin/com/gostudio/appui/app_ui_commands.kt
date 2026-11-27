@@ -20,6 +20,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal const val SETTING_PACK_AUTO_INSTALL = "packAutoInstall"
+
 internal class app_ui_commands(private val services: PluginContext) {
 
     private val busy = AtomicBoolean(false)
@@ -147,17 +149,21 @@ internal class app_ui_commands(private val services: PluginContext) {
             packed.fold(
                 onSuccess = { file ->
                     services.ui.toast("打包完成: ${file.name} (${size_mb(file)}MB)")
-                    when (services.ui.choose(
-                        "打包完成",
-                        listOf(
-                            Ui.Choice("install", "安装"),
-                            Ui.Choice("export", "导出到下载"),
-                            Ui.Choice("share", "分享")
-                        )
-                    )?.id) {
-                        "install" -> install_apk(file)
-                        "export" -> export_apk(file, project.name, settings.version_name)
-                        "share" -> share_apk(file)
+                    if (services.settings.get(SETTING_PACK_AUTO_INSTALL) == true) {
+                        install_apk(file)
+                    } else {
+                        when (services.ui.choose(
+                            "打包完成",
+                            listOf(
+                                Ui.Choice("install", "安装"),
+                                Ui.Choice("export", "导出到下载"),
+                                Ui.Choice("share", "分享")
+                            )
+                        )?.id) {
+                            "install" -> install_apk(file)
+                            "export" -> export_apk(file, project.name, settings.version_name)
+                            "share" -> share_apk(file)
+                        }
                     }
                 },
                 onFailure = { e ->
