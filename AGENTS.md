@@ -11,7 +11,7 @@ GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :app:test
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-runtime:testDebugUnitTest
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:testDebugUnitTest
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:exportSdk
-cd examples/plugins-kotlin/template && GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew buildPlugin
+GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew -p examples/plugins-kotlin/template buildPlugin
 bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt
 ```
 

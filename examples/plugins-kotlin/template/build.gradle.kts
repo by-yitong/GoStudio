@@ -57,6 +57,7 @@ android {
 
 dependencies {
     compileOnly(files("libs/plugin-api.jar"))
+    compileOnly(kotlin("stdlib"))
     compileOnly(platform(libs.androidx.compose.bom))
     compileOnly(libs.androidx.compose.runtime)
     compileOnly(libs.androidx.ui)
@@ -68,8 +69,13 @@ dependencies {
 val manifestFile = layout.projectDirectory.file("plugin/manifest.json").asFile
 val assetsSource = layout.projectDirectory.dir("plugin-assets").asFile
 val distDir = layout.projectDirectory.dir("dist").asFile
+val pluginNamespace = android.namespace ?: fail("android.namespace 没有配置")
 
 fun fail(message: String): Nothing = throw GradleException(message)
+
+fun isWindows(): Boolean = System.getProperty("os.name").lowercase().contains("windows")
+
+fun buildToolName(base: String, windowsName: String): String = if (isWindows()) windowsName else base
 
 fun versionKey(name: String): List<Int> = name.split(Regex("[.\\-]")).map { part -> part.toIntOrNull() ?: 0 }
 
@@ -105,8 +111,9 @@ fun resolveSdk(): File {
 
 fun resolveBuildTools(sdk: File): File {
     val root = File(sdk, "build-tools")
-    val best = root.listFiles()?.filter { File(it, "d8").isFile }?.maxWithOrNull { a, b -> compareVersion(a.name, b.name) }
-    return best ?: fail("在 ${root.absolutePath} 里找不到带 d8 的 build-tools,请先用 SDK Manager 装一个 build-tools 版本")
+    val d8Name = buildToolName("d8", "d8.bat")
+    val best = root.listFiles()?.filter { File(it, d8Name).isFile }?.maxWithOrNull { a, b -> compareVersion(a.name, b.name) }
+    return best ?: fail("在 ${root.absolutePath} 里找不到带 $d8Name 的 build-tools,请先用 SDK Manager 装一个 build-tools 版本")
 }
 
 fun resolveAndroidJar(sdk: File): File {
@@ -120,8 +127,11 @@ fun dexEntryName(name: String): Int = name.removePrefix("classes").removeSuffix(
 fun validateManifest(json: JSONObject): List<String> {
     val errors = mutableListOf<String>()
     for (key in listOf("id", "name", "version")) {
-        val value = json.optString(key, "")
-        if (value.isBlank()) errors.add("缺少必填字段 $key")
+        val value = json.opt(key)
+        when {
+            value == null -> errors.add("缺少必填字段 $key")
+            value !is String || value.isBlank() -> errors.add("字段 $key 必须是非空字符串")
+        }
     }
     val commandIds = mutableSetOf<String>()
     json.optJSONArray("commands")?.let { array ->
@@ -166,8 +176,11 @@ fun validateManifest(json: JSONObject): List<String> {
             }
         }
     }
-    if (json.optString("entry", "").isNotEmpty() && !json.has("api")) {
-        errors.add("声明了 entry(代码插件)就必须同时声明 api")
+    if (json.optString("entry", "").isNotEmpty()) {
+        val api = json.opt("api")
+        if (api !is Number || api.toInt() <= 0) {
+            errors.add("声明了 entry(代码插件)就必须声明大于 0 的整数 api")
+        }
     }
     return errors
 }
@@ -182,6 +195,16 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     val manifestErrors = validateManifest(manifestJson)
     if (manifestErrors.isNotEmpty()) {
         fail("清单校验未通过:\n" + manifestErrors.joinToString("\n") { "  - $it" })
+    }
+    val ownBuildPath = File(projectDir, "build").canonicalPath
+    val runtimeDeps = configurations.getByName("releaseRuntimeClasspath").files
+        .filter { it.name != "android.jar" && !it.canonicalPath.startsWith(ownBuildPath) }
+    if (runtimeDeps.isNotEmpty()) {
+        fail(
+            "插件包不携带 implementation 依赖(检测到 ${runtimeDeps.size} 个):\n" +
+                runtimeDeps.take(10).joinToString("\n") { "  - ${it.name}" } +
+                "\n宿主已提供的库请写成 compileOnly;其他库暂不支持打进插件包"
+        )
     }
     val pluginId = manifestJson.getString("id")
     val pluginVersion = manifestJson.getString("version")
@@ -208,9 +231,18 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         }
     }
 
-    val classFiles = classesDir.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }.sortedBy { it.path }
+    val namespacePath = pluginNamespace.replace('.', '/')
+    val rClassPath = "$namespacePath/R.class"
+    val rInnerPrefix = namespacePath + "/R$"
+    val classFiles = classesDir.walkTopDown()
+        .filter { it.isFile && it.name.endsWith(".class") }
+        .filter {
+            val relative = it.relativeTo(classesDir).path.replace(File.separatorChar, '/')
+            relative != rClassPath && !relative.startsWith(rInnerPrefix)
+        }
+        .sortedBy { it.path }
     val d8Command = mutableListOf(
-        File(buildTools, "d8").absolutePath,
+        File(buildTools, buildToolName("d8", "d8.bat")).absolutePath,
         "--release",
         "--min-api", "26",
         "--lib", resolveAndroidJar(sdk).absolutePath,
@@ -231,8 +263,9 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
 
     val dump = StringBuilder()
     for (dex in dexFiles) {
-        val process = ProcessBuilder(listOf(File(buildTools, "dexdump").absolutePath, "-d", dex.absolutePath))
-            .redirectErrorStream(true).start()
+        val process = ProcessBuilder(
+            listOf(File(buildTools, buildToolName("dexdump", "dexdump.exe")).absolutePath, "-d", dex.absolutePath)
+        ).redirectErrorStream(true).start()
         val text = process.inputStream.bufferedReader().readText()
         if (process.waitFor() != 0) fail("dexdump 执行失败:${text.take(500)}")
         dump.append(text)
@@ -257,7 +290,8 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         "Lkotlinx/coroutines/",
         "Landroidx/",
         "Lcom/google/android/material/",
-        "Lcom/jmwl/gostudio/pluginapi/"
+        "Lcom/jmwl/gostudio/pluginapi/",
+        "Lcom/android/apksig/"
     )
     val bundled = definedClasses.filter { descriptor -> reservedPrefixes.any { descriptor.startsWith(it) } }
     if (bundled.isNotEmpty()) {
@@ -267,12 +301,35 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         )
     }
 
-    if (dumpText.contains("Landroidx/compose/material/icons/")) {
-        fail(
-            "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
-                "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
+        if (dumpText.contains("Landroidx/compose/material/icons/")) {
+            fail(
+                "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
+                    "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
+            )
+        }
+
+        val referencedTypes = Regex("L[\\w$/]+;").findAll(dumpText).map { it.value }.toSortedSet()
+        val providedPrefixes = listOf(
+            "Ljava/",
+            "Ljavax/",
+            "Landroid/",
+            "Ldalvik/",
+            "Lkotlin/",
+            "Lkotlinx/coroutines/",
+            "Landroidx/",
+            "Lcom/google/android/material/",
+            "Lcom/jmwl/gostudio/pluginapi/",
+            "Lcom/android/apksig/"
         )
-    }
+        val undefinedTypes = referencedTypes.filter { type ->
+            providedPrefixes.none { type.startsWith(it) } && type !in definedClasses
+        }
+        if (undefinedTypes.isNotEmpty()) {
+            fail(
+                "code.jar 引用了 dex 里没有定义的类,真机运行会 NoClassDefFoundError。这些依赖要么写成 compileOnly(宿主自带),要么暂不支持打进插件包:\n" +
+                    undefinedTypes.take(20).joinToString("\n") { "  - $it" }
+            )
+        }
 
     val codeJar = File(projectDir, "build/plugin/code.jar")
     codeJar.parentFile?.mkdirs()

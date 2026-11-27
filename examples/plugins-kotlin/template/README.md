@@ -6,12 +6,15 @@
 ./gradlew buildPlugin
 ```
 
-产物在 `dist/<插件id>-<版本>.zip`。构建过程自动做四项校验,不通过会失败并给出中文提示:
+产物在 `dist/<插件id>-<版本>.zip`。构建过程自动做五项校验,不通过会失败并给出中文提示:
 
-1. `plugin/manifest.json` 合法:必填字段齐全,`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;有 `entry` 时必须声明 `api`。
+1. `plugin/manifest.json` 合法:必填字段齐全,`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;有 `entry` 时必须声明大于 0 的整数 `api`。
 2. 入口类在 dex 里,且实现了 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。
-3. `code.jar` 里没有打进宿主保留清单里的库(kotlin、kotlinx.coroutines、androidx.*、com.google.android.material.*、com.jmwl.gostudio.pluginapi.*)——这些依赖必须写成 `compileOnly`。
+3. `code.jar` 里没有打进宿主保留清单里的库(kotlin、kotlinx.coroutines、androidx.*、com.google.android.material.*、com.jmwl.gostudio.pluginapi.*、com.android.apksig.*)。
 4. `code.jar` 里没有引用图标库 `androidx.compose.material.icons`(不在保留清单里,正式版会崩)。要图标:用 `ui.icon("名字")`,或用 `ImageVector.Builder` 把图标写成代码。
+5. dex 引用到的每个类型,要么在 dex 里有定义,要么属于宿主运行时(java、android、dalvik 和保留清单里的库)——引用了带不进插件包的库会在这里拦下,避免真机 `NoClassDefFoundError`。
+
+**注意:`implementation` 依赖不支持。** 插件包不携带任何 `implementation` 依赖,构建时检测到就直接失败。宿主已经提供的库(kotlin、coroutines、compose、androidx.*、material、插件接口本身)写成 `compileOnly`;宿主没有的第三方库目前不支持打进插件包。
 
 ## 前置条件
 
@@ -42,7 +45,7 @@ dist/                  产物目录(不入库)
 
 ## 打包流程
 
-`buildPlugin` 依次做:release 编译 → 从本模块的 `classes.jar` 解出 .class → `d8 --release --min-api 26` 出 `classes*.dex` → 四项校验 → 把 `classes*.dex` 压成 `code.jar`,连同 `manifest.json`、`plugin-assets/` 压成 `dist/<id>-<版本>.zip`。
+`buildPlugin` 依次做:release 编译 → 从本模块的 `classes.jar` 解出 .class(排除 AGP 生成的 R 类)→ `d8 --release --min-api 26` 出 `classes*.dex` → 五项校验 → 把 `classes*.dex` 压成 `code.jar`,连同 `manifest.json`、`plugin-assets/` 压成 `dist/<id>-<版本>.zip`。
 
 zip 结构(顶层目录名必须等于清单 `id`):
 

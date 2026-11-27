@@ -45,7 +45,7 @@ class SmokePlugin : GostudioPlugin {
             handle.stop()
             delay(1000)
             storage.set("process_stop_exit", handle.exitCode.value?.toString() ?: "none")
-            val closed = handle.stdout.isClosedForReceive && handle.stderr.isClosedForReceive
+            val closed = handle.stdout.tryReceive().isClosed && handle.stderr.tryReceive().isClosed
             storage.set("process_channels_closed", if (closed) "1" else "0")
         } catch (e: CancellationException) {
             throw e
