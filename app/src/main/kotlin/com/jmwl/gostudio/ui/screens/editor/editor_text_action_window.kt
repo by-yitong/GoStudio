@@ -104,7 +104,7 @@ class editor_text_action_window(
 
     /** 块注释动作按钮：给选中区域加上/去掉语言的块注释符 */
     private fun create_block_comment_button(): ImageButton {
-        return create_action_button(R.drawable.ic_editor_comment, "块注释") {
+        return create_action_button(R.drawable.ic_editor_block_comment, "块注释") {
             on_toggle_block_comment()
             dismiss()
         }

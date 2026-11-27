@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.jmwl.gostudio.plugins.host.toolchain_status_store
 import com.jmwl.gostudio.project.project_creation_runner
@@ -46,6 +47,7 @@ class main_activity : ComponentActivity() {
     private var toolchain_tasks by mutableStateOf<List<toolchain_trigger>>(emptyList())
     private var custom_toolchain_dialog by mutableStateOf<toolchain_custom_install_request?>(null)
     private var last_handled_creation_sequence = 0L
+    private var pending_creation_notice: project_creation_state? = null
 
     // 其他应用（QQ 等）「用其他应用打开」传进来的 zip：启动后直接进入导入流程
     private var external_zip by mutableStateOf<Uri?>(null)
@@ -118,6 +120,28 @@ class main_activity : ComponentActivity() {
         super.onResume()
         // 从编辑器返回时刷新最近项目（项目图标等配置可能已变化）
         lifecycleScope.launch { reload_recent_projects() }
+        surface_pending_creation_notice()
+    }
+
+    /** 创建项目完成时 App 若在后台，提示与进入编辑器都会被系统拦下；回到前台后在这里补上 */
+    private fun surface_pending_creation_notice() {
+        val notice = pending_creation_notice ?: return
+        pending_creation_notice = null
+        when (notice) {
+            is project_creation_state.completed -> {
+                val suffix = notice.after_create_message?.let { "（$it）" } ?: ""
+                app_toast.show(
+                    this,
+                    "项目已创建: ${notice.project_dir.name}$suffix",
+                    if (suffix.isEmpty()) app_toast.LENGTH_SHORT else app_toast.LENGTH_LONG
+                )
+                open_editor(notice.project_dir.name, notice.project_dir.absolutePath)
+            }
+            is project_creation_state.failed -> {
+                app_toast.show(this, "创建失败: ${notice.reason}", app_toast.LENGTH_LONG)
+            }
+            else -> {}
+        }
     }
 
     private fun load_initial_data() {
@@ -293,19 +317,27 @@ class main_activity : ComponentActivity() {
                             project_manager.add_recent_project(handled.project_dir.absolutePath)
                         }
                         reload_recent_projects()
-                        val suffix = handled.after_create_message?.let { "（$it）" } ?: ""
-                        app_toast.show(
-                            this@main_activity,
-                            "项目已创建: ${handled.project_dir.name}$suffix",
-                            if (suffix.isEmpty()) app_toast.LENGTH_SHORT else app_toast.LENGTH_LONG
-                        )
-                        open_editor(handled.project_dir.name, handled.project_dir.absolutePath)
+                        if (creation_notice_deferred(lifecycle.currentState)) {
+                            pending_creation_notice = handled
+                        } else {
+                            val suffix = handled.after_create_message?.let { "（$it）" } ?: ""
+                            app_toast.show(
+                                this@main_activity,
+                                "项目已创建: ${handled.project_dir.name}$suffix",
+                                if (suffix.isEmpty()) app_toast.LENGTH_SHORT else app_toast.LENGTH_LONG
+                            )
+                            open_editor(handled.project_dir.name, handled.project_dir.absolutePath)
+                        }
                     }
                     is project_creation_state.failed -> {
                         if (handled.sequence <= last_handled_creation_sequence) return@collect
                         last_handled_creation_sequence = handled.sequence
                         project_creation_runner.consume(handled.sequence)
-                        app_toast.show(this@main_activity, "创建失败: ${handled.reason}", app_toast.LENGTH_LONG)
+                        if (creation_notice_deferred(lifecycle.currentState)) {
+                            pending_creation_notice = handled
+                        } else {
+                            app_toast.show(this@main_activity, "创建失败: ${handled.reason}", app_toast.LENGTH_LONG)
+                        }
                     }
                     else -> {}
                 }
@@ -700,3 +732,7 @@ class main_activity : ComponentActivity() {
         )
     }
 }
+
+/** 后台状态下 toast 与 startActivity 都会被系统拦掉，创建结果回前台再提示 */
+internal fun creation_notice_deferred(state: Lifecycle.State): Boolean =
+    !state.isAtLeast(Lifecycle.State.STARTED)
