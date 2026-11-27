@@ -103,6 +103,7 @@ class editor_activity : ComponentActivity() {
     private lateinit var project_dir: File
     private lateinit var editor: CodeEditor
     private val state = editor_activity_state()
+    private val recreation_marker = Any()
     private val output_panel_state = editor_output_panel_state()
     private lateinit var detected_project_info: detected_project
     private var applying_editor_content = false
@@ -255,7 +256,7 @@ class editor_activity : ComponentActivity() {
             kind = editor_menu_project_kind
         )
         editor_project_holder.current = project_handle
-        if (savedInstanceState == null) {
+        if (lastCustomNonConfigurationInstance == null) {
             editor_plugin_events.project_opened(project_handle)
         }
         state.editor_settings = load_editor_settings(this)
@@ -301,6 +302,8 @@ class editor_activity : ComponentActivity() {
             apply_editor_settings(latest)
         }
     }
+
+    override fun onRetainCustomNonConfigurationInstance(): Any = recreation_marker
 
     override fun onDestroy() {
         editor_action_dispatcher.detach()

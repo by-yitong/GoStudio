@@ -35,7 +35,10 @@ import com.jmwl.gostudio.plugins.host.toolchain_status_store
 import com.jmwl.gostudio.ui.components.sub_page_top_bar
 import com.jmwl.gostudio.ui.theme.app_colors
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private var toolchain_probe_completed = false
 
 @Composable
 fun main_tools_screen(
@@ -51,10 +54,27 @@ fun main_tools_screen(
     val states by toolchain_status_store.states.collectAsState()
     val state_of = remember(states) { states.associateBy { it.id } }
     var confirm_uninstall by remember { mutableStateOf<toolchain_def?>(null) }
+    var first_probe_done by remember { mutableStateOf(toolchain_probe_completed) }
 
-    LaunchedEffect(Unit) { toolchain_status_store.refresh() }
+    LaunchedEffect(Unit) {
+        if (toolchain_probe_completed) {
+            toolchain_status_store.refresh()
+            first_probe_done = true
+            return@LaunchedEffect
+        }
+        try {
+            toolchain_status_store.refresh_once()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+        } finally {
+            toolchain_probe_completed = true
+            first_probe_done = true
+        }
+    }
 
     val toolchains_probing = toolchains.isNotEmpty() && states.isEmpty()
+    val probing = toolchains_probing || (toolchains.isNotEmpty() && !first_probe_done)
     val core = toolchains.filter { it.category == "core" }
     val language_servers = toolchains.filter { it.category == "languageServer" }
     val development = toolchains.filter { it.category != "core" && it.category != "languageServer" }
@@ -95,7 +115,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
-                            probing = toolchains_probing,
+                            probing = probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -113,7 +133,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
-                            probing = toolchains_probing,
+                            probing = probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -131,7 +151,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
-                            probing = toolchains_probing,
+                            probing = probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -207,6 +227,54 @@ private fun toolchain_has_update(def: toolchain_def, state: toolchain_state?): B
     return installed != declared
 }
 
+internal enum class toolchain_card_action { PROBING, INSTALL, UPDATE }
+
+internal data class toolchain_card_view(
+    val status_text: String,
+    val status_danger: Boolean,
+    val installed: Boolean,
+    val installing: Boolean,
+    val show_uninstall: Boolean,
+    val action: toolchain_card_action?
+)
+
+internal fun toolchain_card_view_of(
+    def: toolchain_def,
+    state: toolchain_state?,
+    probing: Boolean
+): toolchain_card_view {
+    val status = state?.status ?: ToolchainStatus.NOT_INSTALLED
+    val installed = status == ToolchainStatus.INSTALLED
+    val installed_version = state?.installed_version.orEmpty()
+    val has_update = installed && toolchain_has_update(def, state)
+    val installing = status == ToolchainStatus.INSTALLING
+    val status_text = when {
+        probing -> "检测中"
+        installing -> "安装中"
+        installed -> when {
+            has_update -> "可更新"
+            installed_version.isNotBlank() -> "已安装 · $installed_version"
+            else -> "已安装"
+        }
+        else -> "未安装"
+    }
+    val action = when {
+        installing -> null
+        probing -> toolchain_card_action.PROBING
+        status == ToolchainStatus.NOT_INSTALLED -> toolchain_card_action.INSTALL
+        has_update -> toolchain_card_action.UPDATE
+        else -> null
+    }
+    return toolchain_card_view(
+        status_text = status_text,
+        status_danger = has_update,
+        installed = installed,
+        installing = installing,
+        show_uninstall = installed && (def.uninstall != null || def.uninstall_recipe != null),
+        action = action
+    )
+}
+
 @Composable
 private fun main_tools_tool_card(
     def: toolchain_def,
@@ -217,22 +285,10 @@ private fun main_tools_tool_card(
     on_request_uninstall: () -> Unit
 ) {
     val colors = app_theme_provider.colors
-    val status = state?.status ?: ToolchainStatus.NOT_INSTALLED
-    val installed = status == ToolchainStatus.INSTALLED
-    val installed_version = state?.installed_version.orEmpty()
-    val has_update = installed && toolchain_has_update(def, state)
-    val can_uninstall = def.uninstall != null || def.uninstall_recipe != null
-    val status_text = when {
-        probing -> "检测中"
-        status == ToolchainStatus.INSTALLING -> "安装中"
-        status == ToolchainStatus.INSTALLED -> when {
-            has_update -> "可更新"
-            installed_version.isNotBlank() -> "已安装 · $installed_version"
-            else -> "已安装"
-        }
-        else -> "未安装"
-    }
-    val status_danger = has_update
+    val view = toolchain_card_view_of(def = def, state = state, probing = probing)
+    val installed = view.installed
+    val status_text = view.status_text
+    val status_danger = view.status_danger
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -314,14 +370,14 @@ private fun main_tools_tool_card(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (status == ToolchainStatus.INSTALLING) {
+                if (view.installing) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
                         color = colors.dialog_clone_bg
                     )
                 } else {
-                    if (installed && can_uninstall) {
+                    if (view.show_uninstall) {
                         TextButton(onClick = on_request_uninstall) {
                             Text(
                                 text = "卸载",
@@ -331,10 +387,11 @@ private fun main_tools_tool_card(
                             )
                         }
                     }
-                    when {
-                        probing -> main_tools_install_button("检测中", on_install, enabled = false)
-                        status == ToolchainStatus.NOT_INSTALLED -> main_tools_install_button("安装", on_install)
-                        has_update -> main_tools_install_button("更新", on_update)
+                    when (view.action) {
+                        toolchain_card_action.PROBING -> main_tools_install_button("检测中", on_install, enabled = false)
+                        toolchain_card_action.INSTALL -> main_tools_install_button("安装", on_install)
+                        toolchain_card_action.UPDATE -> main_tools_install_button("更新", on_update)
+                        null -> Unit
                     }
                 }
             }
