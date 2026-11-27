@@ -16,7 +16,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,7 +140,7 @@ private fun toolchain_install_sheet(toolchain_name: String, on_done: (Boolean) -
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.title_highlight,
-                    contentColor = Color.White
+                    contentColor = colors.dialog_clone_text
                 )
             ) {
                 Text("安装", fontSize = 15.sp)

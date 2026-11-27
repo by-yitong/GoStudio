@@ -7,7 +7,8 @@
 ```bash
 # 1. 在 GoStudio 仓库根目录(生成 examples/plugins-kotlin/template/libs/plugin-api.jar,不入库)
 ./gradlew :modules:plugin-api:exportSdk
-# 2. 在本目录(demo-everything)。libs/plugin-api.jar 缺失时会自动从 ../template/libs/ 复制;
+# 2. 在本目录(demo-everything)。libs/plugin-api.jar 缺失、或模板那份比本工程的更新(大小或修改时间不同)时,
+#    会自动从 ../template/libs/ 复制过来,保证接口更新后示例跟着刷新;
 #    local.properties 缺失时会按上级目录的 local.properties 自动生成(或设置 ANDROID_HOME)
 ./gradlew buildPlugin
 ```

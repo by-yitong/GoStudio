@@ -58,8 +58,8 @@ class DemoPlugin : GostudioPlugin {
 | container | 出现在哪 | 备注 |
 |---|---|---|
 | `sheet` | 底部弹层 | 宿主限制最大高度(约半屏) |
-| `page` | 主界面整页,从右侧推入,带返回 | 适合长内容 |
-| `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件;清单里 `title` 写空字符串 `""` 时不显示顶栏(全屏沉浸) |
+| `page` | 主界面整页,从右侧推入,带返回 | 适合长内容;切换深色模式、旋转屏幕时页面保留,不会被关闭 |
+| `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件;打开时宿主读清单 `title`:空字符串 `""` 不显示顶栏(全屏沉浸),非空显示带标题的顶栏;运行中 `scope.setTitle` 只改标题文字,不会让顶栏重新出现 |
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 | `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 
@@ -106,7 +106,8 @@ context.commands.register("open-dashboard") { args ->
 
 - 视图内容(`@Composable`)在**主线程**执行,按普通 Compose 规则写。
 - **弹层和悬浮窗的内容超出时,由插件自己加滚动**(宿主只限制最大高度,不帮你包滚动)。给内容套 `LazyColumn` 或 `Modifier.verticalScroll(rememberScrollState())`。
-- 全屏(`screen`)容器里可以用 `androidx.activity.compose.BackHandler` 拦截返回:顶栏的返回箭头会先交给视图里登记的返回处理,没有才关闭页面(`androidx.activity` 是宿主自带的库,写 `compileOnly`);顶栏隐藏时(标题为空字符串),返回就完全靠系统返回手势 / 按键走这个处理。
+- 全屏(`screen`)容器里可以用 `androidx.activity.compose.BackHandler` 拦截返回:顶栏的返回箭头会先交给视图里登记的返回处理,没有才关闭页面(`androidx.activity` 是宿主自带的库,写 `compileOnly`);顶栏隐藏时(清单 `title` 为空字符串),返回就完全靠系统返回手势 / 按键走这个处理。
+- 顶栏显不显示在打开视图时按清单 `title` 定死:`scope.setTitle("…")` 只改标题文字,对本来就没有顶栏的视图不会让它出现。
 - 界面配色用 `MaterialTheme.colorScheme`,会自动跟随 App 的深浅色和强调色;不要自造弹窗——确认框、输入框、选择列表用 `ui.confirm` / `ui.prompt` / `ui.choose`(见 [services.md](services.md))。
 - `scope.setTitle("标题")` 和 `scope.close(result)` 可以从任意线程调用。
 - 插件被停用 / 出错 / 卸载时,它打开中的界面会被宿主立即关闭。
@@ -167,7 +168,9 @@ context.tools.register("word-count") { input, options ->
 1. 整个目录拷贝到新项目根(符号链接不拷贝;二进制与非 UTF-8 文件原样拷贝、不重新编码;字段值里含 `..` 时直接拒绝创建);
 2. 文件名和 UTF-8 文本内容里的 `{{projectName}}`、`{{<字段id>}}` 被替换成真实值;
 3. `config` 里的键值写进项目配置(值同样支持占位符):键是点路径,都会写进去——`app.*` 对应配置里的 `app` 段(`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`),`demo.framework` 这类自造前缀写到独立的段;之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键;
-4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链;每条命令最多 10 分钟)。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标;失败时不进入项目:删除半成品目录、不写项目配置,并提示原因。
+4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链;每条命令最多 10 分钟)。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标。
+
+失败分两种,别混:第 1–3 步(**生成模板文件**)失败 → 删除半成品目录、不写项目配置、不进入项目,提示失败原因;第 4 步 **`afterCreate` 命令失败或超时** → 项目保留、项目配置照常写入、照常进入项目,只提示「初始化命令执行失败: <那条命令>」,进项目后可以手动补跑。
 
 注意:想让用户以后能改 `config` 写进去的值(如应用名),同时声明一个 `scope = "project"` 的设置项,不要只依赖配置文件。
 
@@ -222,6 +225,7 @@ context.commands.register("run") { args ->
 要点:
 
 - 判定顺序:项目配置的 `template` 命中 → 全部 `markers` 文件存在 → 都不中为内置 `go`。
+- 上面的例子里模板和项目类型的 `id` 都叫 `demo-site`,没问题:查重只在同一类贡献内部做。想区分得更清楚也可以起不同的名字(内置「App 界面」插件就是模板 `app-ui`、项目类型 `app-ui-project`)。
 - `actions` 的键只有五个:`run` / `build` / `preview` / `pack` / `design`;未声明的动作不出现在界面上。
 - 运行按钮:类型声明了 `run` 就执行它;类型既不是 `go` 又没声明 `run` 的项目,不显示运行和构建按钮。
 - `run` / `build` 这类动作常用 `tasks` + `processes` 配合,写法见 [services.md](services.md) 的 Tasks 一节。
@@ -253,6 +257,7 @@ context.commands.register("run") { args ->
 - 文件到语言的匹配:先 `fileNames` 精确匹配,再 `extensions` 小写匹配;都不命中按纯文本处理(不会默认当成 Go)。
 - **注释按钮按语言出现**:声明了 `lineComment` / `blockComment` 的语言,编辑器才有对应的注释切换和快捷键。比如 Go 有行注释与块注释;JSON 没声明任何注释符,就没有注释按钮。
 - `lsp.command` 在容器内执行、走标准输入输出,环境包含全部已安装工具链;`requiresToolchain` 指向的工具链没装时,该语言服务不启动(其他功能如高亮不受影响)。
+- 一门语言声明了多个扩展名(外层 `extensions` 两项以上,或 `lsp.extensions` 两项以上)时,**每个扩展名各起一条语言服务连接**,不共享——一个扩展名的进程挂了不会拖累另一个。
 - 编辑器里现有的补全 / 悬浮 / 格式化等开关,对你的语言服务同样生效。
 
 ## 工具链

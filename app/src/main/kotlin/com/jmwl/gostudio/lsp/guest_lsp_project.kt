@@ -35,9 +35,6 @@ class guest_lsp_project(
         runCatching { Gson().fromJson(raw, Map::class.java) }.getOrNull() ?: raw
     }
 
-    private val provider_lock = Any()
-    private var shared_provider: guest_lsp_stream_connection_provider? = null
-
     val project: LspProject = LspProject(projectPath = project_dir.absolutePath).apply {
         addServerDefinitions(lsp.extensions.map { extension ->
             create_extension_definition(extension.removePrefix("."))
@@ -45,21 +42,16 @@ class guest_lsp_project(
         init()
     }
 
-    internal fun shared_connection_provider(working_dir: String): guest_lsp_stream_connection_provider =
-        synchronized(provider_lock) {
-            shared_provider ?: guest_lsp_stream_connection_provider(
-                command_provider = lsp.command_provider,
-                working_dir = File(working_dir),
-                path = environment["PATH"] ?: "",
-                extra_environment = environment
-            ).also { shared_provider = it }
-        }
-
-    private fun create_extension_definition(extension: String): CustomLanguageServerDefinition =
+    internal fun create_extension_definition(extension: String): CustomLanguageServerDefinition =
         object : CustomLanguageServerDefinition(
             ext = extension,
             serverConnectProvider = CustomLanguageServerDefinition.ServerConnectProvider { working_dir ->
-                shared_connection_provider(working_dir)
+                guest_lsp_stream_connection_provider(
+                    command_provider = lsp.command_provider,
+                    working_dir = File(working_dir),
+                    path = environment["PATH"] ?: "",
+                    extra_environment = environment
+                )
             },
             name = "$language_id-lsp",
             extensionsOverride = listOf(extension)

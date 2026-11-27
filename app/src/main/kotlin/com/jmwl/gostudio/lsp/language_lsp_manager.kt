@@ -8,6 +8,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +85,7 @@ object language_lsp_manager {
 
     suspend fun dispose_project(project_dir: File) {
         val removed = remove_handles_of(project_dir)
-        withContext(Dispatchers.IO) {
+        withContext(NonCancellable + Dispatchers.IO) {
             removed.forEach { handle -> runCatching { handle.dispose() } }
         }
     }

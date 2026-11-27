@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,10 +59,15 @@ fun new_project_dialog(
     val sheet_state = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
-    var current_step by remember { mutableIntStateOf(0) }
-    var selected_template by remember { mutableStateOf<project_template_def?>(null) }
-    val field_values = remember { mutableStateMapOf<String, String>() }
-    var select_picker_field by remember { mutableStateOf<form_field_def?>(null) }
+    var current_step by rememberSaveable { mutableStateOf(0) }
+    var selected_template_id by rememberSaveable { mutableStateOf<String?>(null) }
+    var field_values by rememberSaveable(
+        stateSaver = listSaver<Map<String, String>, String>(
+            save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+            restore = { flat -> flat.chunked(2).filter { it.size == 2 }.associate { it[0] to it[1] } }
+        )
+    ) { mutableStateOf(emptyMap()) }
+    var select_picker_field_id by rememberSaveable { mutableStateOf<String?>(null) }
 
     val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
     val templates by registry.project_templates.collectAsState()
@@ -69,9 +76,15 @@ fun new_project_dialog(
             template_item(def, host_icon_registry.icon(def.icon) ?: Icons.Default.Extension)
         }
     }
+    val selected_template = remember(selected_template_id, templates) {
+        selected_template_id?.let { id -> templates.firstOrNull { it.id == id } }
+    }
+    val select_picker_field = remember(select_picker_field_id, selected_template) {
+        select_picker_field_id?.let { id -> selected_template?.fields?.firstOrNull { it.id == id } }
+    }
 
-    var project_name by remember { mutableStateOf("") }
-    var name_error by remember { mutableStateOf(false) }
+    var project_name by rememberSaveable { mutableStateOf("") }
+    var name_error by rememberSaveable { mutableStateOf(false) }
 
     fun check_project_name(name: String): Boolean {
         project_name = name
@@ -85,10 +98,17 @@ fun new_project_dialog(
         return is_valid
     }
 
-    fun field_state(field: form_field_def): String =
-        field_values[field.id] ?: field.default.orEmpty().ifBlank {
+    fun default_field_value(field: form_field_def): String =
+        field.default.orEmpty().ifBlank {
             if (field.type == "select" && field.options.isNotEmpty()) field.options.first().value else ""
         }
+
+    fun field_state(field: form_field_def): String =
+        field_values[field.id] ?: default_field_value(field)
+
+    fun set_field_value(field_id: String, value: String) {
+        field_values = field_values + (field_id to value)
+    }
 
     fun is_name_valid(): Boolean = project_name.isNotBlank() && !name_error
 
@@ -192,11 +212,10 @@ fun new_project_dialog(
                                             .aspectRatio(0.95f)
                                             .clip(RoundedCornerShape(20.dp))
                                             .clickable {
-                                                field_values.clear()
-                                                template.def.fields.forEach { field ->
-                                                    field_values[field.id] = field_state(field)
+                                                field_values = template.def.fields.associate { field ->
+                                                    field.id to default_field_value(field)
                                                 }
-                                                selected_template = template.def
+                                                selected_template_id = template.def.id
                                                 current_step = 1
                                             },
                                         shape = RoundedCornerShape(20.dp),
@@ -331,10 +350,10 @@ fun new_project_dialog(
                                     value = field_state(field),
                                     error = field_errors[field.id],
                                     text_field_colors = text_field_colors,
-                                    on_text_change = { field_values[field.id] = it },
-                                    on_select = { field_values[field.id] = it },
-                                    on_boolean_change = { checked -> field_values[field.id] = if (checked) "true" else "false" },
-                                    on_open_picker = { select_picker_field = field }
+                                    on_text_change = { set_field_value(field.id, it) },
+                                    on_select = { set_field_value(field.id, it) },
+                                    on_boolean_change = { checked -> set_field_value(field.id, if (checked) "true" else "false") },
+                                    on_open_picker = { select_picker_field_id = field.id }
                                 )
                             }
 
@@ -381,7 +400,7 @@ fun new_project_dialog(
     select_picker_field?.let { field ->
         val picker_sheet_state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { select_picker_field = null },
+            onDismissRequest = { select_picker_field_id = null },
             sheetState = picker_sheet_state,
             containerColor = colors.dialog_bg,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
@@ -405,8 +424,8 @@ fun new_project_dialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                field_values[field.id] = option.value
-                                select_picker_field = null
+                                set_field_value(field.id, option.value)
+                                select_picker_field_id = null
                             }
                             .padding(horizontal = 4.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -414,8 +433,8 @@ fun new_project_dialog(
                         RadioButton(
                             selected = field_state(field) == option.value,
                             onClick = {
-                                field_values[field.id] = option.value
-                                select_picker_field = null
+                                set_field_value(field.id, option.value)
+                                select_picker_field_id = null
                             },
                             colors = RadioButtonDefaults.colors(selectedColor = colors.dialog_icon)
                         )

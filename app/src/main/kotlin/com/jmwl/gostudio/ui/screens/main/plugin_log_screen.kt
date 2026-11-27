@@ -173,6 +173,12 @@ internal fun match_plugin_host_log_line(raw: String, tag: String, previous_hit: 
         val error = raw[index - 2] == 'E' && raw[index - 1] == '/'
         return plugin_host_log_match(true, error)
     }
+    if (previous_hit && raw.startsWith("Caused by:")) {
+        return plugin_host_log_match(true, true)
+    }
+    if (previous_hit && raw.startsWith("... ")) {
+        return plugin_host_log_match(true, false)
+    }
     if (previous_hit && (raw.startsWith(" ") || raw.startsWith("\t"))) {
         return plugin_host_log_match(true, false)
     }

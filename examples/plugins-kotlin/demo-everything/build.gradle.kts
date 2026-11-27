@@ -28,18 +28,20 @@ plugins {
 }
 
 val pluginApiJar = File(projectDir, "libs/plugin-api.jar")
+val templateApiJar = File(projectDir.parentFile, "template/libs/plugin-api.jar")
+val templateJarIsNewer = templateApiJar.isFile &&
+    (!pluginApiJar.isFile || templateApiJar.length() != pluginApiJar.length() ||
+        templateApiJar.lastModified() > pluginApiJar.lastModified())
+if (templateJarIsNewer) {
+    pluginApiJar.parentFile?.mkdirs()
+    templateApiJar.copyTo(pluginApiJar, overwrite = true)
+    println("已从 ${templateApiJar.absolutePath} 复制 plugin-api.jar 到本工程的 libs/")
+}
 if (!pluginApiJar.isFile) {
-    val exported = File(projectDir.parentFile, "template/libs/plugin-api.jar")
-    if (exported.isFile) {
-        pluginApiJar.parentFile?.mkdirs()
-        exported.copyTo(pluginApiJar)
-        println("已从 ${exported.absolutePath} 复制 plugin-api.jar 到本工程的 libs/")
-    } else {
-        throw GradleException(
-            "找不到 libs/plugin-api.jar:在 GoStudio 仓库根目录执行 ./gradlew :modules:plugin-api:exportSdk" +
-                "(生成到 template/libs/ 后,再次构建本工程会自动复制),或把导出的 plugin-api.jar 手动放进本工程的 libs/"
-        )
-    }
+    throw GradleException(
+        "找不到 libs/plugin-api.jar:在 GoStudio 仓库根目录执行 ./gradlew :modules:plugin-api:exportSdk" +
+            "(生成到 template/libs/ 后,再次构建本工程会自动复制),或把导出的 plugin-api.jar 手动放进本工程的 libs/"
+    )
 }
 
 android {
@@ -206,6 +208,10 @@ fun validateManifest(json: JSONObject): List<String> {
             errors.add("id「$id」不符合格式:点分小写、至少两段,每段可用小写字母/数字/下划线/连字符,如 com.example.demo")
         }
     }
+    val version = json.opt("version")
+    if (version is String && !Regex("^\\d+\\.\\d+\\.\\d+$").matches(version)) {
+        errors.add("version「$version」不是语义化版本:应为 x.y.z 三段数字")
+    }
     for (arrayKey in listOf("commands", "views", "tools", "projectTemplates", "projectKinds", "languages", "toolchains", "settingsPages")) {
         val seenIds = mutableSetOf<String>()
         json.optJSONArray(arrayKey)?.let { array ->
@@ -245,8 +251,10 @@ fun validateManifest(json: JSONObject): List<String> {
             val id = view.optString("id", "")
             if (id.isNotEmpty()) viewIds.add(id)
             val container = view.optString("container", "")
-            if (container.isNotEmpty() && container !in viewContainers) {
-                errors.add("views[$i] 的 container「$container」不在允许范围(sheet / page / screen / editor.panel / editor.output)")
+            when {
+                container.isEmpty() && view.has("container") -> errors.add("views[$i] 的 container 不能是空字符串:省略即按 sheet 处理")
+                container.isNotEmpty() && container !in viewContainers ->
+                    errors.add("views[$i] 的 container「$container」不在允许范围(sheet / page / screen / editor.panel / editor.output)")
             }
         }
     }
@@ -255,7 +263,9 @@ fun validateManifest(json: JSONObject): List<String> {
         for (i in 0 until array.length()) {
             val menu = array.optJSONObject(i) ?: continue
             val location = menu.optString("location", "")
-            if (location.isNotEmpty() && location !in menuLocations) {
+            if (location.isEmpty()) {
+                errors.add("menus[$i] 缺少 location")
+            } else if (location !in menuLocations) {
                 errors.add("menus[$i] 的 location「$location」不在允许范围(editor.more / editor.toolbar / fileTree.context / project.actions / tools.page / settings.main)")
             }
             val command = menu.optString("command", "")
@@ -301,8 +311,9 @@ fun validateManifest(json: JSONObject): List<String> {
                 }
             }
             val type = field.optString("type", "text")
-            if (type.isNotEmpty() && type !in fieldTypes) {
-                errors.add("$where 字段「$fieldId」的 type「$type」不在允许范围(text / select / boolean)")
+            when {
+                type.isEmpty() && field.has("type") -> errors.add("$where 字段「$fieldId」的 type 不能是空字符串:省略即按 text 处理")
+                type.isNotEmpty() && type !in fieldTypes -> errors.add("$where 字段「$fieldId」的 type「$type」不在允许范围(text / select / boolean)")
             }
         }
     }
@@ -328,33 +339,58 @@ fun validateManifest(json: JSONObject): List<String> {
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val scope = item.optString("scope", "plugin")
-            if (scope !in scopes) {
-                errors.add("configuration[$i] 的 scope「$scope」不在允许范围(plugin / editor / project)")
+            when {
+                scope.isEmpty() && item.has("scope") -> errors.add("configuration[$i] 的 scope 不能是空字符串:省略即按 plugin 处理")
+                scope.isNotEmpty() && scope !in scopes -> errors.add("configuration[$i] 的 scope「$scope」不在允许范围(plugin / editor / project)")
             }
             val type = item.optString("type", "string")
-            if (type !in settingTypes) {
-                errors.add("configuration[$i] 的 type「$type」不在允许范围(boolean / string / number / select)")
+            when {
+                type.isEmpty() && item.has("type") -> errors.add("configuration[$i] 的 type 不能是空字符串:省略即按 string 处理")
+                type.isNotEmpty() && type !in settingTypes -> errors.add("configuration[$i] 的 type「$type」不在允许范围(boolean / string / number / select)")
             }
         }
     }
     val categories = setOf("core", "languageServer", "development")
     val packageNamePattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-    fun checkApkPackages(recipe: JSONObject?, where: String) {
-        if (recipe == null || recipe.optString("type", "") != "apk") return
-        val packages = recipe.optJSONArray("packages") ?: return
-        for (p in 0 until packages.length()) {
-            val name = packages.optString(p, "")
-            if (name.isNotEmpty() && !packageNamePattern.matches(name)) {
-                errors.add("$where 的 apk 包名「$name」不是合法包名")
+    fun checkRecipe(recipe: JSONObject?, where: String) {
+        if (recipe == null) return
+        val type = recipe.opt("type")
+        if (type !is String || type.isEmpty()) {
+            errors.add("$where 的配方缺少 type(archive / apk / script / delete)")
+            return
+        }
+        when (type) {
+            "archive" -> Unit
+            "apk" -> {
+                val packages = recipe.optJSONArray("packages")
+                if (packages == null) {
+                    errors.add("$where 的 apk 配方缺少 packages 数组")
+                } else {
+                    for (p in 0 until packages.length()) {
+                        val name = packages.opt(p)
+                        if (name !is String || !packageNamePattern.matches(name)) {
+                            errors.add("$where 的 apk 包名「$name」不是合法包名")
+                        }
+                    }
+                }
             }
+            "script" -> if (recipe.optString("command", "").isEmpty()) {
+                errors.add("$where 的 script 配方缺少 command")
+            }
+            "delete" -> if (recipe.optString("target", "").isEmpty()) {
+                errors.add("$where 的 delete 配方缺少 target")
+            }
+            else -> errors.add("$where 的配方 type「$type」不在允许范围(archive / apk / script / delete)")
         }
     }
     json.optJSONArray("toolchains")?.let { array ->
         for (i in 0 until array.length()) {
             val toolchain = array.optJSONObject(i) ?: continue
             val category = toolchain.optString("category", "development")
-            if (category !in categories) {
-                errors.add("toolchains[$i] 的 category「$category」不在允许范围(core / languageServer / development)")
+            when {
+                category.isEmpty() && toolchain.has("category") -> errors.add("toolchains[$i] 的 category 不能是空字符串:省略即按 development 处理")
+                category.isNotEmpty() && category !in categories ->
+                    errors.add("toolchains[$i] 的 category「$category」不在允许范围(core / languageServer / development)")
             }
             val detect = toolchain.optJSONObject("detect")
             if (detect != null) {
@@ -364,8 +400,40 @@ fun validateManifest(json: JSONObject): List<String> {
                     errors.add("toolchains[$i] 的 detect 必须在 file 与 command 里二选一")
                 }
             }
-            checkApkPackages(toolchain.optJSONObject("install"), "toolchains[$i] 的 install")
-            checkApkPackages(toolchain.optJSONObject("uninstall"), "toolchains[$i] 的 uninstall")
+            val env = toolchain.opt("env")
+            if (env != null && env !is JSONObject) {
+                errors.add("toolchains[$i] 的 env 必须是对象")
+            } else if (env is JSONObject) {
+                val keys = env.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (env.opt(key) !is String) {
+                        errors.add("toolchains[$i] 的 env「$key」的值必须是字符串")
+                    }
+                }
+            }
+            checkRecipe(toolchain.optJSONObject("install"), "toolchains[$i] 的 install")
+            checkRecipe(toolchain.optJSONObject("uninstall"), "toolchains[$i] 的 uninstall")
+        }
+    }
+    json.optJSONArray("languages")?.let { array ->
+        for (i in 0 until array.length()) {
+            val language = array.optJSONObject(i) ?: continue
+            val lsp = language.opt("lsp") ?: continue
+            if (lsp !is JSONObject) {
+                errors.add("languages[$i] 的 lsp 必须是对象")
+                continue
+            }
+            val command = lsp.optJSONArray("command")
+            if (command == null || command.length() == 0) {
+                errors.add("languages[$i] 的 lsp.command 必须是至少一项的字符串数组")
+            } else {
+                for (c in 0 until command.length()) {
+                    if (command.opt(c) !is String) {
+                        errors.add("languages[$i] 的 lsp.command[$c] 必须是字符串")
+                    }
+                }
+            }
         }
     }
     if (json.optString("entry", "").isNotEmpty()) {

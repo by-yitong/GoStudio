@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +59,7 @@ import com.jmwl.gostudio.pluginruntime.plugin_manifest_parser
 import com.jmwl.gostudio.pluginruntime.plugin_manifest_v2
 import com.jmwl.gostudio.pluginruntime.view_def
 import com.jmwl.gostudio.plugins.host.main_plugin_navigator
+import com.jmwl.gostudio.plugins.host.plugin_card_model
 import com.jmwl.gostudio.plugins.host.plugin_card_models
 import com.jmwl.gostudio.plugins.host.plugin_permission_text
 import com.jmwl.gostudio.plugins.host.plugin_card_state
@@ -104,8 +106,9 @@ fun plugin_detail_screen(
     val instance = remember(plugin_id, generation_tick) {
         plugin_manager.all().firstOrNull { it.id == plugin_id }
     }
-    val card = remember(instance, generation_tick, states_tick) {
-        instance?.let { model -> plugin_card_models.of(model) }
+    val card by produceState<plugin_card_model?>(null, instance, generation_tick, states_tick) {
+        val target = instance ?: return@produceState
+        value = withContext(Dispatchers.IO) { plugin_card_models.of(target) }
     }
 
     Scaffold(
@@ -127,12 +130,21 @@ fun plugin_detail_screen(
         containerColor = Color.Transparent
     ) { padding ->
         val current_card = card
-        if (instance == null || current_card == null) {
+        if (instance == null) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
             ) {
                 Text("插件不存在或已卸载", fontSize = 14.sp, color = colors.subtitle)
+            }
+            return@Scaffold
+        }
+        if (current_card == null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = colors.title_highlight)
             }
             return@Scaffold
         }
@@ -175,11 +187,13 @@ fun plugin_detail_screen(
         val owner_settings_pages = settings_pages.filter { it.owner == plugin_id }
         val plugin_scope_settings = owner_configurations.filter { it.scope == "plugin" }
         val other_settings = owner_configurations.filter { it.scope != "plugin" }
-        val settings_service = remember(plugin_id) {
-            plugin_settings_service.of_plugin(
-                plugin_id,
-                plugin_data_dir_of(plugin_id)
-            ) { com.jmwl.gostudio.plugins.host.plugin_host.configuration_defs_of(plugin_id) }
+        val settings_service by produceState<plugin_settings_service?>(null, plugin_id) {
+            value = withContext(Dispatchers.IO) {
+                plugin_settings_service.of_plugin(
+                    plugin_id,
+                    plugin_data_dir_of(plugin_id)
+                ) { com.jmwl.gostudio.plugins.host.plugin_host.configuration_defs_of(plugin_id) }
+            }
         }
 
         Column(
@@ -254,12 +268,13 @@ fun plugin_detail_screen(
                 on_view_skill = { viewing_skill = it }
             )
 
-            if (plugin_scope_settings.isNotEmpty()) {
+            val settings = settings_service
+            if (plugin_scope_settings.isNotEmpty() && settings != null) {
                 plugin_detail_section("设置") {
                     plugin_settings_fields(
                         plugin_id = plugin_id,
                         defs = plugin_scope_settings,
-                        settings = settings_service
+                        settings = settings
                     )
                 }
             }

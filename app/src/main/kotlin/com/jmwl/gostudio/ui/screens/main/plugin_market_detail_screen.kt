@@ -45,13 +45,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.plugins.host.marketplace_entry_compatible
+import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.plugins.marketplace_entry
 import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.plugins.plugin_marketplace
 import com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.toast.app_toast
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +69,7 @@ fun plugin_market_detail_screen(
     var entries by remember { mutableStateOf<List<marketplace_entry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var install_request by remember { mutableStateOf<marketplace_entry?>(null) }
+    var install_running by remember { mutableStateOf(false) }
     var installed_versions by remember {
         mutableStateOf(plugin_manager.all().associate { it.id to it.manifest.version })
     }
@@ -229,7 +234,7 @@ fun plugin_market_detail_screen(
                     } else {
                         Button(
                             onClick = { install_request = entry },
-                            enabled = compatible,
+                            enabled = compatible && !install_running,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.title_highlight,
                                 contentColor = colors.dialog_clone_text,
@@ -239,7 +244,15 @@ fun plugin_market_detail_screen(
                             modifier = Modifier.fillMaxWidth().height(44.dp)
                         ) {
                             Text(
-                                if (!compatible) "需要更新 App" else if (installed_version != null) "更新" else "安装",
+                                if (!compatible) {
+                                    "需要更新 App"
+                                } else if (install_running) {
+                                    "安装中…"
+                                } else if (installed_version != null) {
+                                    "更新"
+                                } else {
+                                    "安装"
+                                },
                                 fontSize = 15.sp
                             )
                         }
@@ -254,22 +267,40 @@ fun plugin_market_detail_screen(
         install_progress_dialog(
             title = "安装 ${request.name}",
             task = { on_log, on_progress ->
-                val result = plugin_marketplace.install(context, request, on_log, on_progress)
-                withContext(Dispatchers.Main) {
-                    result.fold(
-                        onSuccess = { manifest ->
-                            installed_versions = plugin_manager.all().associate { it.id to it.manifest.version }
-                            val enabled_now = plugin_manager.all()
-                                .firstOrNull { it.id == manifest.id }?.enabled == true
-                            val state_text = if (enabled_now) ",已启用" else "(保持原来的启用状态)"
-                            app_toast.show(context, "已安装 ${manifest.name}$state_text", app_toast.LENGTH_SHORT)
-                        },
-                        onFailure = { e ->
-                            app_toast.show(context, "安装失败:${e.message ?: "未知错误"}", app_toast.LENGTH_SHORT)
+                val finished = CompletableDeferred<Boolean>()
+                val toast_context = context.applicationContext
+                install_running = true
+                plugin_host.scope.launch {
+                    var success = false
+                    try {
+                        val result = plugin_marketplace.install(context, request, on_log, on_progress)
+                        success = result.isSuccess
+                        withContext(Dispatchers.Main) {
+                            result.fold(
+                                onSuccess = { manifest ->
+                                    installed_versions = plugin_manager.all().associate { it.id to it.manifest.version }
+                                    val enabled_now = plugin_manager.all()
+                                        .firstOrNull { it.id == manifest.id }?.enabled == true
+                                    val state_text = if (enabled_now) ",已启用" else "(保持原来的启用状态)"
+                                    app_toast.show(toast_context, "已安装 ${manifest.name}$state_text", app_toast.LENGTH_SHORT)
+                                },
+                                onFailure = { e ->
+                                    app_toast.show(toast_context, "安装失败:${e.message ?: "未知错误"}", app_toast.LENGTH_SHORT)
+                                }
+                            )
                         }
-                    )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        withContext(Dispatchers.Main) {
+                            app_toast.show(toast_context, "安装失败:${error.message ?: "未知错误"}", app_toast.LENGTH_SHORT)
+                        }
+                    } finally {
+                        finished.complete(success)
+                        withContext(Dispatchers.Main) { install_running = false }
+                    }
                 }
-                result.isSuccess
+                finished.await()
             },
             on_dismiss = { install_request = null },
             on_success = { install_request = null },

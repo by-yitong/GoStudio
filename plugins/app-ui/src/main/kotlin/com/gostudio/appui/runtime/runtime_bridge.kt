@@ -7,6 +7,7 @@ import com.jmwl.gostudio.pluginapi.ProcessHandle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.OutputStreamWriter
@@ -77,10 +78,7 @@ class runtime_bridge(
                 -1
             }
             if (!closed) {
-                runCatching {
-                    stdout_job.join()
-                    stderr_job.join()
-                }
+                await_reader_jobs(stdout_job, stderr_job)
                 log_ui("程序已退出 (code $code)")
                 main_handler.post { on_exit(code) }
             }
@@ -204,5 +202,12 @@ class runtime_bridge(
 
     private fun log_ui(message: String) {
         main_handler.post { on_ui_log(message) }
+    }
+}
+
+suspend fun await_reader_jobs(stdout_job: Job, stderr_job: Job, timeout_millis: Long = 2_000) {
+    withTimeoutOrNull(timeout_millis) {
+        stdout_job.join()
+        stderr_job.join()
     }
 }

@@ -133,6 +133,26 @@ class plugin_host_log_match_test {
     }
 
     @Test
+    fun `命中后的 Caused by 行收录并按错误显示`() {
+        val caused_by = "Caused by: java.lang.IllegalStateException: 根因"
+        val match = match_plugin_host_log_line(caused_by, tag, previous_hit = true)
+        assertThat(match).isEqualTo(plugin_host_log_match(true, true))
+        val without_hit = match_plugin_host_log_line(caused_by, tag, previous_hit = false)
+        assertThat(without_hit.include).isFalse()
+    }
+
+    @Test
+    fun `命中后的 more 省略行收录`() {
+        val more_line = "... 12 more"
+        val match = match_plugin_host_log_line(more_line, tag, previous_hit = true)
+        assertThat(match).isEqualTo(plugin_host_log_match(true, false))
+        val indented_more = "    ... 12 more"
+        assertThat(match_plugin_host_log_line(indented_more, tag, previous_hit = true).include).isTrue()
+        val without_hit = match_plugin_host_log_line(more_line, tag, previous_hit = false)
+        assertThat(without_hit.include).isFalse()
+    }
+
+    @Test
     fun `别的 tag 行中断续行收集`() {
         val raw = "2026-11-27 10:00:00.001 I/other.tag: 别人的"
         val match = match_plugin_host_log_line(raw, tag, previous_hit = true)

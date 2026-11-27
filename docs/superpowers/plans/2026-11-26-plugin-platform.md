@@ -61,7 +61,7 @@
 4. 命令与工具的异常处理按设计 §5 的 `invoke` / `invoke_tool`。
 5. 注册表排序:内置在前,其后按插件名、清单顺序。`menu(location, context)` 按设计 §3.4 的 `when` 规则过滤。
 6. `loadAtStartup = true` 的插件在 `sync` 时立即激活;清单 `activationEvents` 里的事件第一次发生时,`dispatch` 先激活再派发。`sync` 发现某个已激活插件的版本或清单内容变了:先 `unload` 再按新清单登记。清单 `api` 大于 `PluginApi.LEVEL` 的插件状态为 `INCOMPATIBLE`,不登记贡献、不能激活。
-7. 接口快照测试:反射导出 `com.jmwl.gostudio.pluginapi` 下全部公开类型与成员的一行一条签名文本,排序后与 `api/plugin-api.dump` 逐行比对。
+7. 接口快照测试:反射导出 `com.jmwl.gostudio.pluginapi` 下全部公开类型与成员的一行一条签名文本(含参数与返回值的可空性、参数默认值),排序后与 `api/plugin-api.dump` 逐行比对。
 8. 超时与线程(设计 §4.2、§5):`onLoad` 最多 30 秒,事件处理最多 30 秒,`onUnload` 最多 5 秒且在插件自己的线程上执行;工具超时以普通失败返回(不是协程取消)。每个插件一把激活锁;事件向各插件并行派发,一个插件卡住不影响其他插件。
 9. 健壮性:`onUnload` 抛异常只记日志,卸载一定走完(状态回到未加载、线程关闭);`onLoad` 期间调用方被取消时只做清理、状态保持 `READY`、把取消继续抛出;激活完成时在锁内复核「仍在列表里、清单没变、没被停用」,不满足就丢弃刚加载的实例并报错。新增 `fun clear_broken(plugin_id: String)`:`BROKEN` 的插件在它被调用之前,`sync` 不会重新登记、不会重新激活、不会重复上报;清单或版本变化时 `sync` 返回前贡献就已经是新清单的(旧实例卸载在后台完成)。
 10. 登记规则:命令、工具必须是清单里声明的 id,否则登记时抛异常;视图和事件订阅不受此限。
@@ -672,7 +672,7 @@
 **实现要求:**
 1. 内置工具链登记(UX §9、设计 §7.3):go(`core`)、gopls(`languageServer`)、git(`core`)、gcc 与 garble(`development`),安装与卸载函数调用现有 `toolchain_install_tasks.kt` 里的函数;版本取现有探测逻辑。
 2. 状态:`toolchain_status_store.refresh()` 对注册表里每个工具链调用 `detect`;`install` / `uninstall` 期间状态为 `INSTALLING`,结束后刷新;安装或卸载结束后还要调用 `plugin_toolchains_state.refresh()`(Task 3 的对象级共享状态),让插件看到的工具链状态跟着更新。
-3. 工具页:三个分组保持现有形态,卡片全部来自注册表(按 `category` 分组);每张卡的状态徽章带版本;按钮逻辑按 UX §9(未安装 → 安装;已安装且有更新 → 更新 + 卸载;已安装无更新 → 卸载);安装走现有进度弹窗与可最小化的后台任务;卸载前居中确认,文案说明依赖它的插件会无法运行。现有的「自定义安装」入口保持不变。
+3. 工具页:三个分组保持现有形态,卡片全部来自注册表(按 `category` 分组);每张卡的状态徽章带版本;按钮逻辑按 UX §9(未安装 → 安装;已安装且有更新 → 更新 + 卸载;已安装无更新 → 卸载);冷启动、状态还没刷新完成时不显示「未安装」和「安装」按钮,刷新完成后按真实状态显示;安装走现有进度弹窗与可最小化的后台任务;卸载前居中确认,文案说明依赖它的插件会无法运行。现有的「自定义安装」入口保持不变。
 4. 缺工具链时的引导(UX §9):`ensureInstalled` 发现未安装时,先用底部弹层说明「需要 xx」并提供「安装」,用户同意后走进度界面,安装完成返回 true;取消返回 false。
 5. 声明式设置的渲染组件 `plugin_settings_fields`(Task 15 已创建):布尔 → 开关;字符串 → 输入框;数字 → 数字输入;单选 → chips(超过 6 项用底部弹层)。改动即时保存。发现它不够用时可以改它,但详情页(Task 15)的用法不能坏。
 6. 两处新落点(插件详情页里 `scope = plugin` 的设置 Task 15 已做):「编辑器设置」页新增「插件」分组,列出已启用插件里 `scope = editor` 的设置项;编辑器的「项目配置」弹窗新增「插件」分组,列出当前项目类型所属插件里 `scope = project` 的设置项(经 `settings.forProject`)。
@@ -713,7 +713,7 @@
    -keep class androidx.lifecycle.** { *; }
    -keep class androidx.drawerlayout.** { *; }
    ```
-2. 检查脚本:遍历映射文件里「原名 → 新名」的每一行,原名以保留清单任一包名开头的,新名必须与原名完全相同,且不能是 `R8$$REMOVED$$` 开头;发现违例逐条打印并以 1 退出。APK 检查:解出全部 `classes*.dex`,确认以下类存在且没有混淆后的同名包类:`Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;`、`Lkotlin/jvm/internal/Intrinsics;`、`Landroidx/compose/runtime/Composer;`、`Lcom/google/android/material/button/MaterialButton;`、`Landroidx/appcompat/app/AppCompatActivity;`、`Landroidx/drawerlayout/widget/DrawerLayout;`。
+2. 检查脚本:遍历映射文件里「原名 → 新名」的每一行,原名以保留清单任一包名开头的,新名必须与原名完全相同,且不能是 `R8$$REMOVED$$` 开头;保留类块下的成员行(方法 / 字段)不得改名,带行号的方法行按 caller range 分组、只要求组内最后一帧(外层帧)保持原名;发现违例逐条打印并以 1 退出。APK 检查:解出全部 `classes*.dex`,确认以下类存在且没有混淆后的同名包类:`Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;`、`Lkotlin/jvm/internal/Intrinsics;`、`Landroidx/compose/runtime/Composer;`、`Lcom/google/android/material/button/MaterialButton;`、`Landroidx/appcompat/app/AppCompatActivity;`、`Landroidx/drawerlayout/widget/DrawerLayout;`。
 3. 发版工作流:`assembleRelease` 之后增加一步运行 `bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt app/build/outputs/apk/release/*.apk`。
 4. README:说明插件分「数据包插件」和「Kotlin 插件」;Kotlin 插件会在 App 内运行代码、拥有 App 的全部权限;开发文档入口指向 `docs/plugins/`。
 
