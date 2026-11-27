@@ -10,11 +10,11 @@
 
 1. `plugin/manifest.json` 合法:必填字段齐全,`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;有 `entry` 时必须声明大于 0 的整数 `api`。
 2. 入口类在 dex 里,且实现了 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。
-3. `code.jar` 里没有打进宿主保留清单里的库(kotlin、kotlinx.coroutines、androidx.*、com.google.android.material.*、com.jmwl.gostudio.pluginapi.*、com.android.apksig.*)。
+3. `code.jar` 里没有宿主保留清单里的类(kotlin、kotlinx.coroutines、androidx.compose、androidx.appcompat / core / activity / lifecycle / drawerlayout、com.google.android.material、com.android.apksig、com.jmwl.gostudio.pluginapi)——这些类打进包会与宿主里那份冲突。
 4. `code.jar` 里没有引用图标库 `androidx.compose.material.icons`(不在保留清单里,正式版会崩)。要图标:用 `ui.icon("名字")`,或用 `ImageVector.Builder` 把图标写成代码。
-5. dex 引用到的每个类型,要么在 dex 里有定义,要么属于宿主运行时(java、android、dalvik 和保留清单里的库)——引用了带不进插件包的库会在这里拦下,避免真机 `NoClassDefFoundError`。
+5. dex 引用到的每个类型,要么在 dex 里有定义(本模块 + 随包打包的依赖),要么属于宿主运行时(android.jar 里的全部类,含 java/android/org.json 等)或保留清单里的库——引用了谁都不提供的类会在这里拦下,避免真机 `NoClassDefFoundError`。
 
-**注意:`implementation` 依赖不支持。** 插件包不携带任何 `implementation` 依赖,构建时检测到就直接失败。宿主已经提供的库(kotlin、coroutines、compose、androidx.*、material、插件接口本身)写成 `compileOnly`;宿主没有的第三方库目前不支持打进插件包。
+**依赖规则:**宿主已经提供的库(上面保留清单里那些,加上插件接口本身)写成 `compileOnly`;其他第三方库正常写 `implementation`,会随插件一起打进 `code.jar`,与宿主里的互不冲突。`compileOnly` 的依赖只参与编译,不会打进包。
 
 ## 前置条件
 
@@ -45,7 +45,7 @@ dist/                  产物目录(不入库)
 
 ## 打包流程
 
-`buildPlugin` 依次做:release 编译 → 从本模块的 `classes.jar` 解出 .class(排除 AGP 生成的 R 类)→ `d8 --release --min-api 26` 出 `classes*.dex` → 五项校验 → 把 `classes*.dex` 压成 `code.jar`,连同 `manifest.json`、`plugin-assets/` 压成 `dist/<id>-<版本>.zip`。
+`buildPlugin` 依次做:release 编译 → 解出本模块的 .class(排除 R 类),再把 `implementation` 依赖的类解出来(`.jar` 直接解;`.aar` 先解出其中的 `classes.jar`),两类一起排除宿主保留清单里的类后交给 `d8 --release --min-api 26` 出 `classes*.dex` → 五项校验 → 把 `classes*.dex` 压成 `code.jar`,连同 `manifest.json`、`plugin-assets/` 压成 `dist/<id>-<版本>.zip`。dex 多于一个时按 `classes.dex`、`classes2.dex`… 排进 `code.jar`。
 
 zip 结构(顶层目录名必须等于清单 `id`):
 
@@ -58,7 +58,7 @@ zip 结构(顶层目录名必须等于清单 `id`):
 
 ## 本仓库自带的冒烟插件
 
-`src/main/kotlin/com/gostudio/smoke/` 是一个最小插件(`com.gostudio.smoke`,`loadAtStartup: true`),`onLoad` 往自己的键值存储写一组键,用于真机验证加载链路与进程链路:loaded、app_version、api_level、plugin_dir_exists、assets_dir_exists、run_exit、run_out、process_stop_exit、process_channels_closed、smoke_command(执行命令 `smoke` 后)。
+`src/main/kotlin/com/gostudio/smoke/` 是一个最小插件(`com.gostudio.smoke`,`loadAtStartup: true`),`onLoad` 往自己的键值存储写一组键,用于真机验证加载链路与进程链路:loaded、app_version、api_level、plugin_dir_exists、assets_dir_exists、run_exit、run_out、process_stop_exit、process_out_lines、process_err_lines、process_err_first、process_channels_closed、smoke_command(执行命令 `smoke` 后)。
 
 ## 发布
 

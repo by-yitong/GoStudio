@@ -55,9 +55,16 @@ android {
     }
 }
 
+configurations.configureEach {
+    resolutionStrategy {
+        force("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+        force("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.coroutines.get()}")
+    }
+}
+
 dependencies {
     compileOnly(files("libs/plugin-api.jar"))
-    compileOnly(kotlin("stdlib"))
+    compileOnly(libs.kotlin.stdlib)
     compileOnly(platform(libs.androidx.compose.bom))
     compileOnly(libs.androidx.compose.runtime)
     compileOnly(libs.androidx.ui)
@@ -70,6 +77,21 @@ val manifestFile = layout.projectDirectory.file("plugin/manifest.json").asFile
 val assetsSource = layout.projectDirectory.dir("plugin-assets").asFile
 val distDir = layout.projectDirectory.dir("dist").asFile
 val pluginNamespace = android.namespace ?: fail("android.namespace 没有配置")
+
+val hostPrefixes = listOf(
+    "Lkotlin/",
+    "Lkotlinx/coroutines/",
+    "Landroidx/compose/",
+    "Landroidx/appcompat/",
+    "Landroidx/core/",
+    "Landroidx/activity/",
+    "Landroidx/lifecycle/",
+    "Landroidx/drawerlayout/",
+    "Lcom/google/android/material/",
+    "Lcom/android/apksig/",
+    "Lcom/jmwl/gostudio/pluginapi/",
+    "L_COROUTINE/"
+)
 
 fun fail(message: String): Nothing = throw GradleException(message)
 
@@ -196,16 +218,6 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     if (manifestErrors.isNotEmpty()) {
         fail("清单校验未通过:\n" + manifestErrors.joinToString("\n") { "  - $it" })
     }
-    val ownBuildPath = File(projectDir, "build").canonicalPath
-    val runtimeDeps = configurations.getByName("releaseRuntimeClasspath").files
-        .filter { it.name != "android.jar" && !it.canonicalPath.startsWith(ownBuildPath) }
-    if (runtimeDeps.isNotEmpty()) {
-        fail(
-            "插件包不携带 implementation 依赖(检测到 ${runtimeDeps.size} 个):\n" +
-                runtimeDeps.take(10).joinToString("\n") { "  - ${it.name}" } +
-                "\n宿主已提供的库请写成 compileOnly;其他库暂不支持打进插件包"
-        )
-    }
     val pluginId = manifestJson.getString("id")
     val pluginVersion = manifestJson.getString("version")
     val entry = manifestJson.optString("entry", "")
@@ -213,33 +225,80 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     val sdk = resolveSdk()
     val buildTools = resolveBuildTools(sdk)
     val classesDir = File(projectDir, "build/plugin-classes")
+    val depsDir = File(projectDir, "build/plugin-deps")
     val dexDir = File(projectDir, "build/plugin-dex")
     classesDir.deleteRecursively()
+    depsDir.deleteRecursively()
     dexDir.deleteRecursively()
     classesDir.mkdirs()
+    depsDir.mkdirs()
     dexDir.mkdirs()
+
+    fun descriptorOf(name: String): String = "L" + name.removeSuffix(".class") + ";"
+
+    fun isRClass(name: String): Boolean {
+        val segment = name.removeSuffix(".class").substringAfterLast('/')
+        return segment == "R" || segment.startsWith("R$")
+    }
+
+    fun isHostClass(name: String): Boolean = hostPrefixes.any { descriptorOf(name).startsWith(it) }
+
+    fun extractClasses(zip: ZipFile, targetDir: File, skip: (String) -> Boolean): Int {
+        var count = 0
+        for (entry in zip.entries().asSequence()) {
+            if (entry.isDirectory || !entry.name.endsWith(".class") || entry.name.startsWith("META-INF/")) continue
+            if (skip(entry.name)) continue
+            val target = File(targetDir, entry.name)
+            target.parentFile?.mkdirs()
+            zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+            count++
+        }
+        return count
+    }
 
     val jarFile = bundleJar.get().outputs.files.singleFile
     if (!jarFile.isFile) fail("拿不到本模块编译出的 classes.jar")
-    ZipFile(jarFile).use { zip ->
-        val zipEntries = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }.toList()
-        if (zipEntries.isEmpty()) fail("classes.jar 里没有 .class 文件,插件没有任何代码")
-        for (zipEntry in zipEntries) {
+    val moduleClassCount = ZipFile(jarFile).use { zip ->
+        val entries = zip.entries().asSequence()
+            .filter { !it.isDirectory && it.name.endsWith(".class") && !it.name.startsWith("META-INF/") && !isRClass(it.name) }
+            .toList()
+        if (entries.isEmpty()) fail("classes.jar 里没有 .class 文件,插件没有任何代码")
+        for (zipEntry in entries) {
             val target = File(classesDir, zipEntry.name)
             target.parentFile?.mkdirs()
             zip.getInputStream(zipEntry).use { input -> target.outputStream().use { input.copyTo(it) } }
         }
+        entries.size
     }
 
-    val namespacePath = pluginNamespace.replace('.', '/')
-    val rClassPath = "$namespacePath/R.class"
-    val rInnerPrefix = namespacePath + "/R$"
-    val classFiles = classesDir.walkTopDown()
-        .filter { it.isFile && it.name.endsWith(".class") }
-        .filter {
-            val relative = it.relativeTo(classesDir).path.replace(File.separatorChar, '/')
-            relative != rClassPath && !relative.startsWith(rInnerPrefix)
+    val ownBuildPath = File(projectDir, "build").canonicalPath
+    val runtimeArtifacts = configurations.getByName("releaseRuntimeClasspath").files
+        .filter { it.name != "android.jar" && it.isFile && !it.canonicalPath.startsWith(ownBuildPath) }
+    var depClassCount = 0
+    for (artifact in runtimeArtifacts.sortedBy { it.name }) {
+        when (artifact.extension.lowercase()) {
+            "jar" -> ZipFile(artifact).use { zip ->
+                depClassCount += extractClasses(zip, depsDir) { isHostClass(it) || isRClass(it) }
+            }
+            "aar" -> {
+                val innerJar = File(projectDir, "build/aar-classes/${artifact.name}")
+                innerJar.parentFile?.mkdirs()
+                ZipFile(artifact).use { outer ->
+                    val classesEntry = outer.getEntry("classes.jar")
+                        ?: fail("依赖 ${artifact.name} 是 .aar 但里面没有 classes.jar")
+                    outer.getInputStream(classesEntry).use { input -> innerJar.outputStream().use { input.copyTo(it) } }
+                }
+                ZipFile(innerJar).use { zip ->
+                    depClassCount += extractClasses(zip, depsDir) { isHostClass(it) || isRClass(it) }
+                }
+                innerJar.delete()
+            }
+            else -> {}
         }
+    }
+
+    val classFiles = (classesDir.walkTopDown().filter { it.isFile && it.name.endsWith(".class") } +
+        depsDir.walkTopDown().filter { it.isFile && it.name.endsWith(".class") })
         .sortedBy { it.path }
     val d8Command = mutableListOf(
         File(buildTools, buildToolName("d8", "d8.bat")).absolutePath,
@@ -271,7 +330,7 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         dump.append(text)
     }
     val dumpText = dump.toString()
-    val definedClasses = Regex("Class descriptor\\s*:\\s*'([^']+)'").findAll(dumpText).map { it.groupValues[1] }.toList()
+    val definedClasses = Regex("Class descriptor\\s*:\\s*'([^']+)'").findAll(dumpText).map { it.groupValues[1] }.toSet()
 
     if (entry.isNotEmpty()) {
         val entryDescriptor = "L" + entry.replace('.', '/') + ";"
@@ -285,51 +344,38 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         }
     }
 
-    val reservedPrefixes = listOf(
-        "Lkotlin/",
-        "Lkotlinx/coroutines/",
-        "Landroidx/",
-        "Lcom/google/android/material/",
-        "Lcom/jmwl/gostudio/pluginapi/",
-        "Lcom/android/apksig/"
-    )
-    val bundled = definedClasses.filter { descriptor -> reservedPrefixes.any { descriptor.startsWith(it) } }
+    val bundled = definedClasses.filter { descriptor -> hostPrefixes.any { descriptor.startsWith(it) } }
     if (bundled.isNotEmpty()) {
         fail(
-            "code.jar 里打进了保留清单里的库,宿主已经自带这些类,依赖必须写成 compileOnly:\n" +
+            "code.jar 里打进了宿主保留清单里的类,真机会与宿主自带的那份冲突。宿主已提供的库请写成 compileOnly:\n" +
                 bundled.take(10).joinToString("\n") { "  - $it" }
         )
     }
 
-        if (dumpText.contains("Landroidx/compose/material/icons/")) {
-            fail(
-                "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
-                    "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
-            )
-        }
-
-        val referencedTypes = Regex("L[\\w$/]+;").findAll(dumpText).map { it.value }.toSortedSet()
-        val providedPrefixes = listOf(
-            "Ljava/",
-            "Ljavax/",
-            "Landroid/",
-            "Ldalvik/",
-            "Lkotlin/",
-            "Lkotlinx/coroutines/",
-            "Landroidx/",
-            "Lcom/google/android/material/",
-            "Lcom/jmwl/gostudio/pluginapi/",
-            "Lcom/android/apksig/"
+    if (dumpText.contains("Landroidx/compose/material/icons/")) {
+        fail(
+            "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
+                "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
         )
-        val undefinedTypes = referencedTypes.filter { type ->
-            providedPrefixes.none { type.startsWith(it) } && type !in definedClasses
-        }
-        if (undefinedTypes.isNotEmpty()) {
-            fail(
-                "code.jar 引用了 dex 里没有定义的类,真机运行会 NoClassDefFoundError。这些依赖要么写成 compileOnly(宿主自带),要么暂不支持打进插件包:\n" +
-                    undefinedTypes.take(20).joinToString("\n") { "  - $it" }
-            )
-        }
+    }
+
+    val androidJarTypes = ZipFile(resolveAndroidJar(sdk)).use { zip ->
+        zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }
+            .map { descriptorOf(it.name) }.toSet()
+    }
+    val referencedTypes = Regex("L[\\w$/]+;").findAll(dumpText).map { it.value }.toSortedSet()
+    val undefinedTypes = referencedTypes.filter { type ->
+        type !in definedClasses && type !in androidJarTypes && hostPrefixes.none { type.startsWith(it) }
+    }
+    if (undefinedTypes.isNotEmpty()) {
+        fail(
+            "code.jar 引用了 dex 里没有定义、宿主也不会提供的类,真机运行会 NoClassDefFoundError。" +
+                "常见原因:把宿主没有的库写成了 compileOnly,或依赖没有被正确打包。未定义的类型:\n" +
+                undefinedTypes.take(20).joinToString("\n") { "  - $it" }
+        )
+    }
+
+    println("本模块类 $moduleClassCount 个,依赖类 $depClassCount 个(宿主保留清单与 R 类已排除)")
 
     val codeJar = File(projectDir, "build/plugin/code.jar")
     codeJar.parentFile?.mkdirs()
@@ -365,7 +411,7 @@ afterEvaluate {
     val bundleJar = tasks.named("bundleLibCompileToJarRelease")
     tasks.register("buildPlugin") {
         group = "build"
-        description = "编译插件、做四项校验并打出 dist/<id>-<版本>.zip"
+        description = "编译插件、做五项校验并打出 dist/<id>-<版本>.zip"
         dependsOn(bundleJar)
         doLast {
             packagePlugin(bundleJar)
