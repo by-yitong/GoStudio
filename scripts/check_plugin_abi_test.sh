@@ -2,6 +2,7 @@
 # check_plugin_abi.sh 的自测:用构造的映射文件与构造的 APK 验证判定逻辑(不改任何真实产物)。
 # 通过: mappings 全保留 -> 0;外部类改名进保留包 / R8 删除 / 改名 / 保留类成员改名 -> 1;
 #       合成类($$ExternalSynthetic)及其成员改名不算违例;icons 包不检查;
+#       带 caller range 的方法行按组判定,只有组内最后一帧(外层帧)改名才拦;
 #       APK 分支用桩类构造 classes.dex 验证(缺 dexdump / javac / d8 时跳过并说明)。
 
 set -u
@@ -123,6 +124,32 @@ androidx.activity.ComponentActivity -> androidx.activity.ComponentActivity:
 kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
 EOF
 expect_exit 0 "内联帧与合成成员放行" "$WORK/frames.txt"
+
+# 9c) 同一 caller range 连续几行是一组,组内最后一帧是外层帧:外层帧被改名必须拦下
+cat > "$WORK/frame_group_renamed.txt" <<'EOF'
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+    2:2:void checkNotNull(java.lang.Object):80:80 -> checkNotNull
+    2:2:boolean areEqual(java.lang.Object,java.lang.Object):174:174 -> a
+EOF
+expect_exit 1 "带行号的外层帧改名失败" "$WORK/frame_group_renamed.txt"
+
+# 9d) 组内前面的帧是内联帧、名字随意;不同 caller range 各自成组,只看每组最后一帧
+cat > "$WORK/frame_group_ok.txt" <<'EOF'
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+    2:2:void inlined(java.lang.Object):80:80 -> whatever
+    2:2:boolean areEqual(java.lang.Object,java.lang.Object):174:174 -> areEqual
+    7:9:void inlinedToo(java.lang.String):90:90 -> renamed-inline
+    7:9:void throwParameterIsNull(java.lang.String):95:95 -> throwParameterIsNull
+    void checkParameterIsNotNull(java.lang.Object, java.lang.String) -> checkParameterIsNotNull
+EOF
+expect_exit 0 "内联帧组放行(每组最后一帧原名)" "$WORK/frame_group_ok.txt"
+
+# 9e) 没有 caller 前缀、只带行号后缀的成员行按普通成员检查:改名拦下
+cat > "$WORK/outline_renamed.txt" <<'EOF'
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+    boolean areEqual(java.lang.Object,java.lang.Object):174:174 -> a
+EOF
+expect_exit 1 "带行号后缀的成员行改名失败" "$WORK/outline_renamed.txt"
 
 # ===== APK 分支:用桩类构造 classes.dex(缺工具时跳过) =====
 find_tool() {
