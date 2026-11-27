@@ -67,6 +67,7 @@ class gostudio_application : Application() {
         plugin_manager.release_builtin_plugins(this)
         com.jmwl.gostudio.plugins.host.plugin_host.init(this)
         com.jmwl.gostudio.plugins.host.builtin_editor_commands.register()
+        com.jmwl.gostudio.plugins.host.builtin_project_contributions.register()
 
         // 旧版本装的 Go 没把 GOPROXY 写进 go env 文件，终端里走默认 proxy.golang.org：
         // 启动时补写一次（文件里已有 GOPROXY 则跳过，不影响用户自定义）。

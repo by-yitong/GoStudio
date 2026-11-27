@@ -271,6 +271,8 @@ fun editor_top_bar(
     drawer_fraction: () -> Float = { 0f },
     on_build: () -> Unit,
     on_run: () -> Unit,
+    /** 项目类型既不是内置 go 又没声明 run 时为 false:不显示运行与构建按钮 */
+    show_run_build: Boolean = true,
     build_running: Boolean,
     build_stopping: Boolean,
     on_toggle_read_only: () -> Unit = {},
@@ -333,7 +335,7 @@ fun editor_top_bar(
             }
 
             when {
-                build_running -> editor_top_bar_icon_button(
+                build_running && show_run_build -> editor_top_bar_icon_button(
                     icon = Icons.Default.Stop,
                     content_description = if (build_stopping) "正在停止" else "停止",
                     tint = colors.danger,
@@ -345,7 +347,7 @@ fun editor_top_bar(
                     tint = colors.danger,
                     on_click = on_stop_plugin_tasks
                 )
-                else -> editor_top_bar_icon_button(
+                show_run_build -> editor_top_bar_icon_button(
                     icon = Icons.Default.PlayArrow,
                     content_description = "运行",
                     tint = accent,

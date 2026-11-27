@@ -434,16 +434,22 @@ private fun project_card(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 头像（CA 加载项目图标）：App 界面项目用自身 icon.png（与打包 APK 同一份），未设置时手机图标占位，其余 Go 项目用首字母
+        // 头像（CA 加载项目图标）：项目自带 icon.png 优先，其次按项目类型的 icon 解析，解析不到用首字母占位
         val icon_bitmap = remember_project_icon_bitmap(project.icon_path)
+        val kind_icon = remember(project.template, project.path) {
+            val kind = com.jmwl.gostudio.project.project_kind_resolver.resolve(
+                java.io.File(project.path), project.template
+            )
+            kind.icon?.let { com.jmwl.gostudio.plugins.host.host_icon_registry.icon(it) }
+        }
         when {
             icon_bitmap != null -> project_icon_image(icon_bitmap, size = 54.dp, corner = 14.dp)
-            project.template == "app-ui" -> Box(
+            kind_icon != null -> Box(
                 Modifier.size(54.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Default.Smartphone,
+                    kind_icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(24.dp)

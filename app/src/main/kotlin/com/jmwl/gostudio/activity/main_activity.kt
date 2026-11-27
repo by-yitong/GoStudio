@@ -289,20 +289,25 @@ class main_activity : ComponentActivity() {
     private fun create_project(
         project_name: String,
         template_id: String,
-        app_name: String,
-        app_package: String
+        field_values: Map<String, String>
     ) {
         lifecycleScope.launch {
+            val create_log = StringBuilder()
             val result = project_manager.create_project(
                 name = project_name,
                 template_id = template_id,
-                app_name = app_name,
-                package_name = app_package
+                field_values = field_values,
+                log = { line -> create_log.appendLine(line) }
             )
             result.onSuccess { project_dir ->
                 project_manager.add_recent_project(project_dir.absolutePath)
                 reload_recent_projects()
-                app_toast.show(this@main_activity, "项目已创建: ${project_dir.name}", app_toast.LENGTH_SHORT)
+                val init_failure = create_log.lines().firstOrNull { it.startsWith("初始化命令执行失败") }
+                if (init_failure != null) {
+                    app_toast.show(this@main_activity, "项目已创建: ${project_dir.name}（${init_failure}）", app_toast.LENGTH_LONG)
+                } else {
+                    app_toast.show(this@main_activity, "项目已创建: ${project_dir.name}", app_toast.LENGTH_SHORT)
+                }
                 open_editor(project_dir.name, project_dir.absolutePath)
             }.onFailure { error ->
                 app_toast.show(this@main_activity, "创建失败: ${error.message}", app_toast.LENGTH_LONG)
@@ -361,6 +366,14 @@ class main_activity : ComponentActivity() {
         if (!clone_ok) {
             on_progress(100)
             on_log(clone_output.ifBlank { "克隆失败" })
+            withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
+            return false
+        }
+
+        val cloned_has_go_mod = withContext(Dispatchers.IO) { File(project_dir, "go.mod").isFile }
+        if (!cloned_has_go_mod) {
+            on_progress(100)
+            on_log("仓库根目录缺少 go.mod，不是可打开的 Go 项目")
             withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
             return false
         }

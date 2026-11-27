@@ -17,7 +17,7 @@ class host_icon_registry_test {
         "RemoveRedEye", "Save", "Search", "Send", "Settings", "Share", "Sort", "Star", "Stop",
         "Storage", "Sync", "Terminal", "TouchApp", "Undo", "Redo", "Upload", "Visibility",
         "VisibilityOff", "Warning", "Tune", "Flag", "History", "Layers", "Link", "Palette",
-        "PushPin", "Schedule", "SelectAll", "TextFields", "ViewList", "Widgets"
+        "PushPin", "Rocket", "Schedule", "SelectAll", "Smartphone", "TableChart", "TextFields", "ViewList", "Widgets"
     )
 
     @Test
@@ -42,7 +42,7 @@ class host_icon_registry_test {
     }
 
     @Test
-    fun `图标集去重后共 84 个名字`() {
-        assertThat(host_icon_registry.names).hasSize(84)
+    fun `图标集去重后共 87 个名字`() {
+        assertThat(host_icon_registry.names).hasSize(87)
     }
 }

@@ -1,15 +1,16 @@
 package com.jmwl.gostudio.ui.dialogs.main
 
-import android.app.Activity
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -18,28 +19,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jmwl.gostudio.utils.uri_utils
+import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.pluginruntime.form_field_def
+import com.jmwl.gostudio.pluginruntime.project_template_def
+import com.jmwl.gostudio.project.project_template_engine
 import com.jmwl.gostudio.ui.theme.*
 
+private const val select_chip_limit = 6
+
 data class template_item(
-    val id: String,
-    val title: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val description: String
+    val def: project_template_def,
+    val icon: ImageVector
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,29 +50,25 @@ fun new_project_dialog(
     on_create: (
         project_name: String,
         template_id: String,
-        app_name: String,
-        app_package: String
+        field_values: Map<String, String>
     ) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     val colors = app_theme_provider.colors
     val sheet_state = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
     var current_step by remember { mutableIntStateOf(0) }
-    var selected_template by remember { mutableStateOf("hello") }
-    var app_name by remember { mutableStateOf("") }
-    var app_package by remember { mutableStateOf("") }
-    val is_app_template = selected_template == "app-ui"
+    var selected_template by remember { mutableStateOf<project_template_def?>(null) }
+    val field_values = remember { mutableStateMapOf<String, String>() }
+    var select_picker_field by remember { mutableStateOf<form_field_def?>(null) }
 
-    val templates = listOf(
-        template_item("hello", "Hello World", Icons.Default.PlayArrow, "最简 main.go，打印 Hello"),
-        template_item("cli", "CLI 工具", Icons.Default.Terminal, "os.Args 命令行工具"),
-        template_item("database", "数据库", Icons.Default.Storage, "database/sql 与 SQLite 示例"),
-        template_item("gin", "Gin", Icons.Default.Rocket, "Gin 路由与 JSON API"),
-        template_item("gorm", "GORM", Icons.Default.TableChart, "GORM 模型与 CRUD"),
-        template_item("app-ui", "App 界面", Icons.Default.Smartphone, "AndLua 式布局 + Go 逻辑，直接在宿主内运行")
-    )
+    val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+    val templates by registry.project_templates.collectAsState()
+    val visible_templates = remember(templates) {
+        templates.filter { !it.hidden }.map { def ->
+            template_item(def, host_icon_registry.icon(def.icon) ?: Icons.Default.Extension)
+        }
+    }
 
     var project_name by remember { mutableStateOf("") }
     var name_error by remember { mutableStateOf(false) }
@@ -88,8 +85,19 @@ fun new_project_dialog(
         return is_valid
     }
 
-    val is_name_valid = project_name.isNotBlank() && !name_error
-    val is_create_enabled = is_name_valid
+    fun field_state(field: form_field_def): String =
+        field_values[field.id] ?: field.default.orEmpty().ifBlank {
+            if (field.type == "select" && field.options.isNotEmpty()) field.options.first().value else ""
+        }
+
+    fun is_name_valid(): Boolean = project_name.isNotBlank() && !name_error
+
+    val field_errors = selected_template?.let { template ->
+        project_template_engine.validate_fields(template, mapOf(project_template_engine.project_name_field to project_name).let { base ->
+            base + template.fields.associate { it.id to field_state(it) }
+        })
+    } ?: emptyMap()
+    val is_create_enabled = is_name_valid() && field_errors.isEmpty() && selected_template != null
 
     val text_field_colors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.dialog_input_border,
@@ -104,7 +112,7 @@ fun new_project_dialog(
         focusedContainerColor = colors.dialog_input_bg,
         unfocusedContainerColor = colors.dialog_input_bg
     )
-    
+
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
         modifier = Modifier
@@ -136,38 +144,33 @@ fun new_project_dialog(
                 } else {
                     Spacer(modifier = Modifier.width(36.dp))
                 }
-                
+
                 Text(
                     text = if (current_step == 0) "新建项目" else "项目配置",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.dialog_text
                 )
-                
+
                 IconButton(
-                    onClick = {
-                        scope.launch {
-                            sheet_state.hide()
-                            on_dismiss()
-                        }
-                    },
+                    onClick = on_dismiss,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "关闭", tint = colors.dialog_hint)
                 }
             }
-            
+
             Spacer(modifier = Modifier.height(8.dp))
-            
+
             HorizontalDivider(color = colors.dialog_hint.copy(alpha = 0.2f), thickness = 0.5.dp)
-            
+
             Spacer(modifier = Modifier.height(8.dp))
-            
+
             AnimatedContent(
                 targetState = current_step,
                 transitionSpec = {
                     fadeIn(animationSpec = tween(300)) + scaleIn(initialScale = 0.85f, animationSpec = tween(300)) togetherWith
-                    fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.85f, animationSpec = tween(200))
+                        fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.85f, animationSpec = tween(200))
                 },
                 label = "step"
             ) { step ->
@@ -176,20 +179,24 @@ fun new_project_dialog(
                         Column(
                             modifier = Modifier.fillMaxSize()
                         ) {
-                           LazyVerticalGrid(
+                            LazyVerticalGrid(
                                 columns = GridCells.Fixed(3),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(templates) { template ->
+                                items(visible_templates) { template ->
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(0.95f)
                                             .clip(RoundedCornerShape(20.dp))
                                             .clickable {
-                                                selected_template = template.id
+                                                field_values.clear()
+                                                template.def.fields.forEach { field ->
+                                                    field_values[field.id] = field_state(field)
+                                                }
+                                                selected_template = template.def
                                                 current_step = 1
                                             },
                                         shape = RoundedCornerShape(20.dp),
@@ -214,29 +221,29 @@ fun new_project_dialog(
                                             ) {
                                                 Icon(
                                                     template.icon,
-                                                    contentDescription = template.title,
+                                                    contentDescription = template.def.title,
                                                     tint = colors.dialog_icon.copy(alpha = 0.8f),
                                                     modifier = Modifier.size(24.dp)
                                                 )
                                             }
-                                            
+
                                             Spacer(modifier = Modifier.height(8.dp))
-                                            
+
                                             Text(
-                                                text = template.title,
+                                                text = template.def.title,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = colors.dialog_text,
                                                 maxLines = 1
                                             )
-                                            
+
                                             Spacer(modifier = Modifier.height(4.dp))
-                                            
+
                                             Text(
-                                                text = template.description,
+                                                text = template.def.description,
                                                 fontSize = 10.sp,
                                                 color = colors.dialog_hint,
-                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                textAlign = TextAlign.Center,
                                                 maxLines = 2
                                             )
                                         }
@@ -246,6 +253,7 @@ fun new_project_dialog(
                         }
                     }
                     1 -> {
+                        val template = selected_template
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -276,17 +284,26 @@ fun new_project_dialog(
                                             color = colors.dialog_hint
                                         )
                                         Text(
-                                            text = templates.find { it.id == selected_template }?.title ?: "未知",
+                                            text = template?.title ?: "未知",
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = colors.dialog_icon
                                         )
+                                        if (template != null && template.owner != com.jmwl.gostudio.pluginruntime.builtin_owner) {
+                                            val provider_name = com.jmwl.gostudio.plugins.plugin_manager.all()
+                                                .firstOrNull { it.id == template.owner }?.manifest?.name ?: template.owner
+                                            Text(
+                                                text = "由插件 $provider_name 提供",
+                                                fontSize = 11.sp,
+                                                color = colors.dialog_hint
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            
+
                             Spacer(modifier = Modifier.height(20.dp))
-                            
+
                             OutlinedTextField(
                                 value = project_name,
                                 onValueChange = { check_project_name(it) },
@@ -307,42 +324,17 @@ fun new_project_dialog(
                                 colors = text_field_colors
                             )
 
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            if (is_app_template) {
+                            template?.fields?.forEach { field ->
                                 Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = "App 名称",
-                                    fontSize = 13.sp,
-                                    color = colors.dialog_hint,
-                                    modifier = Modifier.padding(start = 4.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                OutlinedTextField(
-                                    value = app_name,
-                                    onValueChange = { app_name = it },
-                                    placeholder = { Text(project_name.ifBlank { "MyApp" }) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = text_field_colors
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "包名",
-                                    fontSize = 13.sp,
-                                    color = colors.dialog_hint,
-                                    modifier = Modifier.padding(start = 4.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                OutlinedTextField(
-                                    value = app_package,
-                                    onValueChange = { app_package = it },
-                                    placeholder = { Text("com.gs.$project_name".filter { it.isLetterOrDigit() || it == '.' }.lowercase()) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = text_field_colors
+                                template_field_editor(
+                                    field = field,
+                                    value = field_state(field),
+                                    error = field_errors[field.id],
+                                    text_field_colors = text_field_colors,
+                                    on_text_change = { field_values[field.id] = it },
+                                    on_select = { field_values[field.id] = it },
+                                    on_boolean_change = { checked -> field_values[field.id] = if (checked) "true" else "false" },
+                                    on_open_picker = { select_picker_field = field }
                                 )
                             }
 
@@ -357,11 +349,11 @@ fun new_project_dialog(
 
                             Button(
                                 onClick = {
+                                    val chosen = selected_template ?: return@Button
                                     on_create(
                                         project_name,
-                                        selected_template,
-                                        app_name,
-                                        app_package
+                                        chosen.id,
+                                        chosen.fields.associate { it.id to field_state(it) }
                                     )
                                     on_dismiss()
                                 },
@@ -382,6 +374,156 @@ fun new_project_dialog(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    select_picker_field?.let { field ->
+        val picker_sheet_state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { select_picker_field = null },
+            sheetState = picker_sheet_state,
+            containerColor = colors.dialog_bg,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = field.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.dialog_text,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                field.options.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                field_values[field.id] = option.value
+                                select_picker_field = null
+                            }
+                            .padding(horizontal = 4.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = field_state(field) == option.value,
+                            onClick = {
+                                field_values[field.id] = option.value
+                                select_picker_field = null
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = colors.dialog_icon)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = option.label,
+                            fontSize = 14.sp,
+                            color = colors.dialog_text
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun template_field_editor(
+    field: form_field_def,
+    value: String,
+    error: String?,
+    text_field_colors: TextFieldColors,
+    on_text_change: (String) -> Unit,
+    on_select: (String) -> Unit,
+    on_boolean_change: (Boolean) -> Unit,
+    on_open_picker: () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    Column {
+        Text(
+            text = field.title,
+            fontSize = 13.sp,
+            color = colors.dialog_hint,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        when (field.type) {
+            "select" -> {
+                if (field.options.size <= select_chip_limit) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        field.options.forEach { option ->
+                            FilterChip(
+                                selected = value == option.value,
+                                onClick = { on_select(option.value) },
+                                label = { Text(option.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = colors.dialog_input_bg,
+                                    labelColor = colors.dialog_hint,
+                                    selectedContainerColor = colors.dialog_icon.copy(alpha = 0.15f),
+                                    selectedLabelColor = colors.dialog_icon
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.dialog_input_bg)
+                            .clickable(onClick = on_open_picker)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = field.options.firstOrNull { it.value == value }?.label ?: value.ifBlank { "请选择" },
+                            fontSize = 14.sp,
+                            color = if (value.isBlank()) colors.dialog_input_hint else colors.dialog_input_text
+                        )
+                    }
+                }
+            }
+            "boolean" -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = field.placeholder ?: field.title,
+                        fontSize = 14.sp,
+                        color = colors.dialog_text,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = value == "true",
+                        onCheckedChange = on_boolean_change,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.dialog_icon,
+                            checkedThumbColor = colors.dialog_bg
+                        )
+                    )
+                }
+            }
+            else -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = on_text_change,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message, fontSize = 11.sp) } },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = text_field_colors
+                )
             }
         }
     }

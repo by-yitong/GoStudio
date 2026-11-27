@@ -1,6 +1,7 @@
 package com.jmwl.gostudio.project
 
 import com.jmwl.gostudio.gostudio_application
+import com.jmwl.gostudio.pluginruntime.project_template_def
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
 import com.jmwl.gostudio.toolchain.toolchain_manager
 
@@ -38,14 +39,18 @@ object project_manager {
         return dir
     }
 
+    /** 目录下有 go.mod 或有 .gostudio/.gostudio-project.json 之一即为 GoStudio 项目（纯前端等项目类型没有 go.mod）。 */
+    private fun is_gostudio_project_dir(project_dir: File): Boolean =
+        File(project_dir, go_mod_file_name).isFile || project_config_file(project_dir).isFile
+
     /**
-     * 列出内部存储项目目录下的所有 Go 项目（含 go.mod 的子目录）。
+     * 列出内部存储项目目录下的所有 GoStudio 项目。
      * 用于最近项目记录的初始化发现。
      */
     fun list_local_projects(): List<File> {
         val root = default_projects_dir()
         return root.listFiles()
-            ?.filter { it.isDirectory && File(it, go_mod_file_name).isFile }
+            ?.filter { it.isDirectory && is_gostudio_project_dir(it) }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
     }
@@ -53,14 +58,25 @@ object project_manager {
     suspend fun create_project(
         name: String,
         template_id: String,
-        app_name: String = "",
-        package_name: String = ""
+        field_values: Map<String, String> = emptyMap(),
+        log: (String) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             val project_name = name.trim()
 
             if (!valid_project_name.matches(project_name)) {
                 return@withContext Result.failure(IllegalArgumentException("项目名称只能包含字母、数字和下划线，且不能以数字开头"))
+            }
+
+            val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+            val template = registry.project_templates.value.firstOrNull { it.id == template_id }
+                ?: return@withContext Result.failure(IllegalArgumentException("未知模板: $template_id"))
+
+            val values = project_template_engine.render_values(project_name, template, field_values).toMutableMap()
+            apply_builtin_field_defaults(template, values, project_name)
+            val field_errors = project_template_engine.validate_fields(template, values)
+            if (field_errors.isNotEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException(field_errors.values.joinToString("；")))
             }
 
             val project_dir = File(default_projects_dir(), project_name)
@@ -72,29 +88,66 @@ object project_manager {
                 return@withContext Result.failure(IllegalStateException("无法创建项目目录"))
             }
 
-            // Go 项目结构：go.mod + main.go（按模板选不同内容）
-            create_go_project(project_dir, project_name, template_id)
+            val factory = registry.builtin_template_factory(template.key)
+            val render_result = project_template_engine.create(
+                project_dir = project_dir,
+                def = template,
+                values = values,
+                factory = factory,
+                log = log
+            )
 
-            // IDE 配置：读取 go.mod 中的 go 版本，记录到项目配置
-            val go_version = read_go_version_from_mod(project_dir)
-            val app_config = if (template_id == "app-ui") {
-                project_app_config(
-                    app_name = app_name.trim().ifBlank { project_name },
-                    package_name = package_name.trim().ifBlank { "com.gs.$project_name" }
-                )
-            } else project_app_config()
+            val app_config = app_config_from_template_config(template.config, values, project_name)
             write_project_config(
                 dir = project_dir,
                 name = project_name,
-                go_version = go_version,
-                template_id = template_id,
+                go_version = read_go_version_from_mod(project_dir),
+                template_id = template.id,
                 build = project_build_config(),
                 app = app_config
             )
+            if (!render_result.after_create_ok) {
+                log(render_result.message ?: "项目初始化未完成")
+            }
             Result.success(project_dir)
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** 「App 界面」过渡期字段默认值（Task 11/12 迁移后随该模板一并移除）。 */
+    private fun apply_builtin_field_defaults(
+        template: project_template_def,
+        values: MutableMap<String, String>,
+        project_name: String
+    ) {
+        if (!template.config.containsKey("app.app_name") && !template.config.containsKey("app.package_name")) return
+        if (template.config.containsKey("app.app_name") && values["appName"].isNullOrBlank()) {
+            values["appName"] = project_name
+        }
+        if (template.config.containsKey("app.package_name") && values["packageName"].isNullOrBlank()) {
+            values["packageName"] = "com.gs.$project_name"
+        }
+    }
+
+    /** 模板 config 的点路径 → 项目配置（app 段）；未识别的路径忽略。 */
+    private fun app_config_from_template_config(
+        config: Map<String, String>,
+        values: Map<String, String>,
+        project_name: String
+    ): project_app_config {
+        var app = project_app_config()
+        for ((path, raw_value) in config) {
+            val value = project_template_engine.render_text(raw_value, values)
+            when (path) {
+                "app.app_name" -> app = app.copy(app_name = value.ifBlank { project_name })
+                "app.package_name" -> app = app.copy(package_name = value.ifBlank { "com.gs.$project_name" })
+                "app.version_name" -> app = app.copy(version_name = value)
+                "app.version_code" -> app = app.copy(version_code = value.toIntOrNull() ?: app.version_code)
+                "app.icon_path" -> app = app.copy(icon_path = value)
+            }
+        }
+        return app
     }
 
     suspend fun create_project_entry(
@@ -270,14 +323,11 @@ func Test$test_name(t *testing.T) {
     }
 
     /**
-     * 创建 Go 项目文件（go.mod + main.go）。
-     *
-     * @param template_id 模板：hello(默认)/http-request/http/cli/webapi/database/gin/gorm
-     * Go 项目仅 go.mod + main.go 即可 go run。
+     * 内置 Go 模板的文件生成入口（由 builtin_project_contributions 的 factory 调用）。
+     * 内容与历史 create_go_project 完全一致。
      */
-    private fun create_go_project(dir: File, name: String, template_id: String) {
+    internal fun write_go_template_files(dir: File, name: String, template_id: String) {
         val mainGo = when (template_id) {
-            "app-ui" -> go_app_ui_template()
             "http-request" -> go_http_request_template()
             "http" -> go_http_template(name)
             "cli" -> go_cli_template(name)
@@ -289,11 +339,14 @@ func Test$test_name(t *testing.T) {
         }
         File(dir, "main.go").writeText(mainGo)
         File(dir, "go.mod").writeText(go_mod_content(name, template_id))
-        if (template_id == "app-ui") {
-            File(dir, "layout.xml").writeText(app_ui_layout_template())
-            File(File(dir, "floats").apply { mkdirs() }, "note.xml").writeText(app_ui_float_layout_template())
-            create_app_ui_runtime(dir)
-        }
+    }
+
+    /** 「App 界面」模板的布局与 Go 逻辑文件（SDK 复制见 create_app_ui_runtime）。 */
+    internal fun write_app_ui_layout_files(dir: File, name: String) {
+        File(dir, "main.go").writeText(go_app_ui_template())
+        File(dir, "go.mod").writeText(go_mod_content(name, "app-ui"))
+        File(dir, "layout.xml").writeText(app_ui_layout_template())
+        File(File(dir, "floats").apply { mkdirs() }, "note.xml").writeText(app_ui_float_layout_template())
     }
 
     /**
@@ -688,9 +741,7 @@ func main() {
         return runCatching {
             val project_dir = File(path)
             require(project_dir.exists() && project_dir.isDirectory) { "项目目录不存在" }
-            require(
-                File(project_dir, go_mod_file_name).isFile
-            ) { "不是 Go 项目（缺少 go.mod）" }
+            require(is_gostudio_project_dir(project_dir)) { "不是 Go 项目（缺少 go.mod）" }
 
             migrate_legacy_project_config(project_dir)
 
@@ -709,9 +760,10 @@ func main() {
 
     /**
      * 一次性迁移：若存在旧的 .xcode/.xcode-project.json 而新 .gostudio/ 不存在，则重命名旧目录。
-     * 失败不阻断（按默认 Go 配置重建）。
+     * 只对有 go.mod 的目录做（没有 go.mod 的项目没有旧版 Go 配置）；失败不阻断。
      */
     private fun migrate_legacy_project_config(project_dir: File) {
+        if (!File(project_dir, go_mod_file_name).isFile) return
         val new_dir = File(project_dir, project_config_dir_name)
         if (new_dir.exists()) return
         val legacy_dir = File(project_dir, legacy_project_config_dir_name)
@@ -789,10 +841,10 @@ func main() {
     fun save_project_ide_config(path: String, ide_config: project_ide_config): Result<Unit> {
         return runCatching {
             val project_dir = File(path)
-            require(
-                File(project_dir, go_mod_file_name).isFile
-            ) { "不是 Go 项目，无法保存配置（缺少 go.mod）" }
-            require(toolchain_manager.is_go_installed()) { "Go 工具链未安装" }
+            // 有 go.mod 的项目维持原要求（Go 工具链必须已装）；纯前端等项目类型两个要求都不要
+            if (File(project_dir, go_mod_file_name).isFile) {
+                require(toolchain_manager.is_go_installed()) { "Go 工具链未安装" }
+            }
 
             val config_file = project_config_file(project_dir)
             val config = json.fromJson(config_file.readText(), project_config::class.java)
@@ -867,9 +919,7 @@ func main() {
     private fun require_gostudio_project_info(path: String): project_info {
         val project_dir = File(path)
         require(project_dir.exists() && project_dir.isDirectory) { "项目目录不存在" }
-        require(
-            File(project_dir, go_mod_file_name).isFile
-        ) { "不是 Go 项目（缺少 go.mod）" }
+        require(is_gostudio_project_dir(project_dir)) { "不是 Go 项目（缺少 go.mod）" }
 
         migrate_legacy_project_config(project_dir)
         val config_file = project_config_file(project_dir)

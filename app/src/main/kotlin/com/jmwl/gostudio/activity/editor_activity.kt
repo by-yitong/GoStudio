@@ -56,15 +56,16 @@ import com.jmwl.gostudio.plugins.host.editor_action_dispatcher
 import com.jmwl.gostudio.plugins.host.editor_file_opener
 import com.jmwl.gostudio.plugins.host.editor_plugin_events
 import com.jmwl.gostudio.plugins.host.editor_project_holder
-import com.jmwl.gostudio.plugins.host.editor_project_kind_of
 import com.jmwl.gostudio.plugins.host.editor_task_store
 import com.jmwl.gostudio.plugins.host.line_column_of
 import com.jmwl.gostudio.plugins.host.locate_symbol
+import com.jmwl.gostudio.plugins.host.run_menu_command
 import com.jmwl.gostudio.project.detected_project
 import com.jmwl.gostudio.project.project_build_config
 import com.jmwl.gostudio.project.project_detector
 import com.jmwl.gostudio.project.project_ide_config
 import com.jmwl.gostudio.project.project_kind
+import com.jmwl.gostudio.project.project_kind_resolver
 import com.jmwl.gostudio.project.project_manager
 import com.jmwl.gostudio.lsp.gopls.gopls_lsp_config
 import com.jmwl.gostudio.lsp.gopls.gopls_lsp_project
@@ -162,8 +163,9 @@ class editor_activity : ComponentActivity() {
     /** 内置命令「项目配置」/「Markdown 预览」经派发器打开编辑器内的全屏页/切换模式 */
     private var project_config_open_trigger by mutableStateOf(0)
     private var markdown_preview_toggle_trigger by mutableStateOf(0)
-    /** 菜单上下文的项目类型:项目配置里的 template,内置 go(Task 7 换正式解析器) */
+    /** 菜单上下文与运行按钮的项目类型（project_kind_resolver 判定结果） */
     private var editor_menu_project_kind: String = "go"
+    private var editor_project_kind: com.jmwl.gostudio.pluginruntime.project_kind_def? = null
     /** AI 文件变更通知器（工具改文件后刷新编辑器） */
     private var ai_file_change_notifier: com.jmwl.gostudio.ai.ai_file_change_notifier? = null
     /** AI 设置页覆盖层开关 */
@@ -260,7 +262,11 @@ class editor_activity : ComponentActivity() {
         state.project_exists = project_dir.exists() && project_dir.isDirectory
         detected_project_info = project_detector.detect_project(project_dir.absolutePath)
         append_detected_project_log()
-        editor_menu_project_kind = editor_project_kind_of(project_dir)
+        editor_project_kind = project_kind_resolver.resolve(
+            project_dir,
+            project_manager.read_project_template(project_dir.absolutePath)
+        )
+        editor_menu_project_kind = editor_project_kind?.id ?: project_kind_resolver.default_kind_id
         editor_action_dispatcher.attach { key, args ->
             withContext(Dispatchers.Main) { run_editor_command(key, args) }
         }
@@ -451,7 +457,7 @@ class editor_activity : ComponentActivity() {
             on_close_other_tabs = { path -> request_close_other_tabs(path) },
             on_close_all_tabs = { request_close_all_tabs() },
             on_build = { handle_build_button_click() },
-            on_run = { run_go_project() },
+            on_run = { run_project_run_action() },
             on_save = { request_save_file() },
             on_format = { format_current_file() },
             on_toggle_call_args = { toggle_call_args_multiline() },
@@ -500,6 +506,7 @@ class editor_activity : ComponentActivity() {
             plugin_task_running = plugin_task_running,
             on_stop_plugin_tasks = { stop_plugin_tasks() },
             menu_project_kind = editor_menu_project_kind,
+            project_kind = editor_project_kind,
             project_config_open_trigger = project_config_open_trigger,
             markdown_preview_toggle_trigger = markdown_preview_toggle_trigger,
             ai_settings_visible = show_ai_settings || ai_settings_exiting
@@ -1456,11 +1463,38 @@ class editor_activity : ComponentActivity() {
             "builtin/test" -> run_go_tests()
             "builtin/tidy" -> run_go_mod_tidy()
             "builtin/pack" -> pack_app_ui_project()
+            "builtin/run" -> run_go_project()
             "builtin/generate-widget-bindings" -> generate_widget_bindings()
             "builtin/open-project-config" -> project_config_open_trigger++
             "builtin/toggle-markdown-preview" -> markdown_preview_toggle_trigger++
             "builtin/open-designer" -> open_layout_designer()
             else -> logger_manager.w("editor_plugin", "未知的内置命令: $key")
+        }
+    }
+
+    /**
+     * 运行按钮:项目类型声明了 run 就执行该命令,否则(内置 go)保持现有行为。
+     */
+    private fun run_project_run_action() {
+        val kind = editor_project_kind
+        val run_command_id = kind?.actions?.get("run")
+        if (kind == null || kind.id == project_kind_resolver.default_kind_id || run_command_id == null) {
+            run_go_project()
+            return
+        }
+        val command = runCatching {
+            com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.commands.value
+        }.getOrDefault(emptyList())
+            .firstOrNull { it.owner == kind.owner && it.id == run_command_id }
+        if (command == null) {
+            run_go_project()
+            return
+        }
+        lifecycleScope.launch {
+            run_menu_command(
+                command,
+                com.jmwl.gostudio.pluginapi.CommandArgs(editor_project_holder.current, null, emptyMap())
+            )
         }
     }
 

@@ -47,7 +47,3 @@ object editor_plugin_events {
         }
     }
 }
-
-internal fun editor_project_kind_of(project_root: java.io.File): String =
-    com.jmwl.gostudio.project.project_manager.read_project_template(project_root.absolutePath)
-        .takeIf { it.isNotBlank() } ?: "go"

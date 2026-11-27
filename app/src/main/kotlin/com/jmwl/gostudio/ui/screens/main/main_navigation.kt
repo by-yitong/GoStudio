@@ -136,7 +136,7 @@ fun main_navigation(
     on_project_copy: (recent_project) -> Unit,
     on_project_delete: (recent_project) -> Unit,
     on_project_export: (recent_project, android.net.Uri) -> Unit,
-    on_create_project: (String, String, String, String) -> Unit,
+    on_create_project: (String, String, Map<String, String>) -> Unit,
     on_import_project: suspend (android.net.Uri, (String) -> Unit, (Int) -> Unit) -> Boolean,
     on_import_project_zip: suspend (android.net.Uri, (String) -> Unit, (Int) -> Unit) -> Boolean,
     initial_import_zip: android.net.Uri? = null,
@@ -514,9 +514,9 @@ fun main_navigation(
     if (show_new_project_dialog) {
         new_project_dialog(
             on_dismiss = { show_new_project_dialog = false },
-            on_create = { project_name, template_id, app_name, app_package ->
+            on_create = { project_name, template_id, field_values ->
                 show_new_project_dialog = false
-                on_create_project(project_name, template_id, app_name, app_package)
+                on_create_project(project_name, template_id, field_values)
             }
         )
     }

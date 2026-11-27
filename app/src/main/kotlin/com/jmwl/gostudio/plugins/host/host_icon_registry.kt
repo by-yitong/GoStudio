@@ -80,8 +80,11 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Rocket
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Widgets
@@ -170,8 +173,11 @@ object host_icon_registry {
         "link" -> Icons.Default.Link
         "palette" -> Icons.Default.Palette
         "pushpin" -> Icons.Default.PushPin
+        "rocket" -> Icons.Default.Rocket
         "schedule" -> Icons.Default.Schedule
         "selectall" -> Icons.Default.SelectAll
+        "smartphone" -> Icons.Default.Smartphone
+        "tablechart" -> Icons.Default.TableChart
         "textfields" -> Icons.Default.TextFields
         "viewlist" -> Icons.Default.ViewList
         "widgets" -> Icons.Default.Widgets
@@ -190,6 +196,6 @@ object host_icon_registry {
         "RemoveRedEye", "Save", "Search", "Send", "Settings", "Share", "Sort", "Star", "Stop",
         "Storage", "Sync", "Terminal", "TouchApp", "Undo", "Redo", "Upload", "Visibility",
         "VisibilityOff", "Warning", "Tune", "Flag", "History", "Layers", "Link", "Palette",
-        "PushPin", "Schedule", "SelectAll", "TextFields", "ViewList", "Widgets"
+        "PushPin", "Rocket", "Schedule", "SelectAll", "Smartphone", "TableChart", "TextFields", "ViewList", "Widgets"
     )
 }

@@ -110,6 +110,8 @@ internal fun editor_screen(
     on_stop_plugin_tasks: () -> Unit = {},
     /** 菜单上下文的项目类型(当前项目配置里的 template,内置 go) */
     menu_project_kind: String? = null,
+    /** project_kind_resolver 判定出的项目类型;决定运行按钮可见性与动作列表 */
+    project_kind: com.jmwl.gostudio.pluginruntime.project_kind_def? = null,
     /** 外部想打开项目配置页时 +1 */
     project_config_open_trigger: Int = 0,
     /** 外部想切换 Markdown 预览时 +1 */
@@ -202,10 +204,23 @@ internal fun editor_screen(
     )
     val more_commands = editor_menu_commands("editor.more", menu_context)
     val toolbar_commands = editor_menu_commands("editor.toolbar", menu_context)
-    val project_action_commands = editor_menu_commands(
+    val registry_menu_actions = editor_menu_commands(
         "project.actions",
         com.jmwl.gostudio.pluginruntime.menu_context(project_kind = menu_project_kind, file = null)
     )
+    // 内置 go(或未知类型)保持现有运行/构建行为;其余类型声明了 run 才显示运行与构建按钮
+    val show_run_build = project_kind == null ||
+        project_kind.id == com.jmwl.gostudio.project.project_kind_resolver.default_kind_id ||
+        project_kind.actions.containsKey("run")
+    // 动作列表 = 类型声明的 run 之外动作(在前) + project.actions 菜单贡献(在后);空则不显示入口
+    val registry_commands = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.commands.collectAsState().value
+    val kind_action_commands = remember(project_kind, registry_commands) {
+        val kind = project_kind ?: return@remember emptyList<com.jmwl.gostudio.pluginruntime.command_def>()
+        kind.actions.filterKeys { it != "run" }.values.mapNotNull { action_command_id ->
+            registry_commands.firstOrNull { it.owner == kind.owner && it.id == action_command_id }
+        }
+    }
+    val project_action_commands = kind_action_commands + registry_menu_actions
 
     // 注册表里容器为 editor.panel 的插件页签(每插件最多 2 个,超出按 page 处理)
     val registry_views = editor_plugin_registry_views()
@@ -399,6 +414,7 @@ internal fun editor_screen(
                             drawer_fraction = { drawer_progress.value },
                             on_build = on_build,
                             on_run = on_run,
+                            show_run_build = show_run_build,
                             build_running = output_panel_state.task_running,
                             build_stopping = output_panel_state.task_stopping,
                             on_toggle_read_only = on_toggle_read_only,
