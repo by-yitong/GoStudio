@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,8 +27,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -46,7 +52,6 @@ import com.jmwl.gostudio.pluginapi.UiScope
 import java.io.File
 import kotlin.math.roundToInt
 
-/** 设计器结果:保存信息 + 「跳到事件函数」需要的事件定位信息。 */
 data class designer_result(
     val layout_file: String,
     val component_id: String? = null,
@@ -60,8 +65,6 @@ const val DEFAULT_LAYOUT = """<LinearLayout orientation="vertical" gravity="cent
     <Button id="btn" text="点我" layout_marginTop="16dp"/>
 
 </LinearLayout>"""
-
-/* ---------- 组件树模型 ---------- */
 
 internal class d_node(
     val tag: String,
@@ -426,7 +429,11 @@ private fun find_by_id(root: d_node, id: String): d_node? {
     return null
 }
 
-/* ---------- 设计器界面 ---------- */
+private sealed interface designer_load_state {
+    object loading : designer_load_state
+    data class ready(val xml: String, val tree: d_node?) : designer_load_state
+    data class invalid(val reason: String) : designer_load_state
+}
 
 @Composable
 internal fun designer_view(scope: UiScope, services: PluginContext) {
@@ -440,42 +447,64 @@ internal fun designer_view(scope: UiScope, services: PluginContext) {
     }
     val layout_file = (scope.input as? designer_input)?.layout_file?.takeIf { it.isNotBlank() }
         ?.let(::File) ?: File(project_dir, "layout.xml")
-    val initial = if (layout_file.isFile) layout_file.readText() else DEFAULT_LAYOUT
-    val initial_tree = try {
-        parse_xml_or_null(initial)
-    } catch (e: Exception) {
-        BackHandler { scope.close(null) }
-        LaunchedEffect(Unit) { services.ui.toast("布局 XML 语法错误：${e.message}") }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("布局 XML 语法错误,请回编辑器修复", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val load_state = produceState<designer_load_state>(designer_load_state.loading, layout_file.path) {
+        value = withContext(Dispatchers.IO) {
+            val text = if (layout_file.isFile) {
+                runCatching { layout_file.readText() }.getOrDefault(DEFAULT_LAYOUT)
+            } else {
+                DEFAULT_LAYOUT
+            }
+            try {
+                designer_load_state.ready(text, parse_xml_or_null(text))
+            } catch (e: Exception) {
+                designer_load_state.invalid(e.message ?: "布局 XML 无法解析")
+            }
         }
-        return
     }
-
-    designer_screen(
-        scope = scope,
-        initial_xml = initial,
-        initial_tree = initial_tree,
-        project_dir = project_dir,
-        on_save = { xml ->
-            layout_file.writeText(xml)
-            scope.close(designer_result(layout_file = layout_file.absolutePath))
-        },
-        on_open_event = { xml, component_id, event_type, component_tag ->
-            layout_file.writeText(xml)
-            scope.close(
-                designer_result(
-                    layout_file = layout_file.absolutePath,
-                    component_id = component_id,
-                    event_type = event_type,
-                    component_tag = component_tag
-                )
+    BackHandler { scope.close(null) }
+    when (val state = load_state.value) {
+        is designer_load_state.loading -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+        is designer_load_state.invalid -> {
+            LaunchedEffect(state.reason) { services.ui.toast("布局 XML 语法错误：${state.reason}") }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("布局 XML 语法错误,请回编辑器修复", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        is designer_load_state.ready -> {
+            val io_scope = rememberCoroutineScope()
+            designer_screen(
+                scope = scope,
+                initial_xml = state.xml,
+                initial_tree = state.tree,
+                project_dir = project_dir,
+                on_save = { xml ->
+                    io_scope.launch {
+                        withContext(Dispatchers.IO) { layout_file.writeText(xml) }
+                        scope.close(designer_result(layout_file = layout_file.absolutePath))
+                    }
+                },
+                on_open_event = { xml, component_id, event_type, component_tag ->
+                    io_scope.launch {
+                        withContext(Dispatchers.IO) { layout_file.writeText(xml) }
+                        scope.close(
+                            designer_result(
+                                layout_file = layout_file.absolutePath,
+                                component_id = component_id,
+                                event_type = event_type,
+                                component_tag = component_tag
+                            )
+                        )
+                    }
+                }
             )
         }
-    )
+    }
 }
 
-/** 命令侧传入的输入:目标布局文件(默认 layout.xml)。 */
 data class designer_input(val layout_file: String)
 
 @Composable

@@ -76,24 +76,13 @@ import androidx.compose.ui.zIndex
 import com.gostudio.appui.appui_icon
 import com.gostudio.appui.designer_colors
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-/**
- * 布局设计器底部弹窗集合（一体化交互）：
- * - designer_property_sheet：点选组件后的属性面板（头部添加/删除入口 + 单页滚动分段 + 顶部胶囊锚点 + 「更多属性」对话框兜底）
- * - designer_catalog_sheet：添加目录（组件 / 布局分组，中文名）
- * - designer_tree_sheet：组件树（层级缩进 / 展开折叠 / 与预览双向选中 / 长按层级操作 / 排序入口）
- * - designer_reorder_sheet：拖拽排序（面包屑切换层级，长按拖动整组落位）
- * 数据模型与预览渲染见 layout_designer_view.kt。
- */
-
-/** 颜色属性预设（写入用户布局的数据值，非界面主题色） */
 private val COLOR_PRESETS = listOf("#1B1C1F", "#FFFFFF", "#5CCFE6", "#FF6B6B", "#66BB6A", "#FFCA28")
 
-/* ---------- 通用小件 ---------- */
-
-/** 属性面板顶部锚点胶囊：点击滚动到对应分段，选中态沿用 dialog_icon 选中样式 */
 @Composable
 private fun section_pill(text: String, selected: Boolean, onClick: () -> Unit) {
     val colors = designer_colors()
@@ -118,7 +107,6 @@ private fun section_pill(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 仪表盘卡片：圆角 + 细描边 + 浅色底 */
 @Composable
 private fun sheet_card(content: @Composable () -> Unit) {
     val colors = designer_colors()
@@ -153,8 +141,6 @@ private fun sheet_title(text: String, onClose: (() -> Unit)? = null) {
         }
     }
 }
-
-/* ---------- 属性底部面板 ---------- */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -211,17 +197,13 @@ internal fun designer_property_sheet(
                 .height(max_height)
                 .padding(horizontal = 16.dp)
         ) {
-            // 单页滚动：属性各组一段（基础/布局/文本/组件，空组自动隐藏）+ 非根节点末尾事件段
             val groups = property_groups_for(attr_list)
             val sections = if (is_root) groups else groups + listOf(property_group("事件", emptyList()))
             val list_state = rememberLazyListState()
             val scope = rememberCoroutineScope()
-            // 切换组件时回到分段顶部；就地改属性不重置（tag+id 未变不触发）
             LaunchedEffect(node.tag, node.id) { list_state.scrollToItem(0) }
-            // 滚动联动：首个可见 item 的序号即当前高亮胶囊
             val active_index by remember { derivedStateOf { list_state.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0 } }
 
-            // 标题行：组件中文名 / tag / id + 添加（仅容器）+ 删除
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -233,7 +215,6 @@ internal fun designer_property_sheet(
                         Text("#$it", fontSize = 11.sp, color = colors.dialog_hint)
                     }
                 }
-                // 容器才有「添加组件 / 添加布局」入口，目录关闭后回开属性面板
                 if (node.is_container) {
                     IconButton(onClick = { on_open_catalog(0) }, modifier = Modifier.size(40.dp)) {
                         appui_icon("AddBox")?.let { Icon(it, contentDescription = "添加组件", tint = colors.dialog_icon, modifier = Modifier.size(18.dp)) }
@@ -247,7 +228,6 @@ internal fun designer_property_sheet(
                 }
             }
 
-            // 顶部小胶囊锚点：点击滚动到对应分段，宽度不够可横向划动
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -263,7 +243,6 @@ internal fun designer_property_sheet(
                 }
             }
 
-            // 单页滚动内容：每段一个 item，段标题 + 属性行平铺
             LazyColumn(
                 state = list_state,
                 modifier = Modifier.fillMaxWidth().weight(1f)
@@ -307,7 +286,6 @@ internal fun designer_property_sheet(
         }
     }
 
-    // 属性编辑对话框（属性行点击进入，沿用类型化编辑/清除/原始值全部能力）
     editing_attr?.let { attr ->
         PropertyEditDialog(
             node = node,
@@ -321,8 +299,6 @@ internal fun designer_property_sheet(
         )
     }
 }
-
-/* ---------- 更多属性行（打开对话框） ---------- */
 
 @Composable
 private fun more_attr_row(attr: String, value: String, on_edit: () -> Unit) {
@@ -357,8 +333,6 @@ private fun more_attr_row(attr: String, value: String, on_edit: () -> Unit) {
         }
     }
 }
-
-/* ---------- 属性对话框（兜底，沿用原交互） ---------- */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -401,7 +375,6 @@ internal fun PropertyEditDialog(
                 .padding(horizontal = 16.dp)
                 .height(max_height)
         ) {
-            // 标题行：中文属性名 + 原始属性名
             Column(Modifier.fillMaxWidth()) {
                 Text(ATTR_CN[attr] ?: attr, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.dialog_text)
                 Spacer(Modifier.height(2.dp))
@@ -505,12 +478,17 @@ internal fun PropertyEditDialog(
                     }
                     property_kind.IMAGE -> {
                         val context = LocalContext.current
+                        val io_scope = rememberCoroutineScope()
                         val image_launcher = rememberLauncherForActivityResult(
                             ActivityResultContracts.GetContent()
                         ) { uri ->
                             if (uri != null) {
-                                val saved = copy_selected_image(context, uri, project_dir)
-                                if (saved != null) text = saved
+                                io_scope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        copy_selected_image(context, uri, project_dir)
+                                    }
+                                    if (saved != null) text = saved
+                                }
                             }
                         }
                         OutlinedTextField(
@@ -534,7 +512,6 @@ internal fun PropertyEditDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
-                        // 当前颜色实时预览：输入什么色值立刻看到
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -580,7 +557,6 @@ internal fun PropertyEditDialog(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            // 底部操作行：清除 | 取消 | 确定
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -595,8 +571,6 @@ internal fun PropertyEditDialog(
         }
     }
 }
-
-/* ---------- 添加目录底部面板 ---------- */
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -683,8 +657,6 @@ private fun catalog_chip(tag: String, on_add: (String) -> Unit) {
     }
 }
 
-/* ---------- 组件树底部面板 ---------- */
-
 private fun count_nodes(node: d_node): Int = 1 + node.children.sumOf(::count_nodes)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -705,7 +677,6 @@ internal fun designer_tree_sheet(
     val colors = designer_colors()
     val sheet_state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val max_height = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
-    // 折叠集合按路径记录；面板关闭即重置（默认全展开）
     val collapsed = remember { mutableStateOf(setOf<String>()) }
 
     ModalBottomSheet(
@@ -736,7 +707,6 @@ internal fun designer_tree_sheet(
                     Text("${count_nodes(it)} 个节点", fontSize = 10.sp, color = colors.dialog_hint)
                     Spacer(Modifier.width(8.dp))
                 }
-                // 排序入口：仅非空布局显示，进入拖拽排序弹窗
                 if (root != null) {
                     IconButton(onClick = on_open_reorder, modifier = Modifier.size(40.dp)) {
                         appui_icon("Sort")?.let { Icon(it, contentDescription = "排序", tint = colors.dialog_hint, modifier = Modifier.size(20.dp)) }
@@ -919,14 +889,6 @@ private fun tree_node_row(
     }
 }
 
-/* ---------- 拖拽排序底部面板 ---------- */
-
-/**
- * 拖拽排序当前层级子组件：
- * - 面包屑沿 parent 链回到 root，点祖先胶囊切换排序层级
- * - 行长按启动拖拽，拖动中该行浮起，其余行按目标位置让位平移，松手整组落位
- * - 树每次重建后 root 是新对象，按内容重定位存活引用，层级失效则退回 root
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun designer_reorder_sheet(
@@ -941,12 +903,10 @@ internal fun designer_reorder_sheet(
     val row_height_px = with(LocalDensity.current) { 52.dp.toPx() }
     var current_parent by remember { mutableStateOf(initial_parent ?: root) }
     val live_parent = remember(root, current_parent) {
-        // 委托属性不能智能转换，取局部值判空后再定位
         val cur = current_parent
         if (root != null && cur != null) find_node(root, cur) ?: root else root
     }
     val children = live_parent?.children.orEmpty()
-    // 面包屑链：root → 当前层级
     val crumbs = remember(live_parent) {
         val chain = mutableListOf<d_node>()
         var walk: d_node? = live_parent
@@ -969,7 +929,6 @@ internal fun designer_reorder_sheet(
                 .padding(horizontal = 16.dp)
         ) {
             sheet_title("拖拽排序", on_dismiss)
-            // 面包屑：点祖先胶囊回到该层级，当前层级加粗
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
@@ -1009,7 +968,6 @@ internal fun designer_reorder_sheet(
                     items(children.size) { index ->
                         val item = children[index]
                         val is_dragging = index == dragging_index
-                        // 目标位置：拖拽距离换算行数后夹在列表范围内，其余行据此让位
                         val drag_target = if (dragging_index >= 0)
                             (dragging_index + (drag_offset / row_height_px).roundToInt()).coerceIn(0, children.lastIndex)
                         else -1
@@ -1073,7 +1031,6 @@ internal fun designer_reorder_sheet(
                                     Text("  #$it", fontSize = 10.sp, color = colors.dialog_hint, maxLines = 1)
                                 }
                                 Spacer(Modifier.weight(1f))
-                                // 容器且有子组件：显示数量并允许进入该容器继续排序
                                 if (item.is_container && item.children.isNotEmpty()) {
                                     Text("${item.children.size} 项", fontSize = 10.sp, color = colors.dialog_hint)
                                     IconButton(onClick = { current_parent = item }, modifier = Modifier.size(36.dp)) {

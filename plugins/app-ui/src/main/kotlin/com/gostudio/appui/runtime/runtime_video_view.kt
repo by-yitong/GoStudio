@@ -17,22 +17,6 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 
-/**
- * 运行时「视频」控件：TextureView + MediaPlayer，底部带内置控制面板。
- *
- * 不用 android.widget.VideoView：它基于 SurfaceView，在部分 OEM 的 Android 16
- * ROM 上（实测 vivo V2232A / Android 16）应用窗口内的 SurfaceView 视频图层不会
- * 被合成到屏幕——音频正常播放、MediaPlayer 上报 RENDERING_START，但用户看到
- * 的只有黑屏。TextureView 走普通 View 渲染管线，合成路径在所有设备上可用。
- *
- * 对脚本暴露的行为与 VideoView 对齐：SetVideo 设置地址，Start/Pause/Stop 控制；
- * Start 在就绪前调用会挂起到 prepared 后自动开始（VideoView 同款语义）。
- *
- * 内置控制面板：点视频切换显隐，播放中 3 秒无操作自动隐藏，暂停时常驻；
- * 脚本可用 hide_controls / set_controls_enabled 关掉内置面板自己做。
- * 事件经 [on_event] 转发给脚本：video_prepared（时长）/ video_progress（位置
- * 毫秒，约 500ms 一次，仅播放中）/ video_end / video_error。
- */
 class runtime_video_view(context: Context) : FrameLayout(context) {
     private val texture_view = TextureView(context)
     private var player: MediaPlayer? = null
@@ -47,7 +31,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
     private var controls_allowed = true
     private var scrubbing = false
 
-    /** 宿主接线后转发给脚本，参数为事件名与数值（毫秒）。 */
     var on_event: ((event: String, number: Double) -> Unit)? = null
 
     private val hide_controls_cb = Runnable { hide_controls() }
@@ -72,7 +55,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
         }
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> apply_fit_center() }
 
-        // 点视频本体 = 切换面板显隐 + 照常把 click 事件发给脚本
         texture_view.setOnClickListener {
             toggle_controls()
             performClick()
@@ -150,7 +132,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
         try {
             player?.takeIf { it.isPlaying.not() }?.start()
         } catch (e: IllegalStateException) {
-            // prepared 前调用 start：挂起，onPrepared 里统一开始
             Log.d(TAG, "start before prepared: ${e.message}")
         }
         update_play_icon()
@@ -165,11 +146,9 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
             Log.d(TAG, "pause before prepared: ${e.message}")
         }
         update_play_icon()
-        // 暂停时面板常驻，方便继续操作
         removeCallbacks(hide_controls_cb)
     }
 
-    /** 停止并释放；想再播需重新 SetVideo（与 VideoView.stopPlayback 一致）。 */
     fun stop_playback() {
         want_playing = false
         player?.let {
@@ -207,7 +186,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
 
     fun is_playing(): Boolean = try { player?.isPlaying == true } catch (_: Exception) { false }
 
-    /** 关掉内置面板并禁用点击呼出——脚本完全自定义控制 UI 时用。 */
     fun set_controls_enabled(enabled: Boolean) {
         controls_allowed = enabled
         if (!enabled) hide_controls()
@@ -245,8 +223,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
         )
     }
 
-    /** 每 500ms 刷新面板并给脚本推进度；拖动中不回写进度条。
-     *  先移除再重排，保证 seek_to 手动触发时也不会叠出第二条定时器链。 */
     private fun tick() {
         removeCallbacks(tick_cb)
         val mp = player ?: return
@@ -302,10 +278,6 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** 视频等比裁剪填满控件（center-crop）。
-     *  TextureView 会先把画面拉伸铺满控件，setTransform 是在拉伸结果之上叠加的
-     *  矩阵——所以这里只做宽高比差量的居中缩放，不能按像素比缩放（那样等于
-     *  二次缩放，画面会缩小居中留边）。 */
     private fun apply_fit_center() {
         val mp = player ?: return
         val video_w = mp.videoWidth
@@ -315,10 +287,8 @@ class runtime_video_view(context: Context) : FrameLayout(context) {
         val video_aspect = video_w.toFloat() / video_h
         val matrix = Matrix()
         if (view_aspect > video_aspect) {
-            // 控件比视频更宽：左右撑满、上下超出裁掉
             matrix.postScale(1f, view_aspect / video_aspect, width / 2f, height / 2f)
         } else {
-            // 控件比视频更高（含竖屏全屏）：横向撑满、上下超出裁掉
             matrix.postScale(video_aspect / view_aspect, 1f, width / 2f, height / 2f)
         }
         texture_view.setTransform(matrix)

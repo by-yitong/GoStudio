@@ -4,14 +4,6 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Before
 import org.junit.Test
 
-/**
- * theme_runtime 纯逻辑部分的 JVM 单测：M3 色板生成（material 的
- * color.utilities 是纯 Java，无 Android 依赖）、颜色解析、明暗判断。
- *
- * 注意：apply_to_view / apply_tree / apply_window 的 View tint 断言需要
- * Robolectric 或真机（本模块现有测试均为纯 JVM，未引入 Robolectric），
- * 故此处跳过 View 相关断言，仅覆盖可离线验证的逻辑。
- */
 class theme_runtime_test {
 
     @Before
@@ -23,7 +15,6 @@ class theme_runtime_test {
     fun `同一 seed 生成的 primary 确定一致`() {
         theme_runtime.set_seed(0xFF3F51B5.toInt())
         val first = theme_runtime.scheme(dark = false)!!.primary
-        // 重新用同一 seed 生成，两次结果必须一致
         theme_runtime.set_seed(0xFF3F51B5.toInt())
         val second = theme_runtime.scheme(dark = false)!!.primary
         assertThat(first).isEqualTo(second)
@@ -46,7 +37,6 @@ class theme_runtime_test {
             scheme.secondary, scheme.onSecondary, scheme.surface, scheme.onSurface,
             scheme.surfaceVariant, scheme.onSurfaceVariant, scheme.error, scheme.onError
         )
-        // 全部为不透明颜色（alpha FF），且 on/surface 族与 primary 有区分
         tokens.forEach { assertThat(it and 0xFF000000.toInt()).isEqualTo(0xFF000000.toInt()) }
         assertThat(tokens.distinct().size).isAtLeast(6)
     }
@@ -64,9 +54,7 @@ class theme_runtime_test {
         assertThat(theme_runtime.parse_color("#6750A4")).isEqualTo(0xFF6750A4.toInt())
         assertThat(theme_runtime.parse_color("#FF00FF00")).isEqualTo(0xFF00FF00.toInt())
         assertThat(theme_runtime.parse_color("#80FFFFFF")).isEqualTo(0x80FFFFFF.toInt())
-        // 3 位缩写 #F0A = R:F G:0 B:A -> #FFFF00AA
         assertThat(theme_runtime.parse_color("#F0A")).isEqualTo(0xFFFF00AA.toInt())
-        // 带空格也能容错
         assertThat(theme_runtime.parse_color(" #6750A4 ")).isEqualTo(0xFF6750A4.toInt())
     }
 
@@ -90,7 +78,6 @@ class theme_runtime_test {
 
     @Test
     fun `is_night 按 uiMode NIGHT 段判断`() {
-        // Configuration.UI_MODE_NIGHT_YES = 0x20, _NO = 0x10, _UNDEFINED = 0x0（编译期内联）
         assertThat(theme_runtime.is_night(0x20)).isTrue()
         assertThat(theme_runtime.is_night(0x10)).isFalse()
         assertThat(theme_runtime.is_night(0x0)).isFalse()

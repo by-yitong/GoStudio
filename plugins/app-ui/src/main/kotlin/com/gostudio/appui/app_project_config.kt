@@ -56,7 +56,6 @@ fun valid_android_package_name(name: String): Boolean {
     return Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(name.trim())
 }
 
-/** `go build` 命令:按项目配置拼 -tags/-ldflags/-trimpath/-p/调试符号(与编辑器内置构建一致)。 */
 internal fun go_build_command(settings: app_project_settings): String {
     val parts = mutableListOf("go build")
     if (settings.build_tags.isNotBlank()) parts.add("-tags ${shell_quote(settings.build_tags)}")

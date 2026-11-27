@@ -7,10 +7,6 @@ import com.jmwl.gostudio.pluginruntime.plugin_manifest_validator
 import org.junit.Test
 import java.io.File
 
-/**
- * 内置插件包回归:清单必须能被运行时的解析器接受且校验零错误;
- * 模板 / 签名 / sysroot 资产必须齐全(打出的 zip 就靠它们)。
- */
 class app_ui_manifest_test {
 
     private fun module_file(relative: String): File {

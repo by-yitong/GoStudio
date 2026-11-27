@@ -16,13 +16,6 @@ import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
 
-/**
- * 系统悬浮窗管理器。
- *
- * 支持两种内容：
- * 1. 默认文本卡片；
- * 2. 项目 floats 目录中 XML 声明的原生布局，布局里的控件仍可通过 appsdk 控件句柄操作。
- */
 class floating_window_manager(
     private val activity: Activity,
     private val base_dir: File,

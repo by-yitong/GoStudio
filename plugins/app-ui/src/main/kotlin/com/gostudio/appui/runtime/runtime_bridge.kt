@@ -42,29 +42,45 @@ class runtime_bridge(
         handle = process
         writer = process.stdin?.let { BufferedWriter(OutputStreamWriter(it, Charsets.UTF_8)) }
 
-        reader_jobs += scope.launch(Dispatchers.IO) {
+        val stdout_job = scope.launch(Dispatchers.IO) {
             try {
                 for (line in proc.stdout) {
                     if (closed) break
                     if (line.isBlank()) continue
                     handle_line(line, handler)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!closed) log_ui("桥接读取错误: ${e.message}")
             }
         }
-        reader_jobs += scope.launch(Dispatchers.IO) {
+        val stderr_job = scope.launch(Dispatchers.IO) {
             try {
                 for (line in proc.stderr) {
                     if (closed) break
                     log_ui(line)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
+        reader_jobs += stdout_job
+        reader_jobs += stderr_job
         reader_jobs += scope.launch {
-            val code = runCatching { proc.awaitExit() }.getOrDefault(-1)
+            val code = try {
+                proc.awaitExit()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                -1
+            }
             if (!closed) {
+                runCatching {
+                    stdout_job.join()
+                    stderr_job.join()
+                }
                 log_ui("程序已退出 (code $code)")
                 main_handler.post { on_exit(code) }
             }

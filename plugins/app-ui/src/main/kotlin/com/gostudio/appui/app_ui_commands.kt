@@ -43,7 +43,7 @@ internal class app_ui_commands(private val services: PluginContext) {
             upgrade_sdk(project)
             val settings = read_app_project_settings(services.workspace, project)
             val bin_dir = File(project.root, "bin").apply { mkdirs() }
-            val output = File(bin_dir, project.name).absolutePath
+            val output = File(bin_dir, project.root.name).absolutePath
             val ok = run_build_task(
                 title = "运行 ${project.name}",
                 project = project,
@@ -68,7 +68,7 @@ internal class app_ui_commands(private val services: PluginContext) {
             upgrade_sdk(project)
             val settings = read_app_project_settings(services.workspace, project)
             val bin_dir = File(project.root, "bin").apply { mkdirs() }
-            val output = File(bin_dir, project.name).absolutePath
+            val output = File(bin_dir, project.root.name).absolutePath
             val ok = run_build_task(
                 title = "构建 ${project.name}",
                 project = project,
@@ -310,9 +310,13 @@ internal class app_ui_commands(private val services: PluginContext) {
         }
     }
 
-    private fun share_apk(apk_file: File) {
-        val share_copy = File(File(services.plugin.dataDir, "cache/export").apply { mkdirs() }, apk_file.name)
-        runCatching { apk_file.copyTo(share_copy, overwrite = true) }
+    private suspend fun share_apk(apk_file: File) {
+        val share_copy = withContext(Dispatchers.IO) {
+            val dir = File(services.plugin.dataDir, "cache/export").apply { mkdirs() }
+            val target = File(dir, apk_file.name)
+            apk_file.copyTo(target, overwrite = true)
+            target
+        }
         services.ui.share(share_copy, "application/vnd.android.package-archive")
     }
 

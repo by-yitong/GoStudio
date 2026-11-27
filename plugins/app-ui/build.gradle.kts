@@ -87,7 +87,7 @@ dependencies {
     testImplementation(libs.org.json)
     testImplementation(libs.com.google.android.material)
     testImplementation(libs.com.android.tools.build.apksig)
-    testImplementation("net.sf.kxml:kxml2:2.3.0")
+    testImplementation(libs.net.sf.kxml.kxml2)
 }
 
 val manifestFile = layout.projectDirectory.file("plugin/manifest.json").asFile
@@ -305,7 +305,6 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         val segment = name.removeSuffix(".class").substringAfterLast('/')
         return segment == "R" || segment.startsWith("R$")
     }
-
 
     val packedBy = HashMap<String, String>()
     val conflicts = mutableListOf<String>()
@@ -573,6 +572,7 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     }
 
     distDir.mkdirs()
+    distDir.listFiles()?.filter { it.isFile && it.name.endsWith(".zip") }?.forEach { it.delete() }
     val zipFile = File(distDir, "$pluginId-$pluginVersion.zip")
     ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zip ->
         fun add(name: String, data: ByteArray) {
@@ -598,6 +598,10 @@ afterEvaluate {
         group = "build"
         description = "编译插件、做打包校验并打出 build/plugin-dist/<id>-<版本>.zip"
         dependsOn(bundleJar)
+        inputs.files(bundleJar.map { it.outputs.files })
+        inputs.file(manifestFile)
+        if (assetsSource.isDirectory) inputs.dir(assetsSource)
+        outputs.dir(distDir)
         doLast {
             packagePlugin(bundleJar)
         }

@@ -163,8 +163,6 @@ fun insert_bind_call(entry_content: String, bind_func: String): bind_call_insert
     return bind_call_insertion(new_lines.joinToString("\n"), bind_call_status.INSERTED)
 }
 
-/* ---------- 事件模板与定位 ---------- */
-
 private val text_widgets = setOf(
     "TextView", "EditText", "AutoCompleteTextView", "Button", "CheckBox",
     "RadioButton", "Switch", "ToggleButton", "Chronometer", "TextClock"
@@ -240,7 +238,6 @@ fun component_event_templates(component_id: String, component_tag: String): List
     return result
 }
 
-/** 入口代码里是否已有该控件该事件的处理器(与编辑器里的判定一致)。 */
 fun find_component_event_line(text: String, component_id: String, event_type: String): Int? {
     val id = "\"$component_id\""
     val lines = text.split("\n")
@@ -268,7 +265,6 @@ data class event_snippet_insertion(
     val status: bind_call_status
 )
 
-/** 把事件代码插到 app.Run() 之前(无则最后一个 "}" 前,再无则文末),与编辑器行为一致。 */
 fun insert_event_snippet(entry_content: String, snippet: String): event_snippet_insertion {
     val lines = entry_content.split("\n")
     val run_line = lines.indices.firstOrNull { lines[it].trim() == "app.Run()" }

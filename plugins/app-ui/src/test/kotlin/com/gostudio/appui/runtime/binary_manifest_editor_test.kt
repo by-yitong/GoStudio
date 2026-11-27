@@ -8,11 +8,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipFile
 
-/**
- * 用真实壳模板（assets/apkpack/shell-template.apk）的 AndroidManifest.xml 做回归：
- * 改写后的二进制 manifest 必须仍能被 apksig 解析——打包签名时
- * ApkSigner 正是靠它推断 minSdkVersion，解析失败即“打包失败”。
- */
 class binary_manifest_editor_test {
 
     private fun template_manifest(): ByteArray {
@@ -36,7 +31,6 @@ class binary_manifest_editor_test {
             )
         )
 
-        // 与 apk_packer.sign() 相同的解析路径：结构改坏会在这里抛 MinSdkVersionException
         val min_sdk = ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(little_endian(rewritten))
         assertThat(min_sdk).isGreaterThan(0)
 
@@ -58,21 +52,19 @@ class binary_manifest_editor_test {
 
         val buffer = little_endian(rewritten)
         assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(0x0003)
-        assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(8) // headerSize
+        assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(8)
         assertThat(buffer.int).isEqualTo(rewritten.size)
 
-        // 文件头后紧跟字符串池
         buffer.position(8)
         assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(0x0001)
         val pool_size = buffer.int
         assertThat(pool_size % 4).isEqualTo(0)
 
-        // 逐 chunk 步进必须正好落在文件末尾（任一 size 字段错误都会失步）
         var offset = 8
         while (offset < rewritten.size) {
             buffer.position(offset)
-            buffer.short // type
-            buffer.short // headerSize
+            buffer.short
+            buffer.short
             val size = buffer.int
             assertThat(size).isAtLeast(8)
             offset += size
@@ -100,11 +92,8 @@ class binary_manifest_editor_test {
         )
 
         val strings = pool_strings(rewritten)
-        // 壳包名字符串换成目标包名（带壳前缀的 provider 授权/权限同理；
-        // 精简模板已无 androidx provider，前缀路径由受保护类名覆盖）
         assertThat(strings).contains("com.example.packed")
         assertThat(strings).doesNotContain("com.jmwl.gostudio.shell")
-        // 壳 Activity 类名必须保留：它指向 DEX 里的真实类
         assertThat(strings).contains("com.jmwl.gostudio.shell.shell_activity")
 
         assertThat(
@@ -129,10 +118,8 @@ class binary_manifest_editor_test {
             ApkUtils.getPackageNameFromBinaryAndroidManifest(little_endian(patched))
         ).isEqualTo("com.example.packed")
 
-        // versionCode 是定长整型属性，改写不应改变文件长度
         assertThat(patched.size).isEqualTo(rewritten.size)
 
-        // 结构仍需可步进
         val buffer = little_endian(patched)
         var offset = 8
         while (offset < patched.size) {
@@ -146,18 +133,17 @@ class binary_manifest_editor_test {
         assertThat(offset).isEqualTo(patched.size)
     }
 
-    /** 解析 AXML 字符串池为字符串列表（与 binary_manifest_editor 相同的解析规则）。 */
     private fun pool_strings(manifest: ByteArray): List<String> {
         val buffer = little_endian(manifest)
         buffer.position(8)
         assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(0x0001)
-        buffer.short // headerSize
-        buffer.int // chunk size
+        buffer.short
+        buffer.int
         val string_count = buffer.int
-        buffer.int // styleCount
+        buffer.int
         val flags = buffer.int
         val strings_start = buffer.int
-        buffer.int // stylesStart
+        buffer.int
         val is_utf8 = (flags and (1 shl 8)) != 0
         val offsets = IntArray(string_count) { buffer.int }
 

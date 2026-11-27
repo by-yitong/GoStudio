@@ -58,3 +58,4 @@ com-android-tools-build-apksig = { group = "com.android.tools.build", name = "ap
 junit4 = { group = "junit", name = "junit", version.ref = "junit" }
 google-truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
 org-json = { group = "org.json", name = "json", version.ref = "json" }
+net-sf-kxml-kxml2 = { group = "net.sf.kxml", name = "kxml2", version = "2.3.0" }

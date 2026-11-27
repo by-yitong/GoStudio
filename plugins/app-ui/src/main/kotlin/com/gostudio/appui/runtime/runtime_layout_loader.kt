@@ -50,10 +50,6 @@ import com.google.android.material.textview.MaterialTextView
 import java.io.File
 import java.lang.reflect.Method
 
-/**
- * 剔除 XML 注释。XML 规范禁止注释内出现 "--"，手写布局常违反并导致 KXmlParser 抛异常；
- * 注释不参与渲染，解析前整体移除；未闭合的注释按 XML 语义连同其后内容一并截断。
- */
 fun strip_xml_comments(xml: String): String {
     val stripped = xml_comment_regex.replace(xml, "")
     val unclosed = stripped.indexOf("<!--")
@@ -62,21 +58,8 @@ fun strip_xml_comments(xml: String): String {
 
 private val xml_comment_regex = Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL))
 
-/**
- * AndLua 风格布局加载器（移植自 AndroLua loadlayout.lua，MIT License，
- * Copyright (C) 2011 Michal Kottman / 2015-2016 Nirenr）。
- *
- * 语法与 AndLua 相同：元素名即控件类名，属性不带 android: 前缀，
- * id="tv" 会被注册到控件表，供 Go 侧直接操作。
- *
- *   <LinearLayout orientation="vertical" gravity="center" padding="24dp">
- *       <TextView id="tv" text="你好" textSize="22sp"/>
- *       <Button id="btn" text="点我"/>
- *   </LinearLayout>
- */
 class runtime_layout_loader(private val context: Context) {
 
-    /** 加载结果：根视图 + 按 id 索引的控件表。base_dir 用于解析 images/xxx 这类项目相对资源。 */
     private var base_dir: File? = null
 
     fun load(file: File, project_dir: File? = null): Result {
@@ -99,9 +82,7 @@ class runtime_layout_loader(private val context: Context) {
         return Result(view, views)
     }
 
-    // ---- 控件注册表：元素名 -> 构造 ----
     private val view_factories: Map<String, (Context) -> View> = mapOf(
-        // 布局
         "LinearLayout" to { LinearLayout(it) },
         "FrameLayout" to { FrameLayout(it) },
         "RelativeLayout" to { RelativeLayout(it) },
@@ -113,9 +94,7 @@ class runtime_layout_loader(private val context: Context) {
         "HorizontalScrollView" to { HorizontalScrollView(it) },
         "NestedScrollView" to { NestedScrollView(it) },
         "ViewFlipper" to { ViewFlipper(it) },
-        // 侧滑抽屉（material 传递依赖自带 drawerlayout）；子 view 用 layout_gravity="start"/"end" 分侧
         "DrawerLayout" to { DrawerLayout(it) },
-        // 基础控件
         "TextView" to { MaterialTextView(it) },
         "Button" to { MaterialButton(it) },
         "EditText" to { EditText(it) },
@@ -131,7 +110,6 @@ class runtime_layout_loader(private val context: Context) {
         "RatingBar" to { RatingBar(it) },
         "Space" to { Space(it) },
         "View" to { View(it) },
-        // 选择/展示控件
         "Spinner" to { Spinner(it) },
         "ListView" to { ListView(it) },
         "GridView" to { GridView(it) },
@@ -154,16 +132,13 @@ class runtime_layout_loader(private val context: Context) {
         val factory = view_factories[parser.name]
             ?: error("不支持的控件: ${parser.name}")
         val view = factory(context)
-        // Go 设置过主题种子时给控件套 M3 动态色；未设置时是空操作，保持 Material 默认
         theme_runtime.apply_to_view(view)
 
-        // 收集属性
         val attrs = mutableMapOf<String, String>()
         for (index in 0 until parser.attributeCount) {
             attrs[parser.getAttributeName(index)] = parser.getAttributeValue(index)
         }
 
-        // 创建与父容器匹配的 LayoutParams（与 AndroLua 相同：默认 wrap_content，根节点 match_parent）
         val default_size = if (is_root) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
         val params: ViewGroup.LayoutParams = when (parent) {
             is GridLayout -> GridLayout.LayoutParams()
@@ -176,31 +151,25 @@ class runtime_layout_loader(private val context: Context) {
             else -> ViewGroup.LayoutParams(default_size, default_size)
         }
 
-        // 先处理 layout_* 属性（需要写进 params）
         val layout_prefix = "layout_"
         attrs.filterKeys { it.startsWith(layout_prefix) }.forEach { (key, raw) ->
             apply_layout_attribute(params, key, raw, is_root, attrs)
         }
 
-        // id 注册
         attrs["id"]?.takeIf { it.isNotBlank() }?.let { views[it] = view }
 
-        // padding
         apply_padding(view, attrs)
 
-        // background
         attrs["background"]?.let { background ->
             parse_color(background)?.let { view.setBackgroundColor(it) }
                 ?: view.setBackgroundResource(android_resource(background))
         }
 
-        // 通用属性：优先显式处理常用项，其余走反射 setXxx（与 AndroLua 相同策略）
         apply_common_attributes(view, attrs)
 
         view.layoutParams = params
         parent?.addView(view)
 
-        // 递归子节点
         var event = parser.next()
         while (event != XmlPullParser.END_TAG) {
             if (event == XmlPullParser.START_TAG) {
@@ -212,7 +181,6 @@ class runtime_layout_loader(private val context: Context) {
         return view
     }
 
-    // ---- layout_* 属性 ----
     private fun apply_layout_attribute(
         params: ViewGroup.LayoutParams,
         key: String,
@@ -295,7 +263,6 @@ class runtime_layout_loader(private val context: Context) {
         )
     }
 
-    // ---- padding ----
     private fun apply_padding(view: View, attrs: Map<String, String>) {
         val all = attrs["padding"]?.let { dimension(it) }
         val left = attrs["paddingLeft"]?.let { dimension(it) } ?: all ?: view.paddingLeft
@@ -307,7 +274,6 @@ class runtime_layout_loader(private val context: Context) {
         }
     }
 
-    // ---- 常用属性 ----
     private fun apply_common_attributes(view: View, attrs: Map<String, String>) {
         attrs.forEach { (key, raw) ->
             when (key) {
@@ -342,7 +308,6 @@ class runtime_layout_loader(private val context: Context) {
                 val text_view = view as? TextView
                 val px = dimension(raw)
                 if (text_view != null && px != null) {
-                    // dimension() 已换算为 px，必须按 COMPLEX_UNIT_PX 设置，避免二次按 sp 换算
                     text_view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px.toFloat())
                 } else if (text_view != null) {
                     raw.toFloatOrNull()?.let { text_view.textSize = it }
@@ -381,7 +346,6 @@ class runtime_layout_loader(private val context: Context) {
         }
     }
 
-    /** AndroLua 的兜底策略：属性名首字母大写后调用 setXxx。 */
     private fun apply_reflection_attribute(view: View, key: String, raw: String) {
         val method_name = "set" + key.replaceFirstChar { it.uppercase() }
         val candidates = view.javaClass.methods.filter { it.name == method_name && it.parameterCount == 1 }
@@ -415,18 +379,15 @@ class runtime_layout_loader(private val context: Context) {
         else -> android.text.InputType.TYPE_CLASS_TEXT
     }
 
-    // ---- 值解析（对应 AndroLua 的 checkValue / toint 表）----
     private val keyword_table: Map<String, Int> = mapOf(
         "wrap_content" to -2, "wrap" to -2,
         "match_parent" to -1, "match" to -1, "fill_parent" to -1, "fill" to -1,
         "vertical" to 1, "horizontal" to 0,
-        // gravity
         "center" to Gravity.CENTER, "center_horizontal" to Gravity.CENTER_HORIZONTAL,
         "center_vertical" to Gravity.CENTER_VERTICAL, "left" to Gravity.LEFT,
         "right" to Gravity.RIGHT, "top" to Gravity.TOP, "bottom" to Gravity.BOTTOM,
         "start" to Gravity.START, "end" to Gravity.END,
         "fill_horizontal" to Gravity.FILL_HORIZONTAL, "fill_vertical" to Gravity.FILL_VERTICAL,
-        // visibility
         "visible" to 0, "invisible" to 4, "gone" to 8,
         "true" to 1, "false" to 0
     )
@@ -444,7 +405,6 @@ class runtime_layout_loader(private val context: Context) {
 
     private fun gravity(raw: String): Int = keyword_int(raw) ?: Gravity.NO_GRAVITY
 
-    /** "16dp" / "18sp" / "10px" -> px（AndroLua: TypedValue.applyDimension）。 */
     private fun dimension(raw: String?): Int? {
         if (raw.isNullOrBlank()) return null
         val match = Regex("^(-?[\\d.]+)(px|dp|sp|pt|in|mm)$").find(raw.trim()) ?: return null
@@ -461,14 +421,11 @@ class runtime_layout_loader(private val context: Context) {
         return TypedValue.applyDimension(unit, number, context.resources.displayMetrics).toInt()
     }
 
-    /** "#RGB" / "#RRGGBB" / "#AARRGGBB"。 */
     private fun parse_color(raw: String): Int? {
         if (!raw.startsWith("#")) return null
         return runCatching { Color.parseColor(raw) }.getOrNull()
     }
 
-    /** android.R.attr.xxx 之类的资源引用，先不支持资源引用，返回 0。 */
-    /** 支持 src="images/a.png"；也支持绝对路径。 */
     private fun set_local_image(view: View, raw: String) {
         val image_view = view as? ImageView ?: return
         val raw_file = File(raw.removePrefix("./"))

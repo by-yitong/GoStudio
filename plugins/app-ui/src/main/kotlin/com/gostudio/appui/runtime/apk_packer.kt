@@ -227,5 +227,5 @@ object apk_packer {
         return KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(der))
     }
 
-    private const val FIXED_TIME = 315532800000L // 2000-01-01，保证构建可重复
+    private const val FIXED_TIME = 315532800000L
 }

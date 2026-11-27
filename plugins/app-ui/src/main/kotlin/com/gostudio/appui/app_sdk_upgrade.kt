@@ -2,7 +2,6 @@ package com.gostudio.appui
 
 import java.io.File
 
-/** 项目内 App SDK 与插件自带模板的版本对齐(老项目补新 API、旧导入名迁移),逻辑与迁移前一致。 */
 internal object sdk_upgrade {
 
     fun upgrade_if_needed(project_dir: File, template_sdk_dir: File): List<String> {

@@ -20,34 +20,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.color.utilities.Scheme
 
-/**
- * 「主题与窗口」运行时状态与 M3 动态色板。
- *
- * - 状态只保内存（object 单例，可跨 Activity recreate 存活），不持久化；
- *   Go 侧负责每次启动（onCreate 事件）重新设置。
- * - 色板用 material 库内置的 color.utilities（纯 Java，可 JVM 单测）：
- *   由种子色生成明/暗两套 M3 tonal spot scheme（Scheme.light/dark）。
- * - 双端（shell / runtime）同步拷贝维护，除 package 行外必须完全一致。
- */
 object theme_runtime {
 
-    /** 未设置种子色时 theme_get 返回的 M3 baseline primary。 */
     const val default_primary_hex = "#6750A4"
 
-    /** M3 主题种子色（ARGB）；null = 未设置，控件保持 Material 默认色。 */
     var seed_color: Int? = null
         private set
 
-    /** 壳内深浅模式："light" / "dark" / "system"。 */
     var dark_mode: String = "system"
 
-    /** Go 是否订阅返回键事件（back_pressed_subscribe 置位）；仅内存态。 */
     var back_pressed_subscribed: Boolean = false
 
-    // ---- 窗口偏好（仅内存态，recreate 后由 apply_activity_state 恢复） ----
     var fullscreen: Boolean = false
     var keep_screen_on: Boolean = false
-    /** "portrait" / "landscape" / "auto"；null = 未设置过。 */
+
     var orientation_mode: String? = null
     var status_bar_color: Int? = null
     var status_bar_transparent: Boolean = false
@@ -57,7 +43,6 @@ object theme_runtime {
     private var light_scheme: Scheme? = null
     private var dark_scheme: Scheme? = null
 
-    /** 全新一次 App 运行（onCreate 且非 recreate）时清空内存态。 */
     fun reset_session() {
         seed_color = null
         dark_mode = "system"
@@ -73,28 +58,19 @@ object theme_runtime {
         dark_scheme = null
     }
 
-    /** 设置种子色并生成明/暗两套 M3 色板。 */
     fun set_seed(argb: Int) {
         seed_color = argb
         light_scheme = Scheme.light(argb)
         dark_scheme = Scheme.dark(argb)
     }
 
-    /** 当前种子色的 "#RRGGBB" 文案；未设置返回 null。 */
     fun seed_hex(): String? = seed_color?.let { "#%06X".format(it and 0xFFFFFF) }
 
-    /** 取指定深浅下的 M3 色板；未设种子时为 null。 */
     fun scheme(dark: Boolean): Scheme? = if (dark) dark_scheme else light_scheme
 
-    /** resources.configuration.uiMode 的 NIGHT 段是否为夜间。 */
     fun is_night(ui_mode: Int): Boolean =
         (ui_mode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    /**
-     * "#RGB" / "#ARGB" / "#RRGGBB" / "#AARRGGBB" -> ARGB Int。
-     * 纯 Kotlin 实现（不依赖 android.graphics.Color，JVM 单测可跑）；
-     * 非法输入返回 null 不抛异常。
-     */
     fun parse_color(raw: String?): Int? {
         val text = raw?.trim()?.takeIf { it.startsWith("#") } ?: return null
         val body = text.substring(1)
@@ -110,20 +86,12 @@ object theme_runtime {
         }.getOrNull()
     }
 
-    /** 3/4 位缩写色每通道 4bit 扩展为 8bit（0xf -> 0xff）。 */
     private fun expand_short(alpha: Char, red: Char, green: Char, blue: Char): Int {
         fun channel(c: Char) = Character.digit(c, 16) * 17
         return (channel(alpha) shl 24) or (channel(red) shl 16) or
             (channel(green) shl 8) or channel(blue)
     }
 
-    /**
-     * 按控件类型应用主题色（仅种子已设置时生效，未设置保持 Material 默认）：
-     * - Button（含 MaterialButton，继承自 Button）：背景 primary、文字 onPrimary
-     * - CompoundButton（CheckBox/RadioButton/Switch/ToggleButton）：勾选色 primary
-     * - 进度类：进度条 primary、轨道 surfaceVariant、滑块（AbsSeekBar）primary
-     * - 其余类型不动（MaterialTextView 等由布局/默认主题决定）
-     */
     fun apply_to_view(view: View) {
         val scheme = scheme(is_night(view.resources.configuration.uiMode)) ?: return
         val primary = ColorStateList.valueOf(scheme.primary)
@@ -145,7 +113,6 @@ object theme_runtime {
         }
     }
 
-    /** 递归遍历视图树逐个 apply_to_view。 */
     fun apply_tree(root: View) {
         apply_to_view(root)
         if (root is ViewGroup) {
@@ -153,7 +120,6 @@ object theme_runtime {
         }
     }
 
-    /** 窗口状态栏/导航栏颜色跟随色板；Go 显式指定过（含 transparent）则不动。 */
     fun apply_window(window: Window, dark: Boolean) {
         val scheme = scheme(dark) ?: return
         if (!status_bar_transparent && status_bar_color == null) {
@@ -164,7 +130,6 @@ object theme_runtime {
         }
     }
 
-    /** 对话框按钮套主题色（未设种子时保持默认）；须在 dialog.show() 之后调用，按钮才已创建。 */
     fun tint_dialog(dialog: AlertDialog) {
         val scheme = scheme(is_night(dialog.context.resources.configuration.uiMode)) ?: return
         dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(scheme.primary)
@@ -172,10 +137,6 @@ object theme_runtime {
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setTextColor(scheme.primary)
     }
 
-    /**
-     * 把全部内存态应用到 Activity：主题种子变化后即时刷新（控件树、页面背景、窗口色），
-     * 以及 recreate 后恢复（栏颜色覆盖、透明沉浸、全屏、常亮、方向）。
-     */
     fun apply_activity_state(activity: AppCompatActivity, content: View?) {
         if (seed_color != null) {
             val dark = is_night(activity.resources.configuration.uiMode)

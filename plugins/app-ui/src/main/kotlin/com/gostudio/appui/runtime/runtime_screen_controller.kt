@@ -110,6 +110,8 @@ class runtime_screen_controller(
     private var pending_gallery_save: String? = null
     private var audio_player: MediaPlayer? = null
     private val main_handler = Handler(Looper.getMainLooper())
+    private val lifecycle_gate = runtime_lifecycle_gate()
+    private var lifecycle_observer: DefaultLifecycleObserver? = null
 
     fun build_root(): View {
         DynamicColors.applyToActivityIfAvailable(activity)
@@ -144,10 +146,12 @@ class runtime_screen_controller(
     }
 
     fun bind_lifecycle(owner: LifecycleOwner) {
-        owner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+        val observer = object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
                 if (::floating_windows.isInitialized) floating_windows.notify_permission_changed()
-                bridge?.send_lifecycle("resume")
+                if (lifecycle_gate.should_forward_from_observer()) {
+                    bridge?.send_lifecycle("resume")
+                }
             }
 
             override fun onPause(owner: LifecycleOwner) {
@@ -157,7 +161,9 @@ class runtime_screen_controller(
             override fun onStop(owner: LifecycleOwner) {
                 bridge?.send_lifecycle("stop")
             }
-        })
+        }
+        lifecycle_observer = observer
+        owner.lifecycle.addObserver(observer)
     }
 
     fun on_back() {
@@ -175,8 +181,12 @@ class runtime_screen_controller(
         if (::overlays.isInitialized) overlays.close_all()
         stop_audio_player()
         bridge?.send_lifecycle("destroy")
+        lifecycle_observer?.let { activity.lifecycle.removeObserver(it) }
+        lifecycle_observer = null
         file_picker?.unregister()
+        file_picker = null
         gallery_permission_launcher?.unregister()
+        gallery_permission_launcher = null
         val b = bridge
         view_scope.launch {
             delay(150)
@@ -206,6 +216,8 @@ class runtime_screen_controller(
                     stdin = true
                 )
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             append_log("错误: 启动失败 ${e.message}")
             return
@@ -219,6 +231,10 @@ class runtime_screen_controller(
         b.start(handle, this)
         b.send_lifecycle("create")
         b.send_lifecycle("start")
+        lifecycle_gate.mark_started()
+        if (activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            b.send_lifecycle("resume")
+        }
         append_log("已启动 ${project_dir.name}")
     }
 
@@ -228,9 +244,14 @@ class runtime_screen_controller(
             "appui_file_pick_${System.identityHashCode(this)}",
             ActivityResultContracts.GetContent()
         ) { uri ->
-            val picked = uri?.let { runCatching { copy_picked_file(it) }.getOrNull() }
-            if (uri != null && picked == null) append_log("警告: 所选文件拷贝失败")
-            bridge?.send_event("", "file_picked", text = picked ?: "")
+            if (uri == null) return@register
+            view_scope.launch {
+                val picked = runCatching { copy_picked_file(uri) }.getOrNull()
+                main_handler.post {
+                    if (picked == null) append_log("警告: 所选文件拷贝失败")
+                    bridge?.send_event("", "file_picked", text = picked ?: "")
+                }
+            }
         }
         gallery_permission_launcher = component.activityResultRegistry.register(
             "appui_gallery_perm_${System.identityHashCode(this)}",
@@ -238,11 +259,13 @@ class runtime_screen_controller(
         ) { granted ->
             val path = pending_gallery_save ?: return@register
             pending_gallery_save = null
-            if (granted) {
-                runCatching { save_to_gallery(path) }
-                    .onFailure { append_log("保存相册失败: ${it.message}") }
-            } else {
+            if (!granted) {
                 append_log("保存相册失败: 未授予存储权限")
+                return@register
+            }
+            view_scope.launch {
+                runCatching { save_to_gallery(path) }
+                    .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
             }
         }
     }
@@ -433,14 +456,22 @@ class runtime_screen_controller(
                 text = "布局加载失败"
                 textSize = 20f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#FF6B6B"))
+                setTextColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        this, com.google.android.material.R.attr.colorError
+                    )
+                )
             }
         )
         container.addView(
             TextView(activity).apply {
                 text = message
                 textSize = 13f
-                setTextColor(Color.parseColor("#E6E6E6"))
+                setTextColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        this, com.google.android.material.R.attr.colorOnSurface
+                    )
+                )
                 setPadding(0, dp(12), 0, 0)
             }
         )
@@ -448,7 +479,11 @@ class runtime_screen_controller(
             TextView(activity).apply {
                 text = "请点击返回回到上一页，修复 layout.xml 后重新运行。"
                 textSize = 13f
-                setTextColor(Color.parseColor("#9AA0A6"))
+                setTextColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        this, com.google.android.material.R.attr.colorOnSurfaceVariant
+                    )
+                )
                 setPadding(0, dp(12), 0, 0)
             }
         )
@@ -531,8 +566,6 @@ class runtime_screen_controller(
             log_scroll?.post { log_scroll?.fullScroll(ScrollView.FOCUS_DOWN) }
         }
     }
-
-    // ---- Go -> 宿主 UI ----
 
     override fun on_set_text(vid: String, text: String) {
         val target = find_view(vid) as? TextView
@@ -1034,7 +1067,11 @@ class runtime_screen_controller(
                 ""
             }
             "save_to_gallery" -> {
-                save_to_gallery(msg.optString("path"))
+                val path = msg.optString("path")
+                view_scope.launch {
+                    runCatching { save_to_gallery(path) }
+                        .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
+                }
                 ""
             }
             "back_pressed_subscribe" -> {
@@ -1129,9 +1166,11 @@ class runtime_screen_controller(
         ) {
             legacy_copy_image_to_gallery(file, mime)
         } else {
-            pending_gallery_save = path
-            gallery_permission_launcher?.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                ?: append_log("保存相册失败: 权限申请不可用")
+            main_handler.post {
+                pending_gallery_save = path
+                gallery_permission_launcher?.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    ?: append_log("保存相册失败: 权限申请不可用")
+            }
         }
     }
 

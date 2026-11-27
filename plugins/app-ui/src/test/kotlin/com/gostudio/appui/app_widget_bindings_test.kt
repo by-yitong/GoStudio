@@ -3,10 +3,6 @@ package com.gostudio.appui
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
-/**
- * 控件声明生成器回归：ui.go 会被直接写进用户项目，
- * 命名、Go 语法、插入位置出错就意味着用户项目编译不过。
- */
 class app_widget_bindings_test {
 
     @Test
