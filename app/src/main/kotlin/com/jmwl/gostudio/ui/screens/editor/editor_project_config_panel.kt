@@ -51,9 +51,16 @@ internal fun editor_project_config_panel(
     val goarch_options = listOf("arm64", "amd64", "arm", "386")
     val build_type_options = listOf("Debug", "Release")
 
-    var saved_config by remember(project_root_path) { mutableStateOf(project_manager.read_project_ide_config(project_root_path)) }
-    var config by remember(project_root_path) { mutableStateOf(saved_config) }
-    val has_changes = config != saved_config
+    var saved_config by remember(project_root_path) { mutableStateOf<project_ide_config?>(null) }
+    var config by remember(project_root_path) { mutableStateOf(project_ide_config()) }
+    LaunchedEffect(project_root_path) {
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            project_manager.read_project_ide_config(project_root_path)
+        }
+        saved_config = loaded
+        if (config == project_ide_config()) config = loaded
+    }
+    val has_changes = saved_config != null && config != saved_config
     var expanded_goos by remember { mutableStateOf(false) }
     var expanded_goarch by remember { mutableStateOf(false) }
     var expanded_build_type by remember { mutableStateOf(false) }
@@ -244,12 +251,11 @@ private fun project_config_plugin_settings(project_root_path: String) {
     val plugin_defs = configurations.filter { it.owner == owner && it.scope == "project" }
     if (plugin_defs.isEmpty()) return
 
-    val service = remember(owner, configurations, project) {
-        com.jmwl.gostudio.plugins.host.plugin_settings_service(
+    val service = remember(owner, project) {
+        com.jmwl.gostudio.plugins.host.plugin_settings_service.of_project(
             plugin_id = owner,
-            data_dir = com.jmwl.gostudio.plugins.host.plugin_data_dir_of(owner),
-            defs = configurations.filter { it.owner == owner }
-        ).forProject(project)
+            project = project
+        ) { com.jmwl.gostudio.plugins.host.plugin_host.configuration_defs_of(owner) }
     }
     project_config_group_title("插件")
     com.jmwl.gostudio.ui.components.plugin_settings_fields(

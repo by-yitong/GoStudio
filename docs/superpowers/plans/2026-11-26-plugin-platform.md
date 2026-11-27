@@ -375,9 +375,9 @@
 **实现要求:**
 1. 模板工程不依赖本仓库的其他模块:`compileOnly(files("libs/plugin-api.jar"))`;Kotlin、Compose、coroutines 的版本在模板自带的 `libs.versions.toml` 里锁定为与宿主相同的值(2.3.10、2025.10.01、1.10.2);插件模块 release 不开混淆。
 2. `buildPlugin` 任务:release 编译 → d8 出 `code.jar`(`--min-api 26 --release`,全部 `classes*.dex`)→ 与 `plugin/manifest.json`、`plugin-assets/` 压成 `<id>-<版本>.zip`。构建时做四项校验:清单合法(模板是独立工程,校验用 `org.json` 实现「必填字段 + `menus` / `actions` / `settingsPages` 引用完整」这些规则,不依赖本仓库模块)、入口类在 dex 里且实现 `GostudioPlugin`、没有把保留清单里的库打进 dex、dex 里没有对图标库 `androidx/compose/material/icons/` 的引用——有就失败并提示「用 ui.icon(名字) 或把图标写成代码」。
-3. 模板里的冒烟插件(id `com.gostudio.smoke`,`loadAtStartup: true`):`onLoad` 把下面几项各写进自己的键值存储一个键:`loaded = 1`、`app_version`(宿主版本名)、`api_level`、`plugin_dir_exists`(自己的安装目录是否存在)、`assets_dir_exists`;再登记一个命令 `smoke`(执行时写 `storage["smoke_command"] = "ok"`)和一个视图 `smoke`(`sheet` 容器,显示一行文字)。这些值用于真机上验证整条加载链路。
+3. 模板里的冒烟插件(id `com.gostudio.smoke`,`loadAtStartup: true`):`onLoad` 把下面几项各写进自己的键值存储一个键:`loaded = 1`、`app_version`(宿主版本名)、`api_level`、`plugin_dir_exists`(自己的安装目录是否存在)、`assets_dir_exists`;再登记一个命令 `smoke`(执行时写 `storage.set("smoke_command", "ok")`)和一个视图 `smoke-view`(`sheet` 容器,显示一行文字)。这些值用于真机上验证整条加载链路。
    `onLoad` 里还要在自己的作用域里(`scope.launch`)做下面两件事,结果各写一个键,供真机上验证进程链路:(a)`processes.run(ProcessSpec(command = "echo gostudio-smoke"))`,把 `exitCode` 与 `stdout` 分别写进 `run_exit`、`run_out`;(b)`processes.start(ProcessSpec(command = "sh -c 'sleep 600'"))`,2 秒后调用返回句柄的 `stop()`,再等 1 秒,把 `exitCode.value` 写进 `process_stop_exit`(取不到写 `none`),把句柄两路输出通道是否已结束写成 `process_channels_closed`。真机验证时用 `adb shell run-as <调试版包名> ps` 在 `stop()` 前后各看一次,确认 `sleep 600` 进程已消失、别的进程不受影响。
-4. 在本机跑通模板的 `./gradlew buildPlugin`,确认 zip 结构正确(`manifest.json`、`code.jar`、`plugin-assets/`)。
+4. 在本机跑通模板的 `./gradlew buildPlugin`,确认 zip 结构正确(`manifest.json`、`code.jar`、`assets/`——`plugin-assets/` 是源码目录名,打包时映射为包内的 `assets/`)。
 5. `libs/plugin-api.jar` 不入库(`.gitignore`);`AGENTS.md` 里写明构建步骤。
 
 6. 依赖打包规则(主 agent 定;替代上一轮的「实现依赖一律禁止」):插件可以正常使用第三方库——`implementation` 声明的依赖及其传递依赖随插件打包。做法:把 `releaseRuntimeClasspath` 里每个依赖的 `.class` 解出来(`.jar` 直接用;`.aar` 先解出其中的 `classes.jar`),和本模块的 class 一起喂给 d8(排除本模块的 `R` 类);**排除**与宿主保留清单(设计 §9.2,按逐个子包,不是 `androidx` / `kotlin` 整包)前缀匹配的类——这些由宿主在运行时提供,打进插件包反而会和宿主里的那份冲突。dex 多于一个时按 `classes.dex`、`classes2.dex`… 放进 `code.jar`。

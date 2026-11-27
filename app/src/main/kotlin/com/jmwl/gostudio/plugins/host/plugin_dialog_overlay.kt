@@ -68,6 +68,7 @@ internal class progress_dialog_handle internal constructor(private val view: Com
 object plugin_dialog_overlay {
 
     private val gate = Mutex()
+    internal val gate_for_test: Mutex get() = gate
     private val progress_slot = AtomicBoolean(false)
     private val main_handler by lazy { Handler(Looper.getMainLooper()) }
     internal var main_poster: (Runnable) -> Unit = { main_handler.post(it) }
@@ -85,6 +86,12 @@ object plugin_dialog_overlay {
     ): T = gate.withLock {
         show_on(activity, default, content)
     }
+
+    internal suspend fun <T> show_stacked_overlay(
+        activity: Activity,
+        default: T,
+        content: @Composable ((T) -> Unit) -> Unit
+    ): T = show_on(activity, default, content)
 
     suspend fun confirm(
         activity: Activity?,

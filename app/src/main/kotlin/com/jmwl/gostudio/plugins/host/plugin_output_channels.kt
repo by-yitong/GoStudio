@@ -14,7 +14,8 @@ data class plugin_output_channel(
     val plugin_id: String,
     val plugin_name: String,
     val name: String,
-    val lines: List<plugin_output_line>
+    val lines: List<plugin_output_line>,
+    val total: Long
 )
 
 object plugin_output_channels {
@@ -27,7 +28,8 @@ object plugin_output_channels {
         val plugin_id: String,
         var plugin_name: String,
         val name: String,
-        val lines: ArrayDeque<plugin_output_line>
+        val lines: ArrayDeque<plugin_output_line>,
+        var total: Long
     )
 
     private val entries = LinkedHashMap<Pair<String, String>, channel_entry>()
@@ -38,11 +40,12 @@ object plugin_output_channels {
         val map_key = plugin_id to channel
         synchronized(lock) {
             val entry = entries.getOrPut(map_key) {
-                channel_entry(plugin_id, plugin_name, channel, ArrayDeque())
+                channel_entry(plugin_id, plugin_name, channel, ArrayDeque(), 0L)
             }
             entry.plugin_name = plugin_name
             for (part in line.split('\n')) {
                 entry.lines.addLast(plugin_output_line(part, error))
+                entry.total += 1
             }
             while (entry.lines.size > max_lines_per_channel) {
                 entry.lines.removeFirst()
@@ -73,7 +76,8 @@ object plugin_output_channels {
             plugin_id = entry.plugin_id,
             plugin_name = entry.plugin_name,
             name = entry.name,
-            lines = entry.lines.toList()
+            lines = entry.lines.toList(),
+            total = entry.total
         )
         val current = _channels.value
         val index = current.indexOfFirst { it.plugin_id == map_key.first && it.name == map_key.second }

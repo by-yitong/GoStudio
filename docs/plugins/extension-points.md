@@ -48,6 +48,7 @@ class DemoPlugin : GostudioPlugin {
 
 - `when` 只能表达「项目类型 / 文件扩展名 / 文件名」三种静态条件,**表达不了「构建中」这类运行状态**。
 - 命令处理函数收到的 `CommandArgs` 带 `project`(当前项目)、`file`(触发时的文件,文件树长按时是被长按的文件)、`params`(保留参数)。
+- 从菜单或项目动作触发你的命令前,宿主会先把编辑器里未保存的文件保存一遍,你的命令拿到的是刚落盘的内容;工具弹窗执行工具前**不**做这件事。
 - 菜单点击时你的处理函数已经跑在插件的串行作用域里,可以直接挂起(比如弹确认框),不用自己开线程。
 
 ## 视图(五种界面容器)
@@ -58,9 +59,11 @@ class DemoPlugin : GostudioPlugin {
 |---|---|---|
 | `sheet` | 底部弹层 | 宿主限制最大高度(约半屏) |
 | `page` | 主界面整页,从右侧推入,带返回 | 适合长内容 |
-| `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件 |
+| `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件;清单里 `title` 写空字符串 `""` 时不显示顶栏(全屏沉浸) |
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 | `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
+
+**注意:自动出现在界面上的只有 `editor.panel` 与 `editor.output` 两种页签**。`sheet` / `page` / `screen` 都要由你的代码打开:命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到设置页、或用 `ui.showFloating` 显示成悬浮窗。所以给这三类容器留个命令入口,用户才点得到。
 
 清单:
 
@@ -103,6 +106,7 @@ context.commands.register("open-dashboard") { args ->
 
 - 视图内容(`@Composable`)在**主线程**执行,按普通 Compose 规则写。
 - **弹层和悬浮窗的内容超出时,由插件自己加滚动**(宿主只限制最大高度,不帮你包滚动)。给内容套 `LazyColumn` 或 `Modifier.verticalScroll(rememberScrollState())`。
+- 全屏(`screen`)容器里可以用 `androidx.activity.compose.BackHandler` 拦截返回:顶栏的返回箭头会先交给视图里登记的返回处理,没有才关闭页面(`androidx.activity` 是宿主自带的库,写 `compileOnly`);顶栏隐藏时(标题为空字符串),返回就完全靠系统返回手势 / 按键走这个处理。
 - 界面配色用 `MaterialTheme.colorScheme`,会自动跟随 App 的深浅色和强调色;不要自造弹窗——确认框、输入框、选择列表用 `ui.confirm` / `ui.prompt` / `ui.choose`(见 [services.md](services.md))。
 - `scope.setTitle("标题")` 和 `scope.close(result)` 可以从任意线程调用。
 - 插件被停用 / 出错 / 卸载时,它打开中的界面会被宿主立即关闭。
@@ -160,10 +164,10 @@ context.tools.register("word-count") { input, options ->
 
 模板文件放在插件包的 `assets/site-template/`(源码里放 `plugin-assets/site-template/`,打包时映射为 `assets/`)。创建项目时:
 
-1. 整个目录拷贝到新项目根;
-2. 文件名和文本文件内容里的 `{{projectName}}`、`{{<字段id>}}` 被替换成真实值;
-3. `config` 里的键值写进项目配置(值同样支持占位符);
-4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链),执行期间显示进度;失败时项目保留并提示原因。
+1. 整个目录拷贝到新项目根(符号链接不拷贝;二进制与非 UTF-8 文件原样拷贝、不重新编码;字段值里含 `..` 时直接拒绝创建);
+2. 文件名和 UTF-8 文本内容里的 `{{projectName}}`、`{{<字段id>}}` 被替换成真实值;
+3. `config` 里的键值写进项目配置(值同样支持占位符):键是点路径,都会写进去——`app.*` 对应配置里的 `app` 段(`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`),`demo.framework` 这类自造前缀写到独立的段;之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键;
+4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链;每条命令最多 10 分钟)。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标;失败时不进入项目:删除半成品目录、不写项目配置,并提示原因。
 
 注意:想让用户以后能改 `config` 写进去的值(如应用名),同时声明一个 `scope = "project"` 的设置项,不要只依赖配置文件。
 
@@ -312,7 +316,7 @@ context.settings.forProject(project).set("serverPort", 9090)
 |---|---|---|
 | `plugin` | 插件详情页的设置区 | 插件数据目录 |
 | `editor` | 「编辑器设置」页的插件分组 | 插件数据目录 |
-| `project` | (按项目读写,代码里经 `settings.forProject`) | 项目目录内(`<项目>/.gostudio/plugins/<插件id>/settings.json`),随项目走 |
+| `project` | 编辑器「项目配置」面板的「插件」分组(只显示**当前项目类型所属插件**的设置项);代码里经 `settings.forProject` 读写 | 项目目录内(`<项目>/.gostudio/plugins/<插件id>/settings.json`),随项目走 |
 
 要点:`scope = "project"` 的键必须经 `settings.forProject(project)` 读写,直接 `settings.get` 会报错。改动即保存,重启后仍在。
 

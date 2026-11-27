@@ -32,6 +32,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 object plugin_host {
 
@@ -48,6 +51,9 @@ object plugin_host {
 
     private val teardown_jobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
     private val logged_toolchain_conflicts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val sync_mutex = kotlinx.coroutines.sync.Mutex()
+
+    internal var teardown_join_timeout_millis: Long = 20_000L
 
     internal var code_loader_factory: () -> plugin_code_loader = { dex_plugin_code_loader() }
     internal var release_dispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -191,11 +197,17 @@ object plugin_host {
     }
 
     internal suspend fun join_teardowns() {
+        val deadline = System.currentTimeMillis() + teardown_join_timeout_millis
         while (true) {
             val pending = teardown_jobs.toList()
             if (pending.isEmpty()) return
             for (job in pending) {
-                job.join()
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) {
+                    logger_manager.w(LOG_TAG, "等待插件收尾超过 ${teardown_join_timeout_millis}ms,不再等待剩余收尾")
+                    return
+                }
+                withTimeoutOrNull(remaining) { job.join() } ?: return
             }
         }
     }
@@ -211,18 +223,24 @@ object plugin_host {
         }
         unload_quietly(target, plugin_id)
         if (delete_data) {
-            data_root?.let { root -> runCatching { File(root, plugin_id).deleteRecursively() } }
+            data_root?.let { root ->
+                withContext(Dispatchers.IO) {
+                    runCatching { File(root, plugin_id).deleteRecursively() }
+                }
+            }
         }
     }
 
     private suspend fun sync_now() {
         val target = runtime_ref ?: return
-        try {
-            target.sync(plugin_manager.enabled_code_plugins())
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Throwable) {
-            logger_manager.e(LOG_TAG, "同步插件失败: ${error.message}", error)
+        sync_mutex.withLock {
+            try {
+                target.sync(plugin_manager.enabled_code_plugins())
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                logger_manager.e(LOG_TAG, "同步插件失败: ${error.message}", error)
+            }
         }
     }
 
@@ -292,6 +310,7 @@ object plugin_host {
             init_tail_probe = {}
             plugin_event_bus.dispatcher = {}
             toolchain_contributions.reset()
+            reset_builtin_web_view_registration()
         }
     }
 }

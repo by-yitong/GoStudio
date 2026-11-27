@@ -31,9 +31,13 @@ class editor_action_dispatcher_test {
     }
 
     @Test
-    fun `未 attach 时 run 不抛异常`() = runBlocking {
+    fun `未 attach 时 run 不抛异常且保存钩子放行`() = runBlocking {
+        var called = false
+        editor_action_dispatcher.attach { _, _ -> called = true }
+        editor_action_dispatcher.detach()
         editor_action_dispatcher.run("builtin/build", CommandArgs(null, null, emptyMap()))
-        assertNull(null)
+        assertTrue(!called)
+        assertTrue(editor_action_dispatcher.save_open_files_before_plugin_command())
     }
 
     @Test
@@ -48,6 +52,40 @@ class editor_action_dispatcher_test {
             assertEquals(listOf("builtin/build" to "main.go"), received)
         } finally {
             editor_action_dispatcher.detach()
+        }
+    }
+
+    @Test
+    fun `插件命令保存失败时中止且不执行命令`() = runBlocking {
+        var executed = false
+        editor_action_dispatcher.attach { _, _ -> executed = true }
+        editor_action_dispatcher.attach_save_open_files { false }
+        try {
+            run_menu_command(
+                com.jmwl.gostudio.pluginruntime.command_def("com.example.p", "cmd", "插件命令", "Notes"),
+                CommandArgs(null, null, emptyMap())
+            )
+            assertTrue(!executed)
+        } finally {
+            editor_action_dispatcher.detach()
+            editor_action_dispatcher.attach_save_open_files { true }
+        }
+    }
+
+    @Test
+    fun `内置命令不触发统一保存`() = runBlocking {
+        var saved = false
+        editor_action_dispatcher.attach { _, _ -> }
+        editor_action_dispatcher.attach_save_open_files { saved = true; true }
+        try {
+            run_menu_command(
+                com.jmwl.gostudio.pluginruntime.command_def("builtin", "build", "构建 (go build)", "Build"),
+                CommandArgs(null, null, emptyMap())
+            )
+            assertTrue(!saved)
+        } finally {
+            editor_action_dispatcher.detach()
+            editor_action_dispatcher.attach_save_open_files { true }
         }
     }
 }

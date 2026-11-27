@@ -45,7 +45,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 object main_plugin_navigator : plugin_ui_navigator {
 
     private const val LOG_TAG = "main_plugin_navigator"
-    private const val PAGE_BIND_TIMEOUT_MILLIS = 10_000L
+    internal var page_bind_timeout_millis: Long = 10_000L
+    internal var page_dispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main
 
     @Volatile
     private var nav_controller: NavController? = null
@@ -71,7 +72,7 @@ object main_plugin_navigator : plugin_ui_navigator {
         val token = plugin_view_transfers.put(plugin_view_request(owner, view_id, title, input, plugin))
         val deferred = plugin_view_transfers.await_result(token)
         try {
-            return plugin_dialog_overlay.show_exclusive_overlay(activity, null as Any?) { on_done ->
+            return plugin_dialog_overlay.show_stacked_overlay(activity, null as Any?) { on_done ->
                 plugin_sheet_content(token) { result ->
                     plugin_view_transfers.complete_result(token, result)
                     on_done(result)
@@ -86,27 +87,39 @@ object main_plugin_navigator : plugin_ui_navigator {
     override suspend fun open_page(owner: String, view_id: String, input: Any?): Any? {
         val plugin = plugin_self_of(owner) ?: return log_and_null("openPage($owner/$view_id): 插件不存在")
         val token = plugin_view_transfers.put(plugin_view_request(owner, view_id, null, input, plugin))
+        return open_page_in_navigator_scope(token).await()
+    }
+
+    internal fun open_page_in_navigator_scope(token: String): CompletableDeferred<Any?> {
         val deferred = plugin_view_transfers.await_result(token)
-        val ready = CompletableDeferred<Unit>()
-        val entry = token to ready
-        try {
-            pending_pages.add(entry)
-            plugin_dialog_overlay.post {
-                val controller = nav_controller
-                if (controller != null && pending_pages.remove(entry)) {
-                    bring_main_to_front()
-                    controller.navigate("plugin_page/$token")
-                    ready.complete(Unit)
+        val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + page_dispatcher)
+        scope.launch {
+            val ready = CompletableDeferred<Unit>()
+            val entry = token to ready
+            try {
+                pending_pages.add(entry)
+                plugin_dialog_overlay.post {
+                    val controller = nav_controller
+                    if (controller != null && pending_pages.remove(entry)) {
+                        bring_main_to_front()
+                        controller.navigate("plugin_page/$token")
+                        ready.complete(Unit)
+                    }
                 }
+                if (withTimeoutOrNull(page_bind_timeout_millis) { ready.await() } == null) {
+                    log_and_null("openPage: 主界面未就绪")
+                    deferred.complete(null)
+                }
+                deferred.await()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } finally {
+                pending_pages.remove(entry)
+                plugin_view_transfers.clear(token)
+                deferred.complete(null)
             }
-            withTimeoutOrNull(PAGE_BIND_TIMEOUT_MILLIS) { ready.await() }
-                ?: return log_and_null("openPage($owner/$view_id): 主界面未就绪")
-            return deferred.await()
-        } finally {
-            pending_pages.remove(entry)
-            plugin_view_transfers.clear(token)
-            deferred.complete(null)
         }
+        return deferred
     }
 
     override suspend fun open_screen(owner: String, view_id: String, input: Any?): Any? {

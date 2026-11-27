@@ -101,19 +101,21 @@ class plugin_screen_activity : AppCompatActivity() {
                 .fillMaxSize()
                 .background(colors.gradient_start),
             topBar = {
-                TopAppBar(
-                    title = { Text(title, color = colors.title_large) },
-                    navigationIcon = {
-                        IconButton(onClick = { close_with(null) }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回",
-                                tint = colors.top_button_icon
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-                )
+                if (plugin_screen_show_top_bar(title)) {
+                    TopAppBar(
+                        title = { Text(title, color = colors.title_large) },
+                        navigationIcon = {
+                            IconButton(onClick = { onBackPressedDispatcher.onBackPressed() }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "返回",
+                                    tint = colors.top_button_icon
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                    )
+                }
             },
             containerColor = Color.Transparent
         ) { padding_values ->
@@ -127,3 +129,5 @@ class plugin_screen_activity : AppCompatActivity() {
         }
     }
 }
+
+internal fun plugin_screen_show_top_bar(title: String): Boolean = title.isNotEmpty()

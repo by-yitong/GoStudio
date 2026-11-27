@@ -99,7 +99,7 @@ class plugin_workspace_service_test {
         config.set("app.version", 2)
         config.set("new.root", true)
         assertThat(config.get("app.app_name")).isEqualTo("改名了")
-        assertThat(config.get("app.version")).isEqualTo(2.0)
+        assertThat(config.get("app.version")).isEqualTo(2L)
         assertThat(config.get("new.root")).isEqualTo(true)
         assertThat(config.save()).isTrue()
 
@@ -152,6 +152,18 @@ class plugin_workspace_service_test {
         assertThrows(IllegalStateException::class.java) { config.save() }
         assertThat(config_file.readText()).isEqualTo(broken)
         assertThat(config.get("app.app_name")).isNull()
+    }
+
+    @Test
+    fun `项目配置整数值读取为 Long`() {
+        val workspace = service()
+        val project = project()
+        val config = workspace.config(project)
+        config.set("app.parallel", 4)
+        assertThat(config.get("app.parallel")).isInstanceOf(Long::class.java)
+        assertThat(config.get("app.parallel")).isEqualTo(4L)
+        config.set("app.ratio", 0.5)
+        assertThat(config.get("app.ratio")).isEqualTo(0.5)
     }
 
     @Test

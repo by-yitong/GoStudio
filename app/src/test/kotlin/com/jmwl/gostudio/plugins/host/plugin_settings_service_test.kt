@@ -27,7 +27,7 @@ class plugin_settings_service_test {
         configuration_def("p", "runCommand", "运行命令", "", "string", "go run .", emptyList(), "project")
     )
 
-    private fun service(): plugin_settings_service = plugin_settings_service("p", tmp.root, defs)
+    private fun service(): plugin_settings_service = plugin_settings_service.of_plugin("p", tmp.root) { defs }
 
     private fun settings_file(): File = File(tmp.root, "settings.json")
 
@@ -52,7 +52,7 @@ class plugin_settings_service_test {
         service.set("appName", "我的应用")
         assertThat(service.get("autoFormat")).isEqualTo(false)
         assertThat(service.get("appName")).isEqualTo("我的应用")
-        val reloaded = plugin_settings_service("p", tmp.root, defs)
+        val reloaded = plugin_settings_service.of_plugin("p", tmp.root) { defs }
         assertThat(reloaded.get("autoFormat")).isEqualTo(false)
         assertThat(reloaded.get("appName")).isEqualTo("我的应用")
     }
@@ -66,7 +66,7 @@ class plugin_settings_service_test {
         assertThat(read_back).isEqualTo(3L)
         service.set("ratio", 0.5)
         assertThat(service.get("ratio")).isEqualTo(0.5)
-        val reloaded = plugin_settings_service("p", tmp.root, defs)
+        val reloaded = plugin_settings_service.of_plugin("p", tmp.root) { defs }
         assertThat(reloaded.get("retries")).isEqualTo(3L)
     }
 
@@ -146,5 +146,29 @@ class plugin_settings_service_test {
         assertThrows(IllegalStateException::class.java) { service.set("appName", "x") }
         assertThat(settings_file().readText()).isEqualTo(broken)
         assertThat(service.get("appName")).isEqualTo("demo")
+    }
+
+    @Test
+    fun `同插件同目录拿到共享实例且写入内存立即可见`() {
+        val first = service()
+        val second = service()
+        assertThat(second).isSameInstanceAs(first)
+        second.set("appName", "共享值")
+        assertThat(first.get("appName")).isEqualTo("共享值")
+    }
+
+    @Test
+    fun `宿主界面与插件用同一实例时 changes 互通`() = runBlocking<Unit> {
+        val host_view = plugin_settings_service.of_plugin("p", tmp.root) { defs }
+        val plugin_view = plugin_settings_service.of_plugin("p", tmp.root) { defs }
+        assertThat(plugin_view).isSameInstanceAs(host_view)
+        val received = mutableListOf<Any?>()
+        val collector = launch {
+            host_view.changes("retries").take(1).collect { received.add(it) }
+        }
+        delay(200)
+        plugin_view.set("retries", 5)
+        collector.join()
+        assertThat(received).containsExactly(5L)
     }
 }

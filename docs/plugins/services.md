@@ -46,7 +46,7 @@ data class HostInfo(val appVersionName: String, val appVersionCode: Int, val api
 
 ## scope:插件专属协程作用域
 
-`context.scope` 是单线程串行的协程作用域:同一插件的回调(命令、工具、事件、`onLoad`)不会并发,一个跑完才跑下一个;插件停用时被取消。**在你的回调里可以直接挂起**,耗时活用 `context.scope.launch { … }` 扔到后台继续。不要自建线程、不要用全局静态变量存状态(见 [threading-and-errors.md](threading-and-errors.md))。
+`context.scope` 是单线程串行的协程作用域:同一插件的回调(命令、工具、事件、`onLoad`)不会并发,一个跑完才跑下一个;插件停用时被取消。**在你的回调里可以直接挂起**,耗时活用 `context.scope.launch { … }` 排到同一个单线程作用域稍后执行(不阻塞当前处理函数,也不会另开线程)。不要自建线程、不要用全局静态变量存状态(见 [threading-and-errors.md](threading-and-errors.md))。
 
 ## commands:登记命令实现
 
@@ -136,7 +136,7 @@ if (result.exitCode == 0) context.ui.toast(result.stdout.trim())
 
 ```kotlin
 val handle: ProcessHandle = context.processes.start(
-    ProcessSpec(command = "demo-server", workingDir = project.root.absolutePath)
+    ProcessSpec(command = "demo-server", workingDir = project.root.absolutePath, stdin = true)
 )
 context.scope.launch {
     for (line in handle.stdout) context.logger.i(line)   // 按行收标准输出
@@ -144,9 +144,9 @@ context.scope.launch {
 context.scope.launch {
     for (line in handle.stderr) context.logger.e(line)   // 标准错误是独立通道
 }
-val code = handle.awaitExit()      // 等退出,返回退出码(handle.exitCode 是 StateFlow<Int?>)
-handle.stdin?.write("quit\n")      // stdin = true 时才有
-handle.stop()                      // 只终止这一个进程及其子进程,不影响别的进程
+handle.stdin?.write("quit\n")      // 先发退出指令
+handle.stop()                      // 再停止(只终止这一个进程及其子进程,不影响别的进程)
+val code = handle.awaitExit()      // 最后等退出;进程都退出了就别再写 stdin / stop
 ```
 
 要点:
@@ -184,9 +184,10 @@ task.finish(true)      // 干完了主动收尾
 
 要点:
 
+- `finish(success)` 的 `success` 表示「任务按预期收尾」:正常跑完算 `true`,用户主动停止也算 `true`;只有异常退出(进程崩溃、出错)才传 `false`。
 - `stop` 是用户点停止时宿主先调的回调;宿主调它之后 10 秒你还没 `finish`,宿主强制结束。插件停用时,它登记的全部任务走同样的流程。
 - `stop` 回调跑在插件自己的串行作用域里,可以安全挂起。
-- 带了 `project` 的任务会「占用」对应项目的运行按钮。
+- 带了 `project` 的任务会「占用」对应项目的运行按钮(用户在那里点停止);**不带 `project` 的任务没有停止入口**,只能等它自己结束或停用插件——所以持续型任务尽量带上 `project`。
 
 ## terminals:打开终端
 
@@ -219,7 +220,7 @@ data class ProjectEntry(val name: String, val relativePath: String, val isDirect
 
 - 文件读写**限制在项目根目录内**:传项目内的相对路径,`..` 逃逸会被拒绝。
 - `workspace.projectFile(project, "cache.json")` 返回 `<项目>/.gostudio/plugins/<你的插件id>/cache.json`——插件专属、可读写,适合放跟项目相关的临时数据。
-- `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘。
+- `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘;用户在 IDE 里保存项目配置不会丢掉你写进去的键。
 
 ## toolchains:查询与安装工具链
 
@@ -251,11 +252,11 @@ if (context.toolchains.ensureInstalled("node")) {
 | `openPage(viewId, input = null): Any?` | 整页打开 |
 | `openScreen(viewId, input = null): Any?` | 全屏打开(`UiScope.activity` 非空) |
 | `openWeb(url, title = null)` | 用宿主内置网页预览打开网址(适合本地开发服务器) |
-| `openFile(file, symbol = null)` | 在编辑器打开文件;`symbol` 非空时跳到该名字的函数/声明处。`file` 用项目内相对路径 |
+| `openFile(file, symbol = null)` | 在编辑器打开文件;`symbol` 非空时跳到该名字的函数/声明处。`file` 一般用项目内相对路径,绝对路径也可以 |
 | `showFloating(viewId, input = null): FloatingHandle` | 把视图显示成系统悬浮窗;`handle.close()` 关闭。**悬浮窗不获取键盘焦点** |
 | `saveToDownloads(file): Boolean` | 把文件导出到系统「下载」目录 |
-| `installApk(file): Boolean` | 请求安装一个 APK |
-| `share(file, mimeType)` | 唤起系统分享 |
+| `installApk(file): Boolean` | 请求安装一个 APK(会先把文件复制到宿主可对外共享的目录再交给系统,原文件不动) |
+| `share(file, mimeType)` | 唤起系统分享(同上,先复制到宿主可对外共享的目录) |
 | `icon(name): ImageVector?` | 按名字取宿主图标集里的图标;没有返回 null(名字与自绘做法见 [icons.md](icons.md)) |
 
 ```kotlin
@@ -299,6 +300,8 @@ context.settings.set("autoFormat", false)
 context.settings.changes("autoFormat")                  // Flow<Any?>,值变化时发射
 val projectSettings = context.settings.forProject(project)   // project 作用域的键必须经它读写
 ```
+
+读写带内存缓存,重复读不会反复落盘;`changes` 的通知对**所有**拿到 `Settings` 的地方都生效——详情页、编辑器设置、以及你经 `forProject(project)` 拿到的视图,谁改了都能收到。
 
 设置项在清单 `configuration` 里声明,宿主负责界面与保存(见 [manifest.md](manifest.md))。**可以从任意线程调用。**
 

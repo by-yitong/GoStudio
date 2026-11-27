@@ -177,7 +177,7 @@ fun plugin_market_detail_screen(
                         )
                     }
 
-                    plugin_permission_card(emptyList(), builtin = false)
+                    plugin_permission_card(emptyList(), builtin = false, data_only = entry.kind != "code")
 
                     Column(
                         modifier = Modifier
@@ -232,7 +232,7 @@ fun plugin_market_detail_screen(
                             enabled = compatible,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.title_highlight,
-                                contentColor = Color.White,
+                                contentColor = colors.dialog_clone_text,
                                 disabledContainerColor = colors.top_button_bg,
                                 disabledContentColor = colors.card_text_subtitle
                             ),
@@ -253,13 +253,16 @@ fun plugin_market_detail_screen(
     install_request?.let { request ->
         install_progress_dialog(
             title = "安装 ${request.name}",
-            task = { _, _ ->
-                val result = plugin_marketplace.install(context, request)
+            task = { on_log, on_progress ->
+                val result = plugin_marketplace.install(context, request, on_log, on_progress)
                 withContext(Dispatchers.Main) {
                     result.fold(
                         onSuccess = { manifest ->
                             installed_versions = plugin_manager.all().associate { it.id to it.manifest.version }
-                            app_toast.show(context, "已安装 ${manifest.name},已启用", app_toast.LENGTH_SHORT)
+                            val enabled_now = plugin_manager.all()
+                                .firstOrNull { it.id == manifest.id }?.enabled == true
+                            val state_text = if (enabled_now) ",已启用" else "(保持原来的启用状态)"
+                            app_toast.show(context, "已安装 ${manifest.name}$state_text", app_toast.LENGTH_SHORT)
                         },
                         onFailure = { e ->
                             app_toast.show(context, "安装失败:${e.message ?: "未知错误"}", app_toast.LENGTH_SHORT)
@@ -269,7 +272,8 @@ fun plugin_market_detail_screen(
                 result.isSuccess
             },
             on_dismiss = { install_request = null },
-            on_success = { install_request = null }
+            on_success = { install_request = null },
+            on_minimize = { install_request = null }
         )
     }
 }

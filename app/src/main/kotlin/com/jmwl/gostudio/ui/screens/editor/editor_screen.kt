@@ -208,11 +208,9 @@ internal fun editor_screen(
         "project.actions",
         com.jmwl.gostudio.pluginruntime.menu_context(project_kind = menu_project_kind, file = null)
     )
-    // 内置 go(或未知类型)保持现有运行/构建行为;其余类型声明了 run 才显示运行与构建按钮
     val show_run_build = project_kind == null ||
         project_kind.id == com.jmwl.gostudio.project.project_kind_resolver.default_kind_id ||
         project_kind.actions.containsKey("run")
-    // 动作列表 = 类型声明的 run 之外动作(在前) + project.actions 菜单贡献(在后);空则不显示入口
     val registry_commands = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.commands.collectAsState().value
     val kind_action_commands = remember(project_kind, registry_commands) {
         val kind = project_kind ?: return@remember emptyList<com.jmwl.gostudio.pluginruntime.command_def>()
@@ -222,31 +220,30 @@ internal fun editor_screen(
     }
     val project_action_commands = kind_action_commands + registry_menu_actions
 
-    // 注册表里容器为 editor.panel 的插件页签(每插件最多 2 个,超出按 page 处理)
     val registry_views = editor_plugin_registry_views()
     val plugin_panels = remember(registry_views) {
         editor_limited_views(registry_views, "editor.panel")
     }
 
-    // 插件页签打开时插件被停用/卸载 → 回到文件页签
     fun close_plugin_panel() {
         selected_tool = editor_sidebar_keys.FILE
     }
 
     fun run_menu_command_from_ui(def: com.jmwl.gostudio.pluginruntime.command_def, file: String?) {
-        coroutine_scope.launch {
-            run_menu_command(
-                def,
-                com.jmwl.gostudio.pluginapi.CommandArgs(
-                    project = com.jmwl.gostudio.plugins.host.editor_project_holder.current,
-                    file = file,
-                    params = emptyMap()
+        com.jmwl.gostudio.plugins.host.plugin_host.scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                run_menu_command(
+                    def,
+                    com.jmwl.gostudio.pluginapi.CommandArgs(
+                        project = com.jmwl.gostudio.plugins.host.editor_project_holder.current,
+                        file = file,
+                        params = emptyMap()
+                    )
                 )
-            )
+            }
         }
     }
 
-    // 工具列表 = 数据包工具 + 注册表工具,都排在「更多」菜单
     var data_tools by remember { mutableStateOf(plugin_manager.enabled_tools(tool_engine.supported_kinds)) }
     DisposableEffect(Unit) {
         val listener = {
@@ -261,7 +258,6 @@ internal fun editor_screen(
         registry_tools.map { it.to_editor_tool_entry() }
     var active_tool by remember { mutableStateOf<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry?>(null) }
 
-    // 文件树长按菜单的插件追加动作(file = 被长按的文件)
     val file_tree_extra_actions = remember(menu_project_kind) {
         { path: String ->
             com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
@@ -276,15 +272,12 @@ internal fun editor_screen(
         }
     }
 
-    // 外部触发打开 AI 页面（编辑器选区 AI 动作）
     LaunchedEffect(ai_open_trigger) {
         if (ai_open_trigger > 0) show_ai_page = true
     }
-    // 外部触发打开项目配置页（内置命令「项目配置」）
     LaunchedEffect(project_config_open_trigger) {
         if (project_config_open_trigger > 0) show_project_config = true
     }
-    // 外部触发切换 Markdown 预览（内置命令「Markdown 预览」）
     LaunchedEffect(markdown_preview_toggle_trigger) {
         if (markdown_preview_toggle_trigger > 0) markdown_preview_enabled = !markdown_preview_enabled
     }

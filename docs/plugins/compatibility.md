@@ -12,19 +12,21 @@
 
 ### 宿主保留清单(这些库必须 `compileOnly`)
 
-下面这些库宿主 App 里已经有一份,并且**正式版的代码混淆会原样保留它们**(不改名、不裁剪)。你的插件按原始类名引用它们就行,不需要也不允许打进插件包:
+下面这些**构件**(以 Maven 坐标计,不是整组包名)宿主 App 里已经有一份,并且**正式版的代码混淆会原样保留它们**(不改名、不裁剪)。你的插件按原始类名引用它们就行,不需要也不允许打进插件包:
 
 | 库 | Maven 坐标 | 用途 |
 |---|---|---|
 | 插件接口 | `libs/plugin-api.jar` | `GostudioPlugin`、`PluginContext` 等全部公开接口 |
 | Kotlin 标准库 | `org.jetbrains.kotlin:kotlin-stdlib*` | Kotlin 语言运行时 |
-| 协程 | `org.jetbrains.kotlinx:kotlinx-coroutines-*` | 挂起函数、Flow、Channel |
-| Compose | `androidx.compose.*`(runtime / ui / foundation / ui-graphics 等) | 界面 |
-| Material 组件 | `com.google.android.material:*` | 原生 Material 控件 |
-| AndroidX 基础库 | `androidx.appcompat:*`、`androidx.core:*`、`androidx.activity:*`、`androidx.lifecycle:*`、`androidx.drawerlayout:*` | Activity、生命周期等 |
+| 协程 | `org.jetbrains.kotlinx:kotlinx-coroutines-core`、`kotlinx-coroutines-android` | 挂起函数、Flow、Channel |
+| Compose | `androidx.compose.runtime`、`androidx.compose.ui`(含 ui-graphics / ui-text 等)、`androidx.compose.foundation`、`androidx.compose.animation`、`androidx.compose.material3`、`androidx.compose.material:material-ripple` | 界面 |
+| Material 组件 | `com.google.android.material:material` | 原生 Material 控件 |
+| AndroidX 基础库 | `androidx.appcompat`、`androidx.core`(core / core-ktx)、`androidx.activity`、`androidx.lifecycle`(runtime / viewmodel / livedata 等常用几个)、`androidx.drawerlayout` | Activity、生命周期等 |
 | APK 签名库 | `com.android.tools.build:apksig` | 打 APK 用 |
 
-例外提醒:**图标库 `androidx.compose.material.icons` 不在上面这份清单里**,插件代码不得引用它(见 [icons.md](icons.md))。Compose 其他部分(compose.ui、foundation 等)都在清单里,正常用。
+同一家还有宿主**没有**带的构件,别写 `compileOnly`,写 `implementation` 随包分发:比如 `org.jetbrains.kotlin:kotlin-reflect`、`org.jetbrains.kotlinx:kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` 与 `material3-windowsizeclass`、`androidx.navigation`(正式版不保留它)、compose 图标库。
+
+例外提醒:**图标库 `androidx.compose.material.icons` 不在上面这份清单里**,插件代码不得引用它(见 [icons.md](icons.md));用了图标库的第三方 Compose 库同样在插件里用不了。Compose 其他部分(runtime / ui / foundation / material3 等)都在清单里,正常用。
 
 模板工程已经把这些全配成 `compileOnly`(Compose 版本用 Compose BOM 钉死),你一般不用动。
 
@@ -34,14 +36,15 @@
 
 打包时的行为,几点要知道:
 
+- **依赖只支持 Maven 坐标**:`files(...)` / `project(...)` 形式的依赖不会随包,构建会警告。
 - **按「具体的库」排除宿主自带的**,不是按包名:宿主没带的库(如 `kotlin-reflect`)会完整随包,即使它里面有 `kotlin/reflect/…` 这样的类名。
 - **只打包类**。依赖里的资源文件、`META-INF/services` 声明、原生库(`.so`)、内嵌 jar 不随包,构建日志会逐个依赖提示。依赖靠这些才能工作的(如 JDBC 驱动、带 native 的库),在插件里用不了。
 - **不同依赖带同名类时构建直接失败**,并列出冲突,提示你去掉多余的依赖。
-- 自己的代码不要写进上表的包名里(比如自建 `kotlin.xxx` 包),构建会拦。
+- 自己的代码不要写进上表的包名里(比如自建 `kotlin.xxx` 包),构建会拦;依赖里的类不做这个检查——父优先的类加载用不到它们,宿主自带的依赖打包时本来也会被排除。
 
 ### 类加载顺序
 
-插件的类加载器是标准的**父优先**:先查宿主,查不到再查插件包里的类。所以宿主提供的库永远只有一份;就算你的包里混进了宿主也有的类,也只是用不到的冗余,不会冲突——但构建校验还是会拦,保持包干净。
+插件的类加载器是标准的**父优先**:先查宿主,查不到再查插件包里的类。所以宿主提供的库永远只有一份;就算依赖里混进了宿主也有的类,也只是用不到的冗余,不会冲突——宿主自带的依赖在打包时就会被排除,保持包干净。
 
 ## 接口等级(api level)
 
@@ -69,5 +72,6 @@
 ## 本地数据与升级、卸载
 
 - 插件升级 = 覆盖安装目录,**数据目录不动**,启用状态保留。
+- 内置插件(随 App 发布)第一次释放时默认启用;之后随 App 升级拿到新版本时,**保持你当前的启用 / 停用状态**——你手动停用过的内置插件,升级后仍是停用的,不会被重新打开。
 - 插件卸载 = 安装目录与数据目录都删除。要持久保存的数据放 `storage` / `settings` / `workspace.projectFile`,不要写在安装目录里。
 - 停用、卸载、升级都立即生效,没有「请重启」。

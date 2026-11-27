@@ -11,6 +11,6 @@
     { "id": "smoke", "title": "冒烟命令" }
   ],
   "views": [
-    { "id": "smoke", "title": "冒烟视图", "container": "sheet" }
+    { "id": "smoke-view", "title": "冒烟视图", "container": "sheet" }
   ]
 }

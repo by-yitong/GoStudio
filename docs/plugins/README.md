@@ -55,6 +55,7 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 
 - JDK 17 及以上。
 - Android SDK(compileSdk 36),`d8` 与 `dexdump` 来自 build-tools。
+- 告诉构建 SDK 在哪:在仓库根目录建一个 `local.properties`,写一行 `sdk.dir=/你的/Android/Sdk 路径`;不建也行,那就设置环境变量 `ANDROID_HOME`。两者都没有时,Gradle 一开始就会报「找不到 Android SDK」并给出同样的提示。
 - 一台能装 GoStudio 的 Android 设备(真机或模拟器)。
 
 ### 第 1 步:拿到模板工程
@@ -82,6 +83,8 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 ```bash
 ./gradlew buildPlugin
 ```
+
+Windows 下用 `gradlew.bat`(或写成 `bash gradlew buildPlugin`)。两份 `gradlew` 入库时就是可执行的;万一遇到 Permission denied,用 `chmod +x gradlew` 补一次或直接 `bash gradlew …`。
 
 产物在 `dist/<插件id>-<版本>.zip`。构建自动做五项校验(清单合法、入口类存在且实现了 `GostudioPlugin`、没把宿主自带的库打进包、没引用图标库、没有引用谁也不提供的类),不通过会给出中文原因。
 

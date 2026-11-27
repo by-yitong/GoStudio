@@ -96,16 +96,20 @@ fun plugin_market_screen(on_back: () -> Unit, on_open_detail: (String) -> Unit =
     fun install(entry: marketplace_entry) {
         installing_id = entry.id
         scope.launch {
-            plugin_marketplace.install(context, entry).fold(
+            val result = plugin_marketplace.install(context, entry)
+            installing_id = null
+            result.fold(
                 onSuccess = { manifest ->
                     installed_versions = plugin_manager.all().associate { it.id to it.manifest.version }
-                    snackbar.showSnackbar("已安装 ${manifest.name},已启用")
+                    val enabled_now = plugin_manager.all()
+                        .firstOrNull { it.id == manifest.id }?.enabled == true
+                    val state_text = if (enabled_now) ",已启用" else "(保持原来的启用状态)"
+                    snackbar.showSnackbar("已安装 ${manifest.name}$state_text")
                 },
                 onFailure = { e ->
                     snackbar.showSnackbar("安装失败：${e.message ?: "未知错误"}")
                 }
             )
-            installing_id = null
         }
     }
 

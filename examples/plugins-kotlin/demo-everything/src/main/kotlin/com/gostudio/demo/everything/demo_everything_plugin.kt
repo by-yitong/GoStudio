@@ -9,6 +9,7 @@ import com.jmwl.gostudio.pluginapi.ProcessSpec
 import com.jmwl.gostudio.pluginapi.TaskSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DemoEverythingPlugin : GostudioPlugin {
 
@@ -40,6 +41,28 @@ class DemoEverythingPlugin : GostudioPlugin {
         context.commands.register("open-fullscreen") { _ ->
             context.ui.openScreen("fullscreen-page", input = "来自命令的打开请求")
         }
+        context.commands.register("open-main-page") { _ ->
+            context.ui.openPage("main-page", input = "来自命令的打开请求")
+        }
+        context.commands.register("open-hello-sheet") { _ ->
+            context.ui.openSheet("hello-sheet", title = "示例弹层")
+        }
+        context.commands.register("demo-kit-version") { _ ->
+            val installed = context.toolchains.ensureInstalled("demo-kit")
+            if (!installed) {
+                context.ui.toast("demo-kit 未安装(引导安装被取消或安装失败),可在「工具」页重试")
+                return@register
+            }
+            val result = context.processes.run(
+                ProcessSpec(command = "demo-kit --version && echo DEMO_KIT_HOME=\$DEMO_KIT_HOME", timeoutMillis = 15000)
+            )
+            val out = context.output.channel("demo")
+            result.stdout.split("\n").filter { it.isNotBlank() }.forEach { out.log(it) }
+            context.ui.toast(
+                if (result.exitCode == 0) "demo-kit 可用:版本与 DEMO_KIT_HOME 已写入输出通道 demo,证明工具链的 PATH 与环境变量对插件进程生效"
+                else "执行 demo-kit --version 失败(退出码 ${result.exitCode})"
+            )
+        }
         context.commands.register("file-info") { args ->
             context.ui.toast("长按的文件:${args.file ?: "(未知)"}")
         }
@@ -60,7 +83,7 @@ class DemoEverythingPlugin : GostudioPlugin {
                 )
                 context.scope.launch {
                     for (line in process.stdout) task.log(line)
-                    task.finish(!stopped)
+                    task.finish(stopped || process.exitCode.value == 0)
                 }
                 context.scope.launch {
                     for (line in process.stderr) task.error(line)
@@ -104,7 +127,7 @@ class DemoEverythingPlugin : GostudioPlugin {
                 else "正常:收到 ${lines.size} 行,未误判超时;全部行已写入输出通道 long-output"
             )
         }
-        context.commands.register("stream-output") { _ ->
+        context.commands.register("stream-output") { args ->
             if (streaming) {
                 context.ui.toast("持续输出已在进行中")
                 return@register
@@ -112,7 +135,7 @@ class DemoEverythingPlugin : GostudioPlugin {
             streaming = true
             stop_streaming = false
             val task = context.tasks.start(
-                TaskSpec(title = "演示:持续输出", project = null, stop = { stop_streaming = true })
+                TaskSpec(title = "演示:持续输出", project = args.project, stop = { stop_streaming = true })
             )
             context.scope.launch {
                 var i = 1
@@ -121,12 +144,14 @@ class DemoEverythingPlugin : GostudioPlugin {
                     delay(500)
                     i += 1
                 }
-                val stopped = stop_streaming
                 stop_streaming = false
                 streaming = false
-                task.finish(!stopped)
+                task.finish(true)
             }
-            context.ui.toast("持续输出开始,每 0.5 秒一行、约 30 秒;点停止可提前结束")
+            context.ui.toast(
+                if (args.project == null) "持续输出开始,每 0.5 秒一行、约 30 秒;当前没有打开项目,这个任务没有停止按钮,等它自己结束"
+                else "持续输出开始,每 0.5 秒一行、约 30 秒;点停止可提前结束"
+            )
         }
         context.commands.register("bg-start") { _ ->
             val existing = background_process
@@ -155,9 +180,12 @@ class DemoEverythingPlugin : GostudioPlugin {
                 return@register
             }
             handle.stop()
-            val code = handle.awaitExit()
+            val code = withTimeoutOrNull(5_000) { handle.awaitExit() }
             background_process = null
-            context.ui.toast("后台进程已停止,退出码 $code")
+            context.ui.toast(
+                if (code == null) "停止命令已发出;5 秒内没等到退出确认,可用「列出我的进程」核对无残留"
+                else "后台进程已停止,退出码 $code"
+            )
         }
         context.commands.register("bg-list") { _ ->
             val result = context.processes.run(

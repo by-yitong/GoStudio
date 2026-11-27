@@ -195,12 +195,11 @@ private fun editor_plugin_settings_group() {
 
     editor_settings_group_title("插件")
     editor_defs.groupBy { it.owner }.forEach { (owner, defs) ->
-        val service = remember(owner, configurations) {
-            com.jmwl.gostudio.plugins.host.plugin_settings_service(
+        val service = remember(owner) {
+            com.jmwl.gostudio.plugins.host.plugin_settings_service.of_plugin(
                 plugin_id = owner,
-                data_dir = com.jmwl.gostudio.plugins.host.plugin_data_dir_of(owner),
-                defs = configurations.filter { it.owner == owner }
-            )
+                data_dir = com.jmwl.gostudio.plugins.host.plugin_data_dir_of(owner)
+            ) { com.jmwl.gostudio.plugins.host.plugin_host.configuration_defs_of(owner) }
         }
         com.jmwl.gostudio.ui.components.plugin_settings_fields(
             plugin_id = owner,

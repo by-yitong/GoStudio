@@ -26,6 +26,8 @@ import com.jmwl.gostudio.pluginruntime.menu_context
 import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.plugins.host.host_icon_registry
 import com.jmwl.gostudio.plugins.host.plugin_host
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.jmwl.gostudio.plugins.host.plugin_host_display_name
 import com.jmwl.gostudio.plugins.host.run_menu_command
 import com.jmwl.gostudio.plugins.host.toolchain_state
@@ -52,6 +54,7 @@ fun main_tools_screen(
 
     LaunchedEffect(Unit) { toolchain_status_store.refresh() }
 
+    val toolchains_probing = toolchains.isNotEmpty() && states.isEmpty()
     val core = toolchains.filter { it.category == "core" }
     val language_servers = toolchains.filter { it.category == "languageServer" }
     val development = toolchains.filter { it.category != "core" && it.category != "languageServer" }
@@ -68,7 +71,7 @@ fun main_tools_screen(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "管理 Go 编译器、语言服务器与开发工具",
+                text = "管理编译器、语言服务器与开发工具",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Light,
                 color = colors.subtitle,
@@ -92,6 +95,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
+                            probing = toolchains_probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -109,6 +113,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
+                            probing = toolchains_probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -126,6 +131,7 @@ fun main_tools_screen(
                         main_tools_tool_card(
                             def = def,
                             state = state_of[def.id],
+                            probing = toolchains_probing,
                             on_install = {
                                 on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
                             },
@@ -141,8 +147,14 @@ fun main_tools_screen(
                     main_tools_group_title("插件")
                     plugin_commands.forEach { def ->
                         main_tools_command_card(def = def) {
-                            scope.launch {
-                                run_menu_command(def, CommandArgs(project = null, file = null, params = emptyMap()))
+                            plugin_host.scope.launch {
+                                withContext(Dispatchers.Main.immediate) {
+                                    run_menu_command(
+                                        def,
+                                        CommandArgs(project = null, file = null, params = emptyMap()),
+                                        save_open_files = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -199,6 +211,7 @@ private fun toolchain_has_update(def: toolchain_def, state: toolchain_state?): B
 private fun main_tools_tool_card(
     def: toolchain_def,
     state: toolchain_state?,
+    probing: Boolean,
     on_install: () -> Unit,
     on_update: () -> Unit,
     on_request_uninstall: () -> Unit
@@ -209,9 +222,10 @@ private fun main_tools_tool_card(
     val installed_version = state?.installed_version.orEmpty()
     val has_update = installed && toolchain_has_update(def, state)
     val can_uninstall = def.uninstall != null || def.uninstall_recipe != null
-    val status_text = when (status) {
-        ToolchainStatus.INSTALLING -> "安装中"
-        ToolchainStatus.INSTALLED -> when {
+    val status_text = when {
+        probing -> "检测中"
+        status == ToolchainStatus.INSTALLING -> "安装中"
+        status == ToolchainStatus.INSTALLED -> when {
             has_update -> "可更新"
             installed_version.isNotBlank() -> "已安装 · $installed_version"
             else -> "已安装"
@@ -255,7 +269,7 @@ private fun main_tools_tool_card(
                             color = colors.card_text_title
                         )
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = when {
                                 status_danger -> colors.warning.copy(alpha = 0.16f)
                                 installed -> colors.dialog_clone_bg.copy(alpha = 0.18f)
@@ -318,6 +332,7 @@ private fun main_tools_tool_card(
                         }
                     }
                     when {
+                        probing -> main_tools_install_button("检测中", on_install, enabled = false)
                         status == ToolchainStatus.NOT_INSTALLED -> main_tools_install_button("安装", on_install)
                         has_update -> main_tools_install_button("更新", on_update)
                     }
@@ -328,10 +343,11 @@ private fun main_tools_tool_card(
 }
 
 @Composable
-private fun main_tools_install_button(text: String, on_click: () -> Unit) {
+private fun main_tools_install_button(text: String, on_click: () -> Unit, enabled: Boolean = true) {
     val colors = app_theme_provider.colors
     Button(
         onClick = on_click,
+        enabled = enabled,
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.dialog_clone_bg,

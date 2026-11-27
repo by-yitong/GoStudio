@@ -255,7 +255,9 @@ class editor_activity : ComponentActivity() {
             kind = editor_menu_project_kind
         )
         editor_project_holder.current = project_handle
-        editor_plugin_events.project_opened(project_handle)
+        if (!isChangingConfigurations) {
+            editor_plugin_events.project_opened(project_handle)
+        }
         state.editor_settings = load_editor_settings(this)
         tab_lifecycle = create_tab_lifecycle()
         editor = create_code_editor()
@@ -291,6 +293,7 @@ class editor_activity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        editor_file_opener.dispatch_pending()
         // 从全局设置改完编辑器配置返回后，重载让设置即时生效
         val latest = load_editor_settings(this)
         if (latest != state.editor_settings) {
@@ -302,7 +305,9 @@ class editor_activity : ComponentActivity() {
     override fun onDestroy() {
         editor_action_dispatcher.detach()
         editor_project_holder.current?.let { handle ->
-            editor_plugin_events.project_closed(handle)
+            if (!isChangingConfigurations) {
+                editor_plugin_events.project_closed(handle)
+            }
             editor_project_holder.current = null
         }
         editor_file_opener.unregister(file_opener_registration)
@@ -793,15 +798,19 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun apply_project_config(config: project_ide_config, on_saved: () -> Unit) {
-        project_manager.save_project_ide_config(project_dir.absolutePath, config)
-            .onSuccess {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                project_manager.save_project_ide_config(project_dir.absolutePath, config)
+            }
+            result.onSuccess {
                 on_saved()
-                app_toast.show(this, "项目配置已应用", app_toast.LENGTH_SHORT)
+                app_toast.show(this@editor_activity, "项目配置已应用", app_toast.LENGTH_SHORT)
                 reset_language_service()
             }
-            .onFailure { error ->
-                app_toast.show(this, "项目配置保存失败: ${error.message}", app_toast.LENGTH_LONG)
+            result.onFailure { error ->
+                app_toast.show(this@editor_activity, "项目配置保存失败: ${error.message}", app_toast.LENGTH_LONG)
             }
+        }
     }
 
     /**
@@ -836,13 +845,13 @@ class editor_activity : ComponentActivity() {
             app_toast.show(this, project_environment.missing.joinToString("；"), app_toast.LENGTH_LONG)
             return
         }
-        // 编译前先把面板配置落盘，保证编译参数与所见一致
-        project_manager.save_project_ide_config(project_dir.absolutePath, config)
-
         val goos = config.build.goos
         val goarch = config.build.goarch
         val exe_suffix = if (goos == "windows") ".exe" else ""
         cross_compile_job = lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                project_manager.save_project_ide_config(project_dir.absolutePath, config)
+            }
             if (!save_dirty_open_files(show_toast = false)) {
                 app_toast.show(this@editor_activity, "编译取消，文件保存失败", app_toast.LENGTH_SHORT)
                 return@launch
@@ -1741,8 +1750,12 @@ class editor_activity : ComponentActivity() {
 
     private fun open_file_at_symbol(file_path: String, symbol: String?) {
         lifecycleScope.launch {
+            refresh_files_after_external_change(setOf(file_path))
+            val canonical = File(file_path).absolutePath
+            val open_tab = state.open_tabs.firstOrNull { File(it.file_path).absolutePath == canonical }
             val position = withContext(Dispatchers.IO) {
-                val content = runCatching { File(file_path).takeIf { it.isFile }?.readText() }.getOrNull()
+                val content = open_tab?.content
+                    ?: runCatching { File(file_path).takeIf { it.isFile }?.readText() }.getOrNull()
                 if (content != null && !symbol.isNullOrBlank()) {
                     val offset = locate_symbol(content, symbol)
                     if (offset >= 0) line_column_of(content, offset) else 0 to 0

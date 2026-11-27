@@ -57,7 +57,9 @@ fun plugin_more_menu(
     val colors = app_theme_provider.colors
     val sheet_state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var picking_plugin by remember { mutableStateOf(false) }
-    val plugins = remember { plugin_card_models.all() }
+    val plugins by androidx.compose.runtime.produceState(emptyList()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { plugin_card_models.all() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
@@ -174,7 +176,7 @@ private fun plugin_more_menu_item(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = on_click)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

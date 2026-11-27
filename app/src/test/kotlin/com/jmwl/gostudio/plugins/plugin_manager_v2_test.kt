@@ -9,6 +9,8 @@ import com.jmwl.gostudio.plugins.host.editor_task_store
 import com.jmwl.gostudio.plugins.host.host_test_code_loader
 import com.jmwl.gostudio.plugins.host.host_test_entry_class
 import com.jmwl.gostudio.plugins.host.plugin_host
+import com.jmwl.gostudio.plugins.host.run_menu_command
+import com.jmwl.gostudio.plugins.host.editor_action_dispatcher
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -208,11 +210,74 @@ class plugin_manager_v2_test {
     }
 
     @Test
-    fun `source_of 没有记录时按内置分类兜底`() {
+    fun `非内置来源即使清单写了 builtin 分类也按普通插件处理`() {
         install_plugin(category = "builtin")
         plugin_manager.discover()
 
-        assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.BUILTIN)
+        assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.LOCAL)
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+        assertThat(plugin_manager.skill_dirs()).isEmpty()
+    }
+
+    @Test
+    fun `内置标记目录默认启用且可被用户停用`() {
+        install_plugin()
+        File(File(plugins_dir, fixture_id), ".builtin").writeText("1.0.0")
+        plugin_manager.discover()
+        assertThat(plugin_manager.all().single().enabled).isTrue()
+
+        assertThat(plugin_manager.set_enabled(fixture_id, false)).isTrue()
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+    }
+
+    @Test
+    fun `staging 残留目录在 init 后被清理`() {
+        val leftover = File(plugins_dir, ".staging-123")
+        leftover.mkdirs()
+        File(leftover, "manifest.json").writeText("{}")
+        val method = plugin_manager::class.java.getDeclaredMethod("cleanup_staging_dirs")
+        method.isAccessible = true
+        method.invoke(plugin_manager)
+        assertThat(leftover.exists()).isFalse()
+    }
+
+    @Test
+    fun `安装代码插件后 code jar 为只读`() {
+        val result = plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(fixture_manifest())))
+        assertThat(result.isSuccess).isTrue()
+        val code_jar = File(File(plugins_dir, fixture_id), "code.jar")
+        assertThat(code_jar.isFile).isTrue()
+        assertThat(code_jar.canWrite()).isFalse()
+    }
+
+    @Test
+    fun `市场更新已停用的插件保持停用`() {
+        plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(fixture_manifest(version = "1.0.0"))), plugin_install_source.MARKET)
+        plugin_manager.set_enabled(fixture_id, false)
+
+        val result = plugin_manager.install(
+            ContextWrapper(null),
+            ByteArrayInputStream(plugin_zip(fixture_manifest(version = "1.0.1"))),
+            plugin_install_source.MARKET
+        )
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("1.0.1")
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+    }
+
+    @Test
+    fun `市场更新已启用的插件保持启用`() {
+        plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(fixture_manifest(version = "1.0.0"))), plugin_install_source.MARKET)
+        assertThat(plugin_manager.all().single().enabled).isTrue()
+
+        plugin_manager.install(
+            ContextWrapper(null),
+            ByteArrayInputStream(plugin_zip(fixture_manifest(version = "1.0.1"))),
+            plugin_install_source.MARKET
+        )
+
+        assertThat(plugin_manager.all().single().enabled).isTrue()
     }
 
     @Test
@@ -270,6 +335,49 @@ class plugin_manager_v2_test {
 
         await_until { editor_task_store.active.value.isEmpty() }
         await_until { plugin_host.runtime.states.value.isEmpty() }
+    }
+
+    @Test
+    fun `工具页与设置页命令不触发执行前保存`() = runBlocking {
+        install_plugin()
+        plugin_manager.discover()
+        var saved = false
+        editor_action_dispatcher.attach_save_open_files { saved = true; true }
+        try {
+            plugin_manager.set_enabled(fixture_id, true)
+            await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+
+            run_menu_command(
+                com.jmwl.gostudio.pluginruntime.command_def(fixture_id, "hello", "命令", "Notes"),
+                CommandArgs(null, null, emptyMap()),
+                save_open_files = false
+            )
+
+            assertThat(saved).isFalse()
+        } finally {
+            editor_action_dispatcher.attach_save_open_files { true }
+            plugin_manager.set_enabled(fixture_id, false)
+        }
+    }
+
+    @Test
+    fun `停用插件的顺序是先停任务回调再卸载`() = runBlocking {
+        install_plugin()
+        plugin_manager.discover()
+        plugin_manager.set_enabled(fixture_id, true)
+        await_until { plugin_host.runtime.registry.commands.value.isNotEmpty() }
+        assertThat(plugin_host.runtime.invoke(fixture_id, "hello", CommandArgs(null, null, emptyMap())).isSuccess)
+            .isTrue()
+        await_until { editor_task_store.active.value.map { it.plugin_id } == listOf(fixture_id) }
+        com.jmwl.gostudio.plugins.host.fixtures.host_test_events.lifecycle.clear()
+
+        plugin_manager.set_enabled(fixture_id, false)
+
+        await_until { plugin_host.runtime.states.value.isEmpty() }
+        await_until { editor_task_store.active.value.isEmpty() }
+        assertThat(
+            com.jmwl.gostudio.plugins.host.fixtures.host_test_events.lifecycle
+        ).containsExactly("task_stop", "unload").inOrder()
     }
 
     @Test
