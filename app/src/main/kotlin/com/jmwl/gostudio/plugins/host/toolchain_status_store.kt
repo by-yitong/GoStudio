@@ -105,18 +105,15 @@ object toolchain_status_store {
     internal suspend fun await_ready(id: String): Boolean {
         val def = def_of(id) ?: return false
         return lock_of(toolchain_key(def)).withLock {
-            installed_version_of(def) != null
+            toolchain_contributions.installed_version_of(def) != null
         }
     }
-
-    private fun installed_version_of(def: toolchain_def): String? =
-        last_versions[toolchain_key(def)] ?: toolchain_contributions.installed_version_of(def)
 
     private suspend fun probe_of(def: toolchain_def): String? =
         probe_version?.invoke(def) ?: toolchain_detector.installed_version(def)
 
     private fun installed_and_same_version(def: toolchain_def): Boolean {
-        val installed = installed_version_of(def) ?: return false
+        val installed = toolchain_contributions.installed_version_of(def) ?: return false
         return def.version == null || normalized_version(def.version) == normalized_version(installed)
     }
 

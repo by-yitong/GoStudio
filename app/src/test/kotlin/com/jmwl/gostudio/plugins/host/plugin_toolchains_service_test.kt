@@ -45,6 +45,7 @@ class plugin_toolchains_service_test {
     @After
     fun tearDown() {
         toolchain_contributions.reset()
+        toolchain_status_store.reset_for_tests()
         toolchain_installer.paths_provider = previous_paths_provider
         toolchain_installer.plugin_dir_of = previous_plugin_dir_of
     }
