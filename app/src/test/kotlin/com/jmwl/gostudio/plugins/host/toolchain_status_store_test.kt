@@ -51,6 +51,7 @@ class toolchain_status_store_test {
         toolchain_status_store.probe_version = null
         toolchain_status_store.run_install = previous_install
         toolchain_status_store.run_uninstall = previous_uninstall
+        toolchain_status_store.reset_for_tests()
     }
 
     private fun def_of(id: String): toolchain_def = toolchain_def(
@@ -224,5 +225,108 @@ class toolchain_status_store_test {
         val state = toolchain_status_store.states.value.single()
         assertThat(state.status).isEqualTo(ToolchainStatus.INSTALLED)
         assertThat(state.installed_version).isEqualTo("22.1.0")
+    }
+
+    @Test
+    fun `首次探测完成前状态为未探测 完成后置位`() = runBlocking {
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.reset_for_tests()
+        assertThat(toolchain_status_store.probed.value).isFalse()
+
+        versions["node"] = "22.1.0"
+        toolchain_status_store.refresh_once()
+
+        assertThat(toolchain_status_store.probed.value).isTrue()
+    }
+
+    @Test
+    fun `缓存发布也算有可用状态`() = runBlocking {
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.reset_for_tests()
+        assertThat(toolchain_status_store.probed.value).isFalse()
+
+        toolchain_status_store.publish_cached()
+
+        assertThat(toolchain_status_store.probed.value).isTrue()
+    }
+
+    @Test
+    fun `安装只探测一次而不重复探测`() = runBlocking {
+        val probes = AtomicInteger(0)
+        val node = toolchain_def(
+            id = "node",
+            owner = "test",
+            name = "node",
+            category = "development",
+            description = "",
+            version = null,
+            path = emptyList(),
+            env = emptyMap(),
+            requires = emptyList(),
+            detect = { probes.incrementAndGet(); null },
+            install = { true },
+            uninstall = null,
+            install_recipe = null,
+            uninstall_recipe = null
+        )
+        toolchain_contributions.set_provider { listOf(node) }
+        toolchain_status_store.probe_version = null
+        toolchain_status_store.run_install = previous_install
+        toolchain_status_store.reset_for_tests()
+
+        val ok = toolchain_status_store.install("node", {}, {})
+
+        assertThat(ok).isTrue()
+        assertThat(probes.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `声明版本带 v 前缀时与探测到的版本视为同一版本`() = runBlocking {
+        val gopls = toolchain_def(
+            id = "gopls",
+            owner = "test",
+            name = "gopls",
+            category = "languageServer",
+            description = "",
+            version = "v0.21.1",
+            path = emptyList(),
+            env = emptyMap(),
+            requires = emptyList(),
+            detect = { null },
+            install = null,
+            uninstall = null,
+            install_recipe = null,
+            uninstall_recipe = null
+        )
+        toolchain_contributions.set_provider { listOf(gopls) }
+        versions["gopls"] = "0.21.1"
+        toolchain_status_store.refresh_once()
+
+        val ok = toolchain_status_store.install("gopls", {}, {})
+
+        assertThat(ok).isTrue()
+        assertThat(install_calls.get()).isEqualTo(0)
+    }
+
+    @Test
+    fun `状态在安装期间同步给插件侧观察者而不需要手动刷新`() = runBlocking {
+        val install_started = CompletableDeferred<Unit>()
+        val release_install = CompletableDeferred<Unit>()
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.probe_version = { _ -> null }
+        toolchain_status_store.run_install = { _, _ ->
+            install_calls.incrementAndGet()
+            install_started.complete(Unit)
+            release_install.await()
+            true
+        }
+        val job = launch(Dispatchers.IO) { toolchain_status_store.install("node", {}, {}) }
+        withTimeout(5000) { install_started.await() }
+
+        assertThat(plugin_toolchains_state.states.value.single().status).isEqualTo(ToolchainStatus.INSTALLING)
+
+        release_install.complete(Unit)
+        job.join()
+        assertThat(plugin_toolchains_state.states.value.single().status).isEqualTo(ToolchainStatus.NOT_INSTALLED)
     }
 }

@@ -101,6 +101,7 @@ object plugin_host {
             join_teardowns()
             sync_now()
             refresh_toolchains()
+            toolchain_status_store.publish_cached()
             plugin_toolchains_state.refresh()
             publish_app_started()
         }
@@ -207,7 +208,11 @@ object plugin_host {
                     logger_manager.w(LOG_TAG, "等待插件收尾超过 ${teardown_join_timeout_millis}ms,不再等待剩余收尾")
                     return
                 }
-                withTimeoutOrNull(remaining) { job.join() } ?: return
+                val joined = withTimeoutOrNull(remaining) { job.join(); true }
+                if (joined != true) {
+                    logger_manager.w(LOG_TAG, "等待插件收尾超过 ${teardown_join_timeout_millis}ms,不再等待剩余收尾")
+                    return
+                }
             }
         }
     }
@@ -310,6 +315,7 @@ object plugin_host {
             init_tail_probe = {}
             plugin_event_bus.dispatcher = {}
             toolchain_contributions.reset()
+            toolchain_status_store.reset_probed()
             reset_builtin_web_view_registration()
         }
     }

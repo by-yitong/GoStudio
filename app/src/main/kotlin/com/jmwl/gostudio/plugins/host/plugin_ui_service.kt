@@ -12,13 +12,28 @@ import com.jmwl.gostudio.runtime.build_exporter
 import com.jmwl.gostudio.ui.toast.app_toast
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal fun stage_file_for_plugin_share(file: File, update_dir: File): File? {
+internal fun staged_file_name(plugin_id: String, file_name: String): String = "${plugin_id}__$file_name"
+
+internal fun clear_staged_files_of(plugin_id: String, update_dir: File): Int {
+    val prefix = staged_file_name(plugin_id, "")
+    val stale = update_dir.listFiles()?.filter { it.isFile && it.name.startsWith(prefix) }.orEmpty()
+    var removed = 0
+    for (file in stale) {
+        if (file.delete()) removed += 1
+    }
+    return removed
+}
+
+internal fun stage_file_for_plugin_share(file: File, update_dir: File, plugin_id: String): File? {
     if (!file.isFile) return null
     return runCatching {
         update_dir.mkdirs()
-        val target = File(update_dir, file.name)
+        val target = File(update_dir, staged_file_name(plugin_id, file.name))
+        if (target.canonicalFile == file.canonicalFile) return@runCatching target
+        clear_staged_files_of(plugin_id, update_dir)
         file.copyTo(target, overwrite = true)
         target
     }.getOrNull()
@@ -152,18 +167,22 @@ class plugin_ui_service(
     }
 
     override suspend fun installApk(file: File): Boolean {
+        if (!file.isFile) return false
         if (!can_request_installs()) {
             open_install_permission_settings()
             return false
         }
-        val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of()) }
+        val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of(), plugin_id) }
             ?: return false
         return runCatching { launch_install(staged) }.isSuccess
     }
 
     override fun share(file: File, mimeType: String) {
-        val staged = stage_file_for_plugin_share(file, update_dir_of()) ?: return
-        runCatching { launch_share(staged, mimeType) }
+        plugin_host.scope.launch {
+            val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of(), plugin_id) }
+                ?: return@launch
+            runCatching { launch_share(staged, mimeType) }
+        }
     }
 
     private fun navigator_of(action: String, target: String): plugin_ui_navigator? {

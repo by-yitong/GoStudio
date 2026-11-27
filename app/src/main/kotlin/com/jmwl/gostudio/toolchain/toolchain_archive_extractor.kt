@@ -63,6 +63,7 @@ object toolchain_archive_extractor {
                 when {
                     entry.isDirectory -> target.mkdirs()
                     entry.isSymbolicLink -> create_symlink(staging_dir, target, entry.linkName)
+                    entry.isLink -> write_hard_link(staging_dir, target, entry.linkName, strip_components, input, entry)
                     else -> write_entry_file(input, target, entry.mode, entry.name)
                 }
             }
@@ -132,8 +133,29 @@ object toolchain_archive_extractor {
         return target
     }
 
+    private fun write_hard_link(
+        root: File,
+        target: File,
+        link_name: String,
+        strip_components: Int,
+        input: InputStream,
+        entry: org.apache.commons.compress.archivers.tar.TarArchiveEntry
+    ) {
+        val relative = strip_entry_path(link_name, strip_components)
+        val linked = relative?.let { safe_entry_file(root, it) }
+        if (linked != null && linked.isFile) {
+            target.parentFile?.mkdirs()
+            val created = runCatching { Files.createLink(target.toPath(), linked.toPath()) }.isSuccess
+            if (created) return
+            linked.copyTo(target, overwrite = true)
+            return
+        }
+        write_entry_file(input, target, entry.mode, entry.name)
+    }
+
     private fun create_symlink(root: File, target: File, link_name: String) {
         if (link_name.isBlank()) throw IOException("压缩包软链条目缺少链接目标")
+        target.parentFile?.mkdirs()
         val link_target = if (File(link_name).isAbsolute) {
             val inside = File(root, link_name.trimStart('/'))
             if (inside.exists()) {

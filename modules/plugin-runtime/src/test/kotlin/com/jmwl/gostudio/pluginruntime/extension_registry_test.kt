@@ -250,6 +250,29 @@ class extension_registry_test {
     }
 
     @Test
+    fun `菜单可见条件不在注册表锁内求值`() {
+        val registry = extension_registry()
+        val lock_free = java.util.concurrent.atomic.AtomicBoolean(false)
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+            menu("editor.more", "go.build", visible = {
+                var finished = false
+                val probe = Thread {
+                    registry.remove_builtin("no-such-owner")
+                    finished = true
+                }
+                probe.start()
+                probe.join(2_000)
+                lock_free.set(finished)
+                true
+            })
+        }
+
+        assertThat(menu_command_ids(registry, "editor.more", menu_context())).containsExactly("go.build")
+        assertThat(lock_free.get()).isTrue()
+    }
+
+    @Test
     fun `清单登记的菜单默认可见`() {
         val registry = extension_registry()
         registry.publish(

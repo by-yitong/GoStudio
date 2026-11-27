@@ -26,7 +26,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 
-internal class recording_sink : plugin_events_sink {
+internal open class recording_sink : plugin_events_sink {
     val user_errors = CopyOnWriteArrayList<Triple<String, String, String>>()
     val broken = CopyOnWriteArrayList<Triple<String, String, String>>()
 

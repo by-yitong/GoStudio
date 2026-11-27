@@ -10,6 +10,7 @@ import com.jmwl.gostudio.pluginruntime.plugin_source
 import com.jmwl.gostudio.pluginruntime.plugin_status
 import com.jmwl.gostudio.project.atomic_write_string
 import com.jmwl.gostudio.plugins.host.plugin_host
+import com.jmwl.gostudio.plugins.host.plugin_settings_service
 import com.jmwl.gostudio.plugins.host.read_json_object
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +51,7 @@ object plugin_manager {
     private const val BUILTIN_MARKER = ".builtin"
     private const val CONFIG_FILE = "config.json"
     private const val STATE_FILE = "state.json"
+    private const val UPGRADING_SUFFIX = ".bak-upgrading"
 
     private lateinit var plugins_dir: File
     private var disabled_ids: MutableSet<String> = mutableSetOf()
@@ -76,6 +78,7 @@ object plugin_manager {
         load_enabled_state()
         load_state()
         cleanup_staging_dirs()
+        cleanup_upgrade_backups()
         discover()
     }
 
@@ -84,6 +87,24 @@ object plugin_manager {
             ensure_dir().listFiles()
                 ?.filter { it.isDirectory && it.name.startsWith(".staging-") }
                 ?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    private fun cleanup_upgrade_backups() {
+        runCatching {
+            val dir = ensure_dir()
+            dir.listFiles()
+                ?.filter { it.isDirectory && it.name.endsWith(UPGRADING_SUFFIX) }
+                ?.forEach { backup ->
+                    val target = File(dir, backup.name.removeSuffix(UPGRADING_SUFFIX))
+                    when {
+                        target.exists() -> backup.deleteRecursively()
+                        !backup.renameTo(target) -> {
+                            backup.copyRecursively(target, overwrite = true)
+                            backup.deleteRecursively()
+                        }
+                    }
+                }
         }
     }
 
@@ -389,7 +410,7 @@ object plugin_manager {
         val target = File(plugins_root, manifest.id)
         val config_text = File(target, CONFIG_FILE).takeIf { it.isFile }
             ?.let { runCatching { it.readText() }.getOrNull() }
-        val backup = File(plugins_root, "${manifest.id}.bak-upgrading")
+        val backup = File(plugins_root, "${manifest.id}$UPGRADING_SUFFIX")
         if (target.exists()) {
             if (backup.exists()) backup.deleteRecursively()
             if (!target.renameTo(backup)) {
@@ -426,6 +447,7 @@ object plugin_manager {
         if (!target.isDirectory) return false
         val ok = runCatching { target.deleteRecursively() }.getOrDefault(false)
         if (!ok) return false
+        plugin_settings_service.forget_plugin(id)
         synchronized(mutation_lock) {
             disabled_ids.remove(id)
             enabled_ids.remove(id)

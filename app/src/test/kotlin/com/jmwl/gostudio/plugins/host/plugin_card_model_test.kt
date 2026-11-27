@@ -56,6 +56,45 @@ class plugin_card_model_test {
     }
 
     @Test
+    fun `市场更新后的内置插件仍按内置处理不可卸载`() {
+        val model = plugin_card_model(
+            id = "com.example.builtin",
+            name = "内置插件",
+            version = "1.1.0",
+            author = "dev",
+            description = "",
+            source = plugin_install_source.MARKET,
+            enabled = true,
+            broken = null,
+            incompatible = false,
+            contributions = emptyMap(),
+            category = "builtin"
+        )
+
+        assertTrue(model.builtin)
+        assertEquals("市场", model.source_label)
+    }
+
+    @Test
+    fun `非内置来源且清单没有 builtin 分类时按普通插件处理`() {
+        val model = plugin_card_model(
+            id = "com.example.market",
+            name = "市场插件",
+            version = "1.0.0",
+            author = "dev",
+            description = "",
+            source = plugin_install_source.MARKET,
+            enabled = true,
+            broken = null,
+            incompatible = false,
+            contributions = emptyMap(),
+            category = ""
+        )
+
+        assertFalse(model.builtin)
+    }
+
+    @Test
     fun `贡献数量只保留非零键`() {
         val contributions = plugin_card_contributions(
             plugin_contribution_counts(

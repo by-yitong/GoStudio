@@ -20,28 +20,30 @@ object toolchain_installer {
     private val install_mutex = Mutex()
     private val apk_package_name_pattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
-    suspend fun install(def: toolchain_def, log: toolchain_log): Boolean = install_mutex.withLock {
-        val ok = guarded(log, def.id) { install_internal(def, log, mutableSetOf()) }
-        toolchain_environment.refresh()
-        ok
-    }
+    suspend fun install(def: toolchain_def, log: toolchain_log, refresh_environment: Boolean = true): Boolean =
+        install_mutex.withLock {
+            val ok = guarded(log, def.id) { install_internal(def, log, mutableSetOf()) }
+            if (refresh_environment) toolchain_environment.refresh()
+            ok
+        }
 
-    suspend fun uninstall(def: toolchain_def, log: toolchain_log): Boolean = install_mutex.withLock {
-        val uninstall = def.uninstall
-        val uninstall_recipe = def.uninstall_recipe
-        val ok = guarded(log, def.id) {
-            when {
-                uninstall != null -> uninstall.invoke(log)
-                uninstall_recipe != null -> uninstall_by_recipe(uninstall_recipe, log)
-                else -> {
-                    log.log("工具链 ${def.id} 未声明卸载方式")
-                    false
+    suspend fun uninstall(def: toolchain_def, log: toolchain_log, refresh_environment: Boolean = true): Boolean =
+        install_mutex.withLock {
+            val uninstall = def.uninstall
+            val uninstall_recipe = def.uninstall_recipe
+            val ok = guarded(log, def.id) {
+                when {
+                    uninstall != null -> uninstall.invoke(log)
+                    uninstall_recipe != null -> uninstall_by_recipe(uninstall_recipe, log)
+                    else -> {
+                        log.log("工具链 ${def.id} 未声明卸载方式")
+                        false
+                    }
                 }
             }
+            if (refresh_environment) toolchain_environment.refresh()
+            ok
         }
-        toolchain_environment.refresh()
-        ok
-    }
 
     private suspend fun guarded(log: toolchain_log, id: String, step: suspend () -> Boolean): Boolean = try {
         step()

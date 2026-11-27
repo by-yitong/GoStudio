@@ -37,6 +37,7 @@ dependencies {
     compileOnly(libs.kotlinx.coroutines.core)
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.google.truth:truth:1.4.5")
+    testImplementation(kotlin("reflect"))
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.runtime)
     testImplementation(libs.androidx.ui)

@@ -22,11 +22,14 @@ object builtin_editor_commands {
             command("toggle-markdown-preview", "Markdown 预览", "Visibility") { args ->
                 editor_action_dispatcher.run("builtin/toggle-markdown-preview", args)
             }
-            menu("editor.more", "build", project_kind = "go", visible = { !editor_build_state.building.value })
-            menu("editor.more", "test", project_kind = "go", visible = { !editor_build_state.building.value })
-            menu("editor.more", "tidy", project_kind = "go", visible = { !editor_build_state.building.value })
+            menu("editor.more", "build", visible = { editor_menu_task_visible() })
+            menu("editor.more", "test", visible = { editor_menu_task_visible() })
+            menu("editor.more", "tidy", visible = { editor_menu_task_visible() })
             menu("editor.more", "open-project-config")
             menu("editor.toolbar", "toggle-markdown-preview", file_extensions = listOf(".md", ".markdown"))
         }
     }
+
+    internal fun editor_menu_task_visible(): Boolean =
+        !editor_build_state.building.value && editor_project_state.go_project.value
 }

@@ -195,7 +195,8 @@ class guest_process_runner_test {
 
         assertThat(result.timed_out).isFalse()
         assertThat(result.truncated).isTrue()
-        assertThat(result.stdout.length).isAtMost(4 * 6 + 10)
+        assertThat(result.stdout.length).isAtMost(4 * 6 + output_truncated_notice.length + 4)
+        assertThat(result.stdout).endsWith(output_truncated_notice)
     }
 
     @Test
@@ -207,5 +208,17 @@ class guest_process_runner_test {
 
         assertThat(result.stdout).isEqualTo("hello")
         assertThat(result.truncated).isFalse()
+        assertThat(result.stdout).doesNotContain(output_truncated_notice)
+    }
+
+    @Test
+    fun `截断提示只出现在被截断的那一路输出`() = runBlocking {
+        val (runner, spec) = runner_with_command("printf err-line >&2; seq 1 10000", timeout_millis = 10_000)
+        runner.run_output_limit_chars = 4 * 6
+
+        val result = withTimeout(10_000) { runner.run(spec) }
+
+        assertThat(result.stdout).endsWith(output_truncated_notice)
+        assertThat(result.stderr).isEqualTo("err-line")
     }
 }

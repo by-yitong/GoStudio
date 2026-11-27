@@ -29,12 +29,13 @@ data class plugin_card_model(
     val enabled: Boolean,
     val broken: plugin_broken_record?,
     val incompatible: Boolean,
-    val contributions: Map<String, Int>
+    val contributions: Map<String, Int>,
+    val category: String = ""
 ) {
     val state: plugin_card_state
         get() = plugin_card_state_of(enabled, broken != null, incompatible)
 
-    val builtin: Boolean get() = source == plugin_install_source.BUILTIN
+    val builtin: Boolean get() = source == plugin_install_source.BUILTIN || category == "builtin"
 
     val source_label: String = when (source) {
         plugin_install_source.BUILTIN -> "内置"
@@ -89,7 +90,8 @@ object plugin_card_models {
             enabled = instance.enabled,
             broken = plugin_manager.broken_of(instance.id),
             incompatible = !instance.compatible || runtime_incompatible,
-            contributions = contributions_of(instance)
+            contributions = contributions_of(instance),
+            category = instance.manifest.category
         )
     }
 

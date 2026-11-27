@@ -232,8 +232,8 @@ class guest_process_runner(
             }
             return guest_command_result(
                 exit_code = exit_code,
-                stdout = stdout.toString().removeSuffix("\n"),
-                stderr = stderr.toString().removeSuffix("\n"),
+                stdout = output_text_of(stdout, stdout_truncated),
+                stderr = output_text_of(stderr, stderr_truncated),
                 timed_out = timed_out,
                 truncated = stdout_truncated || stderr_truncated
             )
@@ -285,6 +285,13 @@ class guest_process_runner(
 }
 
 internal const val exit_grace_millis = 1_000L
+internal const val output_truncated_notice = "[输出已截断]"
+
+internal fun output_text_of(builder: StringBuilder, truncated: Boolean): String {
+    val text = builder.toString().removeSuffix("\n")
+    if (!truncated) return text
+    return if (text.isEmpty()) output_truncated_notice else "$text\n$output_truncated_notice"
+}
 
 private fun append_within_limit(builder: StringBuilder, line: String, limit: Int): Boolean {
     if (builder.length >= limit) return false

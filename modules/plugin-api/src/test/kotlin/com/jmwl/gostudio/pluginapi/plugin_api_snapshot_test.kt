@@ -13,6 +13,9 @@ import java.lang.reflect.TypeVariable
 import java.lang.reflect.WildcardType
 import java.net.URLDecoder
 import java.util.jar.JarFile
+import kotlin.reflect.KFunction
+import kotlin.reflect.KParameter
+import kotlin.reflect.jvm.kotlinFunction
 
 class plugin_api_snapshot_test {
 
@@ -24,6 +27,43 @@ class plugin_api_snapshot_test {
         val expected = dump.readLines().filter { it.isNotBlank() }
         assertThat(actual).containsExactlyElementsIn(expected).inOrder()
     }
+
+    @Test
+    fun `快照能发现参数与返回值可空性的变化`() {
+        assertThat(probe_signature(strict_sample::class.java))
+            .isEqualTo("fun com.jmwl.gostudio.pluginapi.<sample>.probe(value: String): String")
+        assertThat(probe_signature(loose_sample::class.java))
+            .isEqualTo("fun com.jmwl.gostudio.pluginapi.<sample>.probe(value: String?): String?")
+    }
+
+    @Test
+    fun `快照能发现参数默认值的变化`() {
+        assertThat(probe_signature(strict_sample::class.java))
+            .isEqualTo("fun com.jmwl.gostudio.pluginapi.<sample>.probe(value: String): String")
+        assertThat(probe_signature(default_sample::class.java))
+            .isEqualTo("fun com.jmwl.gostudio.pluginapi.<sample>.probe(value: String =...): String")
+        assertThat(probe_signature(default_tail_sample::class.java))
+            .isEqualTo("fun com.jmwl.gostudio.pluginapi.<sample>.probe(value: String, extra: String =...): String")
+    }
+
+    private fun probe_signature(clazz: Class<*>): String =
+        type_lines(clazz).first { it.contains(".probe(") }.replace(".${clazz.simpleName}.", ".<sample>.")
+}
+
+interface strict_sample {
+    fun probe(value: String): String
+}
+
+interface loose_sample {
+    fun probe(value: String?): String?
+}
+
+interface default_sample {
+    fun probe(value: String = "x"): String
+}
+
+interface default_tail_sample {
+    fun probe(value: String, extra: String = "x"): String
 }
 
 private const val API_PACKAGE = "com.jmwl.gostudio.pluginapi"
@@ -133,8 +173,12 @@ private fun type_lines(clazz: Class<*>): List<String> {
 }
 
 private fun constructor_line(constructor: Constructor<*>, display: String): String {
+    val optional = kotlin_parameters_of(constructor)
     val params = constructor.genericParameterTypes
-        .mapIndexed { index, type -> "${constructor.parameters.getOrNull(index)?.name ?: "arg$index"}: ${type_name(type)}" }
+        .mapIndexed { index, type ->
+            val name = constructor.parameters.getOrNull(index)?.name ?: "arg$index"
+            "$name: ${type_name(type)}${suffix_of(optional.getOrNull(index))}"
+        }
         .joinToString(", ")
     return "constructor $display($params)"
 }
@@ -144,13 +188,43 @@ private fun member_line(method: Method, display: String): String {
     val suspend = params.isNotEmpty() && raw_type_name(params.last()) == "kotlin.coroutines.Continuation"
     val value_params = if (suspend) params.dropLast(1) else params.toList()
     val return_type = if (suspend) continuation_return_type(params.last()) else method.genericReturnType
+    val kotlin_return_nullable = kotlin_function_of(method)?.returnType?.isMarkedNullable == true
+    val return_suffix = if (kotlin_return_nullable) "?" else ""
     val property = property_of(method, value_params, return_type, suspend)
-    if (property != null) return "val $display.$property: ${type_name(return_type)}"
+    if (property != null) return "val $display.$property: ${type_name(return_type)}$return_suffix"
     val static_prefix = if (Modifier.isStatic(method.modifiers)) "static " else ""
     val suspend_prefix = if (suspend) "suspend " else ""
     val type_param_prefix = if (method.typeParameters.isEmpty()) "" else method.typeParameters.joinToString(", ", "<", ">") { it.name } + " "
-    val param_text = value_params.mapIndexed { index, type -> "${parameter_name(method, index)}: ${type_name(type)}" }.joinToString(", ")
-    return "${static_prefix}${suspend_prefix}fun $type_param_prefix$display.${method.name}($param_text): ${type_name(return_type)}"
+    val optional = kotlin_parameters_of(method)
+    val param_text = value_params
+        .mapIndexed { index, type -> "${parameter_name(method, index)}: ${type_name(type)}${suffix_of(optional.getOrNull(index))}" }
+        .joinToString(", ")
+    return "${static_prefix}${suspend_prefix}fun $type_param_prefix$display.${method.name}($param_text): ${type_name(return_type)}$return_suffix"
+}
+
+private fun kotlin_function_of(method: Method): KFunction<*>? = try {
+    method.kotlinFunction
+} catch (error: Throwable) {
+    null
+}
+
+private fun kotlin_parameters_of(method: Method): List<KParameter> =
+    kotlin_function_of(method)?.parameters?.filter { it.kind == KParameter.Kind.VALUE }.orEmpty()
+
+private fun kotlin_function_of(constructor: Constructor<*>): KFunction<*>? = try {
+    constructor.kotlinFunction
+} catch (error: Throwable) {
+    null
+}
+
+private fun kotlin_parameters_of(constructor: Constructor<*>): List<KParameter> =
+    kotlin_function_of(constructor)?.parameters?.filter { it.kind == KParameter.Kind.VALUE }.orEmpty()
+
+private fun suffix_of(parameter: KParameter?): String {
+    if (parameter == null) return ""
+    val nullable = if (parameter.type.isMarkedNullable) "?" else ""
+    val optional = if (parameter.isOptional) " =..." else ""
+    return nullable + optional
 }
 
 private fun property_of(method: Method, value_params: List<Type>, return_type: Type, suspend: Boolean): String? {

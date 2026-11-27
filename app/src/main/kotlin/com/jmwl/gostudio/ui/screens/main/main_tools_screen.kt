@@ -25,6 +25,7 @@ import com.jmwl.gostudio.pluginruntime.command_def
 import com.jmwl.gostudio.pluginruntime.menu_context
 import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.plugins.host.normalized_version
 import com.jmwl.gostudio.plugins.host.plugin_host
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,12 +50,13 @@ fun main_tools_screen(
     val commands by registry.commands.collectAsState()
     val plugin_commands = remember(commands) { registry.menu("tools.page", menu_context()) }
     val states by toolchain_status_store.states.collectAsState()
+    val probed by toolchain_status_store.probed.collectAsState()
     val state_of = remember(states) { states.associateBy { it.id } }
     var confirm_uninstall by remember { mutableStateOf<toolchain_def?>(null) }
 
     LaunchedEffect(Unit) { toolchain_status_store.refresh() }
 
-    val toolchains_probing = toolchains.isNotEmpty() && states.isEmpty()
+    val toolchains_probing = toolchain_cards_probing(toolchains.isNotEmpty(), probed)
     val core = toolchains.filter { it.category == "core" }
     val language_servers = toolchains.filter { it.category == "languageServer" }
     val development = toolchains.filter { it.category != "core" && it.category != "languageServer" }
@@ -202,8 +204,8 @@ fun main_tools_screen(
 }
 
 private fun toolchain_has_update(def: toolchain_def, state: toolchain_state?): Boolean {
-    val declared = def.version?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: return false
-    val installed = state?.installed_version?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: return false
+    val declared = normalized_version(def.version) ?: return false
+    val installed = normalized_version(state?.installed_version) ?: return false
     return installed != declared
 }
 
@@ -510,3 +512,5 @@ private fun main_tools_group_title(title: String) {
         modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
     )
 }
+
+internal fun toolchain_cards_probing(has_toolchains: Boolean, probed: Boolean): Boolean = has_toolchains && !probed

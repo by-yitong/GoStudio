@@ -242,6 +242,47 @@ class plugin_manager_v2_test {
     }
 
     @Test
+    fun `升级中断留下的 bak-upgrading 目录在 init 时恢复成插件目录`() {
+        val root = tmp.newFolder("init-restore")
+        val dir = File(root, "home/gostudio/plugins")
+        dir.mkdirs()
+        val backup = File(dir, "$fixture_id.bak-upgrading")
+        backup.mkdirs()
+        File(backup, "manifest.json").writeText(fixture_manifest())
+        File(backup, "code.jar").writeBytes(dex_jar_bytes())
+        val context = object : ContextWrapper(null) {
+            override fun getFilesDir(): File = root
+        }
+
+        plugin_manager.init(context)
+
+        assertThat(backup.exists()).isFalse()
+        assertThat(File(dir, fixture_id).isDirectory).isTrue()
+        assertThat(plugin_manager.all().map { it.id }).contains(fixture_id)
+    }
+
+    @Test
+    fun `正式目录与 bak-upgrading 同时存在时 init 删除残留备份`() {
+        val root = tmp.newFolder("init-drop-backup")
+        val dir = File(root, "home/gostudio/plugins")
+        dir.mkdirs()
+        val installed = File(dir, fixture_id)
+        installed.mkdirs()
+        File(installed, "manifest.json").writeText(fixture_manifest(version = "2.0.0"))
+        val backup = File(dir, "$fixture_id.bak-upgrading")
+        backup.mkdirs()
+        File(backup, "manifest.json").writeText(fixture_manifest(version = "1.0.0"))
+        val context = object : ContextWrapper(null) {
+            override fun getFilesDir(): File = root
+        }
+
+        plugin_manager.init(context)
+
+        assertThat(backup.exists()).isFalse()
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("2.0.0")
+    }
+
+    @Test
     fun `安装代码插件后 code jar 为只读`() {
         val result = plugin_manager.install(ContextWrapper(null), ByteArrayInputStream(plugin_zip(fixture_manifest())))
         assertThat(result.isSuccess).isTrue()
@@ -398,6 +439,34 @@ class plugin_manager_v2_test {
         await_until { !data_file.exists() }
         await_until { plugin_host.runtime.states.value.isEmpty() }
         assertThat(plugin_manager.all()).isEmpty()
+    }
+
+    @Test
+    fun `卸载后重装同 id 插件的设置读回默认值而不是卸载前的旧值`() {
+        install_plugin()
+        plugin_manager.discover()
+        val configs = listOf(
+            com.jmwl.gostudio.pluginruntime.configuration_def(
+                fixture_id, "label", "标签", "", "string", "默认", emptyList(), "plugin"
+            )
+        )
+        val data_dir_of_plugin = File(data_dir, fixture_id)
+        val settings_file = File(data_dir_of_plugin, "settings.json")
+        val before = com.jmwl.gostudio.plugins.host.plugin_settings_service
+            .of_plugin(fixture_id, data_dir_of_plugin) { configs }
+        before.set("label", "卸载前的旧值")
+        assertThat(before.get("label")).isEqualTo("卸载前的旧值")
+        assertThat(settings_file.isFile).isTrue()
+
+        assertThat(plugin_manager.uninstall(fixture_id)).isTrue()
+        await_until { !settings_file.exists() }
+
+        install_plugin()
+        plugin_manager.discover()
+        val reinstalled = com.jmwl.gostudio.plugins.host.plugin_settings_service
+            .of_plugin(fixture_id, data_dir_of_plugin) { configs }
+        assertThat(reinstalled).isNotSameInstanceAs(before)
+        assertThat(reinstalled.get("label")).isEqualTo("默认")
     }
 
     @Test

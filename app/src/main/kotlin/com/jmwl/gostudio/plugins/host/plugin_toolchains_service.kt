@@ -57,6 +57,11 @@ internal object plugin_toolchains_state {
     suspend fun ensure_installed(id: String): Boolean {
         val def = toolchain_contributions.all().firstOrNull { it.id == id } ?: return false
         if (is_installed(def)) return true
+        if (toolchain_key(def) in toolchain_status_store.installing_keys()) {
+            val ready = toolchain_status_store.await_ready(def.id)
+            refresh()
+            return ready && is_installed(def)
+        }
         val activity = foreground_activity_tracker.current_activity()
         val live = activity?.takeIf { !it.isFinishing && !it.isDestroyed }
         if (live != null && !plugin_dialog_overlay.show_exclusive_overlay(live, false) { on_done ->
@@ -65,6 +70,7 @@ internal object plugin_toolchains_state {
         ) {
             return false
         }
+        if (is_installed(def)) return true
         val ok = plugin_dialog_overlay.install_progress(activity, "安装 ${def.name}") { on_log, on_progress ->
             toolchain_status_store.install(def.id, on_log, on_progress)
         }

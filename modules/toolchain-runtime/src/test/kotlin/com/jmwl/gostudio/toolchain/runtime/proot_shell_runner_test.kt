@@ -3,6 +3,10 @@ package com.jmwl.gostudio.toolchain.runtime
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
@@ -57,6 +61,30 @@ class proot_shell_runner_test {
 
         assertThat(ok).isFalse()
         assertThat(stop_calls).isEqualTo(1)
+    }
+
+    @Test
+    fun `取消路径恰好停止一次会话`() = runBlocking {
+        val marker = Files.createTempFile("proot-cancel", ".marker").toFile()
+        marker.delete()
+        val stop_calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val runner = proot_shell_runner(
+            paths = paths_with_fake_proot("#!/bin/sh\ntouch '${marker.absolutePath}'\nsleep 30\n"),
+            path = "/usr/bin",
+            stop_session = { process, session_id ->
+                stop_calls.incrementAndGet()
+                stop_guest_session(process, session_id, null)
+            }
+        )
+        val job = launch(Dispatchers.IO) {
+            runner.execute(command = "sleep", on_log = {})
+        }
+        withTimeout(5_000) {
+            while (!marker.exists()) delay(10)
+        }
+        job.cancelAndJoin()
+
+        assertThat(stop_calls.get()).isEqualTo(1)
     }
 
     @Test

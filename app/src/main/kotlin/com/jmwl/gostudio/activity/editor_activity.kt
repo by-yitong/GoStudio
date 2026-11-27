@@ -255,6 +255,7 @@ class editor_activity : ComponentActivity() {
             kind = editor_menu_project_kind
         )
         editor_project_holder.current = project_handle
+        com.jmwl.gostudio.plugins.host.editor_project_state.update(this, project_dir)
         if (!isChangingConfigurations) {
             editor_plugin_events.project_opened(project_handle)
         }

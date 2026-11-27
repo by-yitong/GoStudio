@@ -311,6 +311,80 @@ class toolchain_archive_extractor_test {
     }
 
     @Test
+    fun `软链条目先于目录条目出现时自动建父目录`() {
+        val archive = tmp.root.resolve("link-first.tar.gz")
+        TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(archive))).use { tar ->
+            val link = TarArchiveEntry("top/bin/nodejs", TarArchiveEntry.LF_SYMLINK)
+            link.linkName = "node"
+            tar.putArchiveEntry(link)
+            tar.closeArchiveEntry()
+            val real = TarArchiveEntry("top/bin/node")
+            real.mode = mode_exec
+            val bytes = "go".toByteArray()
+            real.size = bytes.size.toLong()
+            tar.putArchiveEntry(real)
+            tar.write(bytes)
+            tar.closeArchiveEntry()
+            tar.finish()
+        }
+        val target = new_target("link-first")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        val link = File(target, "bin/nodejs")
+        assertThat(java.nio.file.Files.isSymbolicLink(link.toPath())).isTrue()
+        assertThat(java.nio.file.Files.readSymbolicLink(link.toPath()).toString()).isEqualTo("node")
+        assertThat(File(target, "bin/node").readText()).isEqualTo("go")
+    }
+
+    @Test
+    fun `未压缩的 tar 文件也能解出`() {
+        val archive = tmp.root.resolve("plain.tar")
+        TarArchiveOutputStream(FileOutputStream(archive)).use { tar ->
+            val entry = TarArchiveEntry("top/x.txt")
+            entry.mode = mode_plain
+            val bytes = "x".toByteArray()
+            entry.size = bytes.size.toLong()
+            tar.putArchiveEntry(entry)
+            tar.write(bytes)
+            tar.closeArchiveEntry()
+            tar.finish()
+        }
+        val target = new_target("plain-tar")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        assertThat(File(target, "x.txt").readText()).isEqualTo("x")
+    }
+
+    @Test
+    fun `tar 硬链接条目复制出与目标相同的内容`() {
+        val archive = tmp.root.resolve("hardlink.tar.gz")
+        TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(archive))).use { tar ->
+            val real = TarArchiveEntry("top/bin/node")
+            real.mode = mode_exec
+            val bytes = "go".toByteArray()
+            real.size = bytes.size.toLong()
+            tar.putArchiveEntry(real)
+            tar.write(bytes)
+            tar.closeArchiveEntry()
+            val link = TarArchiveEntry("top/bin/nodejs", TarArchiveEntry.LF_LINK)
+            link.linkName = "top/bin/node"
+            link.size = 0
+            tar.putArchiveEntry(link)
+            tar.closeArchiveEntry()
+            tar.finish()
+        }
+        val target = new_target("hardlink")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        assertThat(File(target, "bin/node").readText()).isEqualTo("go")
+        assertThat(File(target, "bin/nodejs").isFile).isTrue()
+        assertThat(File(target, "bin/nodejs").readText()).isEqualTo("go")
+    }
+
+    @Test
     fun `删除目录时不跟随目录软链`() {
         val outside = tmp.newFolder("outside")
         val victim = File(outside, "precious.txt").apply { writeText("keep") }

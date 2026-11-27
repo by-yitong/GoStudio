@@ -33,8 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun plugin_page_screen(token: String, on_close: () -> Unit) {
-    val request = remember(token) {
+fun plugin_page_screen(token: String, on_close: () -> Unit) {    val request = remember(token) {
         plugin_view_transfers.peek(token)
     } as? plugin_view_request
     if (request == null) {
@@ -49,7 +48,9 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {
     val closed = remember { AtomicBoolean(false) }
     DisposableEffect(token) {
         onDispose {
-            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            val finishing = activity?.isFinishing == true
+            val changing = activity?.isChangingConfigurations == true
+            if (activity == null || plugin_page_should_complete_on_dispose(finishing, changing)) {
                 plugin_view_transfers.complete_result(token, null)
             }
         }
@@ -108,3 +109,6 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {
         }
     }
 }
+
+internal fun plugin_page_should_complete_on_dispose(is_finishing: Boolean, is_changing_configurations: Boolean): Boolean =
+    is_finishing || !is_changing_configurations

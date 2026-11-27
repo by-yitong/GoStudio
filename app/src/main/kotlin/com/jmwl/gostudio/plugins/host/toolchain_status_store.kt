@@ -25,6 +25,9 @@ data class toolchain_state(
     val installed_version: String?
 )
 
+internal fun normalized_version(value: String?): String? =
+    value?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+
 object toolchain_status_store {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -36,12 +39,15 @@ object toolchain_status_store {
     private val _states = MutableStateFlow(compute_states(emptyMap()))
     val states: StateFlow<List<toolchain_state>> = _states
 
+    private val _probed = MutableStateFlow(false)
+    val probed: StateFlow<Boolean> = _probed
+
     internal var probe_version: (suspend (toolchain_def) -> String?)? = null
     internal var run_install: suspend (toolchain_def, toolchain_log) -> Boolean = { def, log ->
-        toolchain_installer.install(def, log)
+        toolchain_installer.install(def, log, refresh_environment = false)
     }
     internal var run_uninstall: suspend (toolchain_def, toolchain_log) -> Boolean = { def, log ->
-        toolchain_installer.uninstall(def, log)
+        toolchain_installer.uninstall(def, log, refresh_environment = false)
     }
 
     fun refresh() {
@@ -67,7 +73,19 @@ object toolchain_status_store {
     internal fun installing_keys(): Set<String> = operating.toSet()
 
     internal fun publish_cached() {
+        _probed.value = true
         publish()
+    }
+
+    internal fun reset_probed() {
+        _probed.value = false
+    }
+
+    internal fun reset_for_tests() {
+        last_versions = emptyMap()
+        operating.clear()
+        _probed.value = false
+        _states.value = compute_states(emptyMap())
     }
 
     internal suspend fun refresh_once() = refresh_mutex.withLock {
@@ -79,16 +97,27 @@ object toolchain_status_store {
             }
             last_versions = versions
             plugin_toolchains_state.accept_installed(versions)
+            _probed.value = true
             publish()
         }
     }
+
+    internal suspend fun await_ready(id: String): Boolean {
+        val def = def_of(id) ?: return false
+        return lock_of(toolchain_key(def)).withLock {
+            installed_version_of(def) != null
+        }
+    }
+
+    private fun installed_version_of(def: toolchain_def): String? =
+        last_versions[toolchain_key(def)] ?: toolchain_contributions.installed_version_of(def)
 
     private suspend fun probe_of(def: toolchain_def): String? =
         probe_version?.invoke(def) ?: toolchain_detector.installed_version(def)
 
     private fun installed_and_same_version(def: toolchain_def): Boolean {
-        val installed = toolchain_contributions.installed_version_of(def) ?: return false
-        return def.version == null || def.version == installed
+        val installed = installed_version_of(def) ?: return false
+        return def.version == null || normalized_version(def.version) == normalized_version(installed)
     }
 
     private suspend fun operate(def: toolchain_def, operation: suspend () -> Boolean): Boolean {
@@ -115,6 +144,7 @@ object toolchain_status_store {
 
     private fun publish() {
         _states.update { compute_states(last_versions) }
+        plugin_toolchains_state.refresh()
     }
 
     private fun compute_states(versions: Map<String, String>): List<toolchain_state> {

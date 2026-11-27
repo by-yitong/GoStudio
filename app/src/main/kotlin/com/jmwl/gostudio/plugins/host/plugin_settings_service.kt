@@ -145,6 +145,13 @@ class plugin_settings_service private constructor(
                 plugin_settings_service(plugin_id, file, project_scoped, defs_of)
             }
         }
+
+        internal fun forget_plugin(plugin_id: String) {
+            val prefix = "$plugin_id\u0000"
+            for (key in shared_instances.keys.toList()) {
+                if (key.startsWith(prefix)) shared_instances.remove(key)
+            }
+        }
     }
 }
 

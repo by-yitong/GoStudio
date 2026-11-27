@@ -149,6 +149,57 @@ class plugin_settings_service_test {
     }
 
     @Test
+    fun `写入失败时内存值回滚且抛异常`() {
+        val service = service()
+        assertThat(service.get("appName")).isEqualTo("demo")
+        settings_file().mkdirs()
+
+        assertThrows(IllegalStateException::class.java) { service.set("appName", "写不进去") }
+
+        assertThat(service.get("appName")).isEqualTo("demo")
+    }
+
+    @Test
+    fun `写入失败时旧值回滚成原来的值`() {
+        settings_file().writeText("""{"appName":"旧值"}""")
+        val service = service()
+        assertThat(service.get("appName")).isEqualTo("旧值")
+        settings_file().delete()
+        settings_file().mkdirs()
+
+        assertThrows(IllegalStateException::class.java) { service.set("appName", "新值") }
+
+        assertThat(service.get("appName")).isEqualTo("旧值")
+    }
+
+    @Test
+    fun `插件卸载后忘记共享实例，重装读回默认值`() {
+        val first = service()
+        first.set("appName", "卸载前的值")
+        assertThat(service()).isSameInstanceAs(first)
+
+        plugin_settings_service.forget_plugin("p")
+
+        val reinstalled = service()
+        assertThat(reinstalled).isNotSameInstanceAs(first)
+        assertThat(reinstalled.get("appName")).isEqualTo("demo")
+    }
+
+    @Test
+    fun `忘记共享实例只影响对应插件`() {
+        val mine = service()
+        val other = plugin_settings_service.of_plugin("other", tmp.root) { defs }
+        mine.set("appName", "我的值")
+        other.set("appName", "别人的值")
+
+        plugin_settings_service.forget_plugin("p")
+
+        assertThat(service()).isNotSameInstanceAs(mine)
+        assertThat(plugin_settings_service.of_plugin("other", tmp.root) { defs }).isSameInstanceAs(other)
+        assertThat(other.get("appName")).isEqualTo("别人的值")
+    }
+
+    @Test
     fun `同插件同目录拿到共享实例且写入内存立即可见`() {
         val first = service()
         val second = service()

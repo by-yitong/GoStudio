@@ -1012,25 +1012,46 @@ class plugin_runtime_test {
     }
 
     @Test
-    fun `激活期间调用方取消后已开始的 onLoad 会被补 onUnload`() {
-        runtime_test { harness ->
-            harness.runtime.sync(listOf(cancelling_source()))
-
-            coroutineScope {
-                val job = launch {
-                    try {
-                        harness.runtime.activate(CANCELLING_ID)
-                    } catch (error: Throwable) {
+    fun `调用方取消时补调的 onUnload 不会因插件线程池提前关闭被跳过`() {
+        val scope_dispatcher = Executors.newSingleThreadExecutor { task -> Thread(task, "runtime-scope-blocked") }
+            .asCoroutineDispatcher()
+        val blocker_started = java.util.concurrent.CountDownLatch(1)
+        val release_blocker = java.util.concurrent.CountDownLatch(1)
+        scope_dispatcher.executor.execute {
+            blocker_started.countDown()
+            release_blocker.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        assertThat(blocker_started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+        val test_harness = harness(CoroutineScope(scope_dispatcher))
+        try {
+            runBlocking {
+                try {
+                    test_harness.runtime.sync(listOf(cancelling_source()))
+                    coroutineScope {
+                        val job = launch {
+                            try {
+                                test_harness.runtime.activate(CANCELLING_ID)
+                            } catch (error: Throwable) {
+                            }
+                        }
+                        await_until { test_harness.factory.logs.contains("i:onLoad:start") }
+                        job.cancel()
+                        job.join()
                     }
-                }
-                await_until { harness.factory.logs.contains("i:onLoad:start") }
-                job.cancel()
-                job.join()
-            }
+                    assertThat(test_harness.factory.logs).doesNotContain("i:onUnload")
 
-            await_until { harness.factory.logs.contains("i:onUnload") }
-            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
-            assertThat(harness.sink.broken).isEmpty()
+                    release_blocker.countDown()
+
+                    await_until { test_harness.factory.logs.contains("i:onUnload") }
+                    assertThat(test_harness.runtime.states.value.single().status).isEqualTo(plugin_status.READY)
+                    assertThat(test_harness.sink.broken).isEmpty()
+                } finally {
+                    release_blocker.countDown()
+                    unload_all(test_harness.runtime)
+                }
+            }
+        } finally {
+            scope_dispatcher.close()
         }
     }
 
