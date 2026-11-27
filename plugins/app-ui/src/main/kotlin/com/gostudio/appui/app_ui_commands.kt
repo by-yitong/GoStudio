@@ -1,0 +1,320 @@
+package com.gostudio.appui
+
+import com.gostudio.appui.designer.designer_input
+import com.gostudio.appui.designer.designer_result
+import com.gostudio.appui.runtime.apk_packer
+import com.gostudio.appui.runtime.so_build_support
+import com.jmwl.gostudio.pluginapi.CommandArgs
+import com.jmwl.gostudio.pluginapi.PluginContext
+import com.jmwl.gostudio.pluginapi.ProcessHandle
+import com.jmwl.gostudio.pluginapi.ProcessSpec
+import com.jmwl.gostudio.pluginapi.ProjectHandle
+import com.jmwl.gostudio.pluginapi.TaskSpec
+import com.jmwl.gostudio.pluginapi.Ui
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class app_ui_commands(private val services: PluginContext) {
+
+    private val busy = AtomicBoolean(false)
+
+    private fun project_of(args: CommandArgs): ProjectHandle? {
+        val project = args.project ?: services.workspace.currentProject
+        if (project == null) services.ui.toast("没有打开的项目")
+        return project
+    }
+
+    suspend fun upgrade_sdk(project: ProjectHandle) = withContext(Dispatchers.IO) {
+        sdk_upgrade.upgrade_if_needed(project.root, File(services.plugin.assetsDir, "template/gostudio"))
+    }
+
+    suspend fun run(args: CommandArgs) {
+        val project = project_of(args) ?: return
+        if (!enter_busy()) return
+        try {
+            upgrade_sdk(project)
+            val settings = read_app_project_settings(services.workspace, project)
+            val bin_dir = File(project.root, "bin").apply { mkdirs() }
+            val output = File(bin_dir, project.name).absolutePath
+            val ok = run_build_task(
+                title = "运行 ${project.name}",
+                project = project,
+                command = go_build_command(settings) + " -o " + shell_quote(output) + " " + shell_quote(settings.run_entry),
+                working_dir = project.root.absolutePath,
+                env = mapOf("GOOS" to settings.goos, "GOARCH" to settings.goarch)
+            )
+            if (ok) {
+                services.ui.openScreen("runtime", input = project.root.absolutePath)
+            } else {
+                services.ui.toast("构建失败")
+            }
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    suspend fun build(args: CommandArgs) {
+        val project = project_of(args) ?: return
+        if (!enter_busy()) return
+        try {
+            upgrade_sdk(project)
+            val settings = read_app_project_settings(services.workspace, project)
+            val bin_dir = File(project.root, "bin").apply { mkdirs() }
+            val output = File(bin_dir, project.name).absolutePath
+            val ok = run_build_task(
+                title = "构建 ${project.name}",
+                project = project,
+                command = go_build_command(settings) + " -o " + shell_quote(output) + " " + shell_quote(settings.run_entry),
+                working_dir = project.root.absolutePath,
+                env = mapOf("GOOS" to settings.goos, "GOARCH" to settings.goarch)
+            )
+            services.ui.toast(if (ok) "构建完成" else "构建失败")
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    suspend fun pack(args: CommandArgs) {
+        val project = project_of(args) ?: return
+        if (!enter_busy()) return
+        try {
+            if (!File(project.root, "layout.xml").isFile) {
+                services.ui.toast("不是 App 界面项目（缺少 layout.xml）")
+                return
+            }
+            upgrade_sdk(project)
+            val settings = read_app_project_settings(services.workspace, project)
+
+            if (!services.toolchains.ensureInstalled(so_build_support.SYSROOT_TOOLCHAIN_ID)) {
+                services.ui.toast("NDK sysroot 安装失败,打包终止")
+                return
+            }
+            if (!services.toolchains.ensureInstalled(so_build_support.ZIG_TOOLCHAIN_ID)) {
+                services.ui.toast("zig 安装失败,打包终止")
+                return
+            }
+            val zig_cache = File(services.plugin.dataDir, so_build_support.ZIG_CACHE_HOST_DIR_NAME)
+            runCatching { zig_cache.mkdirs() }
+            val zig_cache_guest = services.processes.guestPath(zig_cache.absolutePath)
+                ?: "/home/gostudio/plugin-data/${services.plugin.id}/.cache/zig"
+
+            val bin_dir = File(project.root, "bin").apply { mkdirs() }
+            val binary = File(bin_dir, so_build_support.SO_OUTPUT_NAME)
+            val so_command = go_build_command(
+                settings.copy(build_tags = so_build_support.append_build_tag(settings.build_tags, "so"))
+            ) + " -buildmode=c-shared -o " + shell_quote(binary.absolutePath) + " " + shell_quote(settings.run_entry)
+            val ok = run_build_task(
+                title = "打包 APK",
+                project = project,
+                command = so_command,
+                working_dir = project.root.absolutePath,
+                env = mapOf("GOOS" to "android", "GOARCH" to "arm64") + so_build_support.cgo_build_environment(
+                    sysroot_guest_dir = so_build_support.SYSROOT_GUEST_DIR,
+                    zig_cache_guest_dir = zig_cache_guest
+                )
+            )
+            if (!ok) {
+                services.ui.toast("构建失败,打包终止")
+                return
+            }
+
+            val package_name = settings.package_name.ifBlank { "com.gs.${project.name}" }
+            val effective_package = if (valid_android_package_name(package_name)) package_name else "com.gs.${project.name}"
+            val output_apk = File(bin_dir, project.name + ".apk")
+            val packed = withContext(Dispatchers.IO) {
+                apk_packer.pack(
+                    work_dir = File(services.plugin.dataDir, "cache/apkpack"),
+                    assets_dir = services.plugin.assetsDir,
+                    layout_file = File(project.root, "layout.xml"),
+                    binary_file = binary,
+                    output_apk = output_apk,
+                    app_name = settings.app_name.ifBlank { project.name },
+                    package_name = effective_package,
+                    version_name = settings.version_name,
+                    version_code = settings.version_code,
+                    icon_file = File(project.root, settings.icon_path).takeIf { it.isFile },
+                    image_dir = File(project.root, "images"),
+                    float_dir = File(project.root, "floats"),
+                    audio_dir = File(project.root, "audio")
+                )
+            }
+            packed.fold(
+                onSuccess = { file ->
+                    services.ui.toast("打包完成: ${file.name} (${size_mb(file)}MB)")
+                    when (services.ui.choose(
+                        "打包完成",
+                        listOf(
+                            Ui.Choice("install", "安装"),
+                            Ui.Choice("export", "导出到下载"),
+                            Ui.Choice("share", "分享")
+                        )
+                    )?.id) {
+                        "install" -> install_apk(file)
+                        "export" -> export_apk(file, project.name, settings.version_name)
+                        "share" -> share_apk(file)
+                    }
+                },
+                onFailure = { e ->
+                    services.output.channel("pack").error("打包失败: ${e.message}")
+                    services.ui.toast("打包失败")
+                }
+            )
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    suspend fun design(args: CommandArgs) {
+        val project = project_of(args) ?: return
+        val layout = args.file?.takeIf { it.endsWith(".xml") }
+            ?: File(project.root, "layout.xml").absolutePath
+        val result = services.ui.openScreen("designer", input = designer_input(layout)) as? designer_result
+            ?: return
+        val event_type = result.event_type ?: return
+        val component_id = result.component_id ?: return
+        val template = component_event_templates(component_id, result.component_tag.orEmpty())
+            .firstOrNull { it.id == event_type }
+        if (template == null) {
+            services.ui.toast("该组件暂不支持此事件")
+            return
+        }
+        val settings = read_app_project_settings(services.workspace, project)
+        val inserted = withContext(Dispatchers.IO) {
+            val entry = entry_file_of(project.root, settings)
+            if (!entry.isFile) return@withContext null
+            val text = entry.readText()
+            if (find_component_event_line(text, component_id, event_type) != null) {
+                null
+            } else {
+                val insertion = insert_event_snippet(text, template.code)
+                entry.writeText(insertion.content)
+                entry.absolutePath
+            }
+        }
+        val entry_path = inserted ?: entry_file_of(project.root, settings).absolutePath
+        services.ui.openFile(entry_path, symbol = component_id)
+        services.ui.toast(if (inserted != null) "已生成并跳转事件" else "已跳转事件")
+    }
+
+    suspend fun generate_bindings(args: CommandArgs) {
+        val project = project_of(args) ?: return
+        val xml_path = args.file?.takeIf { it.endsWith(".xml") } ?: run {
+            services.ui.toast("请先打开要生成控件声明的 xml 布局")
+            return
+        }
+        withContext(Dispatchers.IO) {
+            val xml_file = File(xml_path)
+            val generation = generate_widget_bindings(xml_file.readText(), xml_file.name)
+                .getOrElse { e ->
+                    services.ui.toast("生成失败：${e.message.orEmpty()}")
+                    return@withContext
+                }
+            val ui_file = File(project.root, generation.source.file_name)
+            ui_file.writeText(generation.content)
+
+            val settings = read_app_project_settings(services.workspace, project)
+            val entry = entry_file_of(project.root, settings)
+            var bind_status = bind_call_status.ANCHOR_MISSING
+            if (entry.isFile) {
+                val insertion = insert_bind_call(entry.readText(), generation.source.bind_func)
+                if (insertion.status == bind_call_status.INSERTED) {
+                    entry.writeText(insertion.content)
+                }
+                bind_status = insertion.status
+            }
+            val message = buildString {
+                append("已生成 ${ui_file.name}（${generation.bindings.size} 个控件）")
+                when (bind_status) {
+                    bind_call_status.INSERTED -> append("，已插入 ${generation.source.bind_func}(app)")
+                    bind_call_status.ALREADY_PRESENT -> {}
+                    bind_call_status.ANCHOR_MISSING -> append("；请手动调用 ${generation.source.bind_func}(app)")
+                }
+            }
+            services.ui.toast(message)
+        }
+    }
+
+    private suspend fun run_build_task(
+        title: String,
+        project: ProjectHandle,
+        command: String,
+        working_dir: String,
+        env: Map<String, String>
+    ): Boolean {
+        val process_ref = AtomicReference<ProcessHandle?>(null)
+        val task = services.tasks.start(
+            TaskSpec(title, project, stop = { process_ref.get()?.stop() })
+        )
+        return try {
+            val handle = services.processes.start(
+                ProcessSpec(command = command, workingDir = working_dir, env = env)
+            )
+            process_ref.set(handle)
+            coroutineScope {
+                val stdout_job = launch { for (line in handle.stdout) task.log(line) }
+                val stderr_job = launch { for (line in handle.stderr) task.error(line) }
+                val code = handle.awaitExit()
+                stdout_job.join()
+                stderr_job.join()
+                task.finish(code == 0)
+                code == 0
+            }
+        } catch (e: CancellationException) {
+            process_ref.get()?.stop()
+            throw e
+        } catch (e: Exception) {
+            task.error("错误: ${e.message}")
+            task.finish(false)
+            false
+        }
+    }
+
+    private suspend fun install_apk(apk_file: File) {
+        val install_copy = withContext(Dispatchers.IO) {
+            val dir = File(services.plugin.dataDir, "cache/install").apply { mkdirs() }
+            val target = File(dir, apk_file.name)
+            apk_file.copyTo(target, overwrite = true)
+            target
+        }
+        if (services.ui.installApk(install_copy)) {
+            services.ui.toast("正在安装…")
+        } else {
+            services.ui.toast("未授予安装权限,APK 在 ${apk_file.name}")
+        }
+    }
+
+    private suspend fun export_apk(apk_file: File, project_name: String, version_name: String) {
+        val display_version = version_name.trim().ifBlank { "1.0" }.removePrefix("v")
+        val export_copy = withContext(Dispatchers.IO) {
+            val dir = File(services.plugin.dataDir, "cache/export").apply { mkdirs() }
+            val target = File(dir, "$project_name-v$display_version.apk")
+            apk_file.copyTo(target, overwrite = true)
+            target
+        }
+        if (services.ui.saveToDownloads(export_copy)) {
+            services.ui.toast("已导出 ${export_copy.name}")
+        } else {
+            services.ui.toast("导出失败,APK 在 bin/${apk_file.name}")
+        }
+    }
+
+    private fun share_apk(apk_file: File) {
+        val share_copy = File(File(services.plugin.dataDir, "cache/export").apply { mkdirs() }, apk_file.name)
+        runCatching { apk_file.copyTo(share_copy, overwrite = true) }
+        services.ui.share(share_copy, "application/vnd.android.package-archive")
+    }
+
+    private fun enter_busy(): Boolean {
+        if (busy.compareAndSet(false, true)) return true
+        services.ui.toast("任务正在运行中")
+        return false
+    }
+
+    private fun size_mb(file: File): String = "%.1f".format(file.length() / 1024.0 / 1024.0)
+}

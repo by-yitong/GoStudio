@@ -1,0 +1,52 @@
+package com.gostudio.appui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+
+val local_appui_icons = compositionLocalOf<(String) -> ImageVector?> { { null } }
+
+@Composable
+internal fun appui_icon(name: String): ImageVector? = local_appui_icons.current(name)
+
+internal class designer_colors(
+    val editor_bg: Color,
+    val editor_text: Color,
+    val editor_hint: Color,
+    val editor_icon: Color,
+    val editor_toolbar_icon: Color,
+    val editor_button_bg: Color,
+    val editor_divider: Color,
+    val dialog_bg: Color,
+    val dialog_text: Color,
+    val dialog_hint: Color,
+    val dialog_icon: Color,
+    val dialog_card_bg: Color,
+    val dialog_input_bg: Color,
+    val dialog_input_border: Color,
+    val danger: Color
+)
+
+@Composable
+internal fun designer_colors(): designer_colors {
+    val scheme = MaterialTheme.colorScheme
+    return designer_colors(
+        editor_bg = scheme.background,
+        editor_text = scheme.onBackground,
+        editor_hint = scheme.onSurfaceVariant,
+        editor_icon = scheme.primary,
+        editor_toolbar_icon = scheme.onSurfaceVariant,
+        editor_button_bg = scheme.surfaceVariant,
+        editor_divider = scheme.outlineVariant,
+        dialog_bg = scheme.surfaceContainerHigh,
+        dialog_text = scheme.onSurface,
+        dialog_hint = scheme.onSurfaceVariant,
+        dialog_icon = scheme.primary,
+        dialog_card_bg = scheme.surfaceContainer,
+        dialog_input_bg = scheme.surfaceContainerHighest,
+        dialog_input_border = scheme.outlineVariant,
+        danger = scheme.error
+    )
+}
