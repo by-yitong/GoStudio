@@ -380,11 +380,17 @@
 4. 在本机跑通模板的 `./gradlew buildPlugin`,确认 zip 结构正确(`manifest.json`、`code.jar`、`plugin-assets/`)。
 5. `libs/plugin-api.jar` 不入库(`.gitignore`);`AGENTS.md` 里写明构建步骤。
 
+6. 依赖打包规则(主 agent 定;替代上一轮的「实现依赖一律禁止」):插件可以正常使用第三方库——`implementation` 声明的依赖及其传递依赖随插件打包。做法:把 `releaseRuntimeClasspath` 里每个依赖的 `.class` 解出来(`.jar` 直接用;`.aar` 先解出其中的 `classes.jar`),和本模块的 class 一起喂给 d8(排除本模块的 `R` 类);**排除**与宿主保留清单(设计 §9.2,按逐个子包,不是 `androidx` / `kotlin` 整包)前缀匹配的类——这些由宿主在运行时提供,打进插件包反而会和宿主里的那份冲突。dex 多于一个时按 `classes.dex`、`classes2.dex`… 放进 `code.jar`。
+7. 校验随之调整:校验 3「保留清单里的类不得出现在 dex 的类定义里」现在真正有意义;校验 5「引用了但没定义的类型」的「宿主已提供」集合 = `android.jar` 里的全部类(直接从 `android.jar` 的类条目生成,不要猜包名——它还含 `org.json`、`org.xml`、`org.w3c.dom`、`org.xmlpull`、`org.apache` 等平台类)+ 保留清单的子包前缀;**删掉**「runtime classpath 非空即失败」这条检查,README 改成说明「宿主已提供的库(见保留清单)用 compileOnly;其他库正常写成 implementation,会随插件打包」。
+8. 冒烟插件的通道检查:先把两路通道读空(`tryReceive()` 循环到返回 closed 或 failure 为止),再判断 `isClosedForReceive`;并记录读到的行数与第一行内容(`process_out_lines`、`process_err_lines`、`process_err_first`)——用来在真机上判断宿主在 `stop()` 之后是否关闭了通道。
+9. 构建验证(命令与输出写进报告,验证完把临时代码去掉):①临时加一个缓存里有的第三方 jar 作为 `implementation` 并用到它 → 构建成功、dex 里出现该库的类;②把 `androidx.compose.runtime:runtime` 之类宿主已提供的库临时写成 `implementation` → 构建成功,且 dex 里没有这些库的类定义;③代码里用到 `org.json.JSONObject` → 构建成功,不再误报;④`compileOnly(files("libs/demo-lib.jar"))` 并引用其中一个 dex 里没有的类 → 校验 5 失败并列出类型名(做一个只含一个类的小 jar 即可)。
 **验收:**
 - `:modules:plugin-api:exportSdk` 生成的 jar 存在。
 - 模板的 `./gradlew buildPlugin` 成功;zip 结构正确;`code.jar` 里没有 `kotlin/`、`kotlinx/coroutines/`、`androidx/compose/`、`com/jmwl/gostudio/pluginapi/`、`androidx/compose/material/icons/` 开头的类。
 - 四项校验各做过一次「故意出错 → 构建失败并给出提示」,把命令与输出写进报告。
 - `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` 仍通过(本任务不改 App 代码)。
+
+- 第三方依赖随插件打包、宿主库不重复打包、`org.json` 不误报、未定义引用会报错:四项构建验证的命令与输出已写进报告,模板里没有留下验证用的临时代码。
 
 ---
 
