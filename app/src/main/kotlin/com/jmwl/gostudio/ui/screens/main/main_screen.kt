@@ -62,6 +62,7 @@ fun main_screen(
     on_clone_project: () -> Unit = {},
     on_tools: () -> Unit = {},
     on_plugins: () -> Unit = {},
+    on_open_plugin_detail: (String) -> Unit = {},
     on_terminal: () -> Unit = {},
     on_ai: () -> Unit = {},
     on_learn_open_track: (String) -> Unit = {},
@@ -156,7 +157,8 @@ fun main_screen(
                         on_about_click = on_about_click,
                         on_feedback_click = on_feedback_click,
                         on_tools_click = on_tools,
-                        on_plugins_click = on_plugins
+                        on_plugins_click = on_plugins,
+                        on_open_plugin_detail = on_open_plugin_detail
                     )
                 }
             }
@@ -554,7 +556,8 @@ private fun settings_tab_page(
     on_about_click: () -> Unit,
     on_feedback_click: () -> Unit,
     on_tools_click: () -> Unit,
-    on_plugins_click: () -> Unit
+    on_plugins_click: () -> Unit,
+    on_open_plugin_detail: (String) -> Unit
 ) {
     main_settings_content(
         on_theme_click = on_theme_click,
@@ -565,7 +568,8 @@ private fun settings_tab_page(
         on_about_click = on_about_click,
         on_feedback_click = on_feedback_click,
         on_tools_click = on_tools_click,
-        on_plugins_click = on_plugins_click
+        on_plugins_click = on_plugins_click,
+        on_open_plugin_detail = on_open_plugin_detail
     )
 }
 

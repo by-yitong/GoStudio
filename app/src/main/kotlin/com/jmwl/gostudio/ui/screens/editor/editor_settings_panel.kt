@@ -166,6 +166,47 @@ fun editor_settings_panel(
                 }
             }
         }
+
+        editor_plugin_settings_group()
+    }
+}
+
+@Composable
+private fun editor_plugin_settings_group() {
+    val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+    val configurations by registry.configurations.collectAsState()
+    var generation_tick by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = {
+            generation_tick++
+            Unit
+        }
+        com.jmwl.gostudio.plugins.plugin_manager.add_listener(listener)
+        onDispose { com.jmwl.gostudio.plugins.plugin_manager.remove_listener(listener) }
+    }
+    val enabled_ids = remember(generation_tick) {
+        com.jmwl.gostudio.plugins.plugin_manager.all()
+            .filter { it.enabled && it.compatible }
+            .map { it.id }
+            .toSet()
+    }
+    val editor_defs = configurations.filter { it.scope == "editor" && it.owner in enabled_ids }
+    if (editor_defs.isEmpty()) return
+
+    editor_settings_group_title("插件")
+    editor_defs.groupBy { it.owner }.forEach { (owner, defs) ->
+        val service = remember(owner, configurations) {
+            com.jmwl.gostudio.plugins.host.plugin_settings_service(
+                plugin_id = owner,
+                data_dir = com.jmwl.gostudio.plugins.host.plugin_data_dir_of(owner),
+                defs = configurations.filter { it.owner == owner }
+            )
+        }
+        com.jmwl.gostudio.ui.components.plugin_settings_fields(
+            plugin_id = owner,
+            defs = defs,
+            settings = service
+        )
     }
 }
 

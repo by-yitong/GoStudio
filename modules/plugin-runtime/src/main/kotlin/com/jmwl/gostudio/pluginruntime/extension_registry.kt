@@ -141,9 +141,10 @@ class builtin_contribution_builder internal constructor(private val owner: Strin
                   path: List<String> = emptyList(), env: Map<String, String> = emptyMap(), requires: List<String> = emptyList(),
                   detect: () -> String?, install: (suspend (toolchain_log) -> Boolean)? = null,
                   uninstall: (suspend (toolchain_log) -> Boolean)? = null,
-                  install_recipe: toolchain_recipe? = null, uninstall_recipe: toolchain_recipe? = null) {
+                  install_recipe: toolchain_recipe? = null, uninstall_recipe: toolchain_recipe? = null,
+                  detect_recipe: toolchain_detect_recipe? = null) {
         toolchains += toolchain_def(id, owner, name, category, description, version, path, env, requires,
-            detect, install, uninstall, install_recipe, uninstall_recipe)
+            detect, install, uninstall, install_recipe, uninstall_recipe, detect_recipe)
     }
 
     fun configuration(key: String, title: String, description: String, type: String, default: Any?,

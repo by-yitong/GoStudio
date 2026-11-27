@@ -208,6 +208,8 @@ internal fun editor_project_config_panel(
             )
         }
 
+        project_config_plugin_settings(project_root_path)
+
         Spacer(modifier = Modifier.height(6.dp))
 
         project_config_apply_card(
@@ -228,6 +230,33 @@ internal fun editor_project_config_panel(
     compile_state?.let { state ->
         editor_compile_log_dialog(state = state, on_cancel = on_compile_cancel)
     }
+}
+
+@Composable
+private fun project_config_plugin_settings(project_root_path: String) {
+    val project = com.jmwl.gostudio.plugins.host.editor_project_holder.current
+        ?.takeIf { it.root.absolutePath == java.io.File(project_root_path).absolutePath }
+        ?: return
+    val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+    val kinds by registry.project_kinds.collectAsState()
+    val configurations by registry.configurations.collectAsState()
+    val owner = remember(kinds, project) { kinds.firstOrNull { it.id == project.kind }?.owner } ?: return
+    val plugin_defs = configurations.filter { it.owner == owner && it.scope == "project" }
+    if (plugin_defs.isEmpty()) return
+
+    val service = remember(owner, configurations, project) {
+        com.jmwl.gostudio.plugins.host.plugin_settings_service(
+            plugin_id = owner,
+            data_dir = com.jmwl.gostudio.plugins.host.plugin_data_dir_of(owner),
+            defs = configurations.filter { it.owner == owner }
+        ).forProject(project)
+    }
+    project_config_group_title("插件")
+    com.jmwl.gostudio.ui.components.plugin_settings_fields(
+        plugin_id = owner,
+        defs = plugin_defs,
+        settings = service
+    )
 }
 
 /** 底部「编译」入口：按面板当前 GOOS/GOARCH 交叉编译，产物自动导出到 Download/gostudio。 */

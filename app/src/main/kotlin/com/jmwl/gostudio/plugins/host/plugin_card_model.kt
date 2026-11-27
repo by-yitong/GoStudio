@@ -68,6 +68,9 @@ fun plugin_card_contributions(counts: plugin_contribution_counts): Map<String, I
 fun plugin_data_dir_of(plugin_id: String): File =
     File(File(gostudio_application.instance.filesDir, "home/gostudio/plugin-data"), plugin_id)
 
+fun plugin_host_display_name(plugin_id: String): String =
+    plugin_manager.all().firstOrNull { it.id == plugin_id }?.manifest?.name ?: plugin_id
+
 object plugin_card_models {
 
     fun all(): List<plugin_card_model> = plugin_manager.all().map { instance -> of(instance) }

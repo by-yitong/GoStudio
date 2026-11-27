@@ -10,20 +10,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.jmwl.gostudio.plugins.host.toolchain_status_store
 import com.jmwl.gostudio.project.project_manager
 import com.jmwl.gostudio.project.recent_project_info
 import com.jmwl.gostudio.toolchain.git_manager
-import com.jmwl.gostudio.toolchain.install_garble
-import com.jmwl.gostudio.toolchain.install_gcc
-import com.jmwl.gostudio.toolchain.install_git
-import com.jmwl.gostudio.toolchain.install_go
-import com.jmwl.gostudio.toolchain.install_gopls
-import com.jmwl.gostudio.toolchain.install_go_toolchain
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.ui.screens.main.main_navigation
-import com.jmwl.gostudio.ui.screens.main.main_tools_install_status
 import com.jmwl.gostudio.ui.screens.main.recent_project
-import com.jmwl.gostudio.ui.screens.main.toolchain_action
 import com.jmwl.gostudio.ui.screens.main.toolchain_custom_install_request
 import com.jmwl.gostudio.ui.screens.main.toolchain_trigger
 import com.jmwl.gostudio.ui.theme.app_theme_preset
@@ -43,7 +36,6 @@ import java.util.zip.ZipOutputStream
 
 class main_activity : ComponentActivity() {
     private var recent_projects by mutableStateOf<List<recent_project>>(emptyList())
-    private var toolchain_status by mutableStateOf(main_tools_install_status())
     private var current_theme by mutableStateOf(app_theme_type.SYSTEM)
     private var current_theme_preset by mutableStateOf(app_theme_preset.CLASSIC_TEAL)
     private var custom_theme_accent by mutableStateOf(0xFF7C9EFF.toInt())
@@ -79,7 +71,6 @@ class main_activity : ComponentActivity() {
 
                 main_navigation(
                     recent_projects = recent_projects,
-                    toolchain_status = toolchain_status,
                     current_theme = current_theme,
                     current_theme_preset = current_theme_preset,
                     custom_theme_accent = custom_theme_accent,
@@ -130,7 +121,6 @@ class main_activity : ComponentActivity() {
                 toolchain_manager.cleanup_removed_toolchain_environment()
             }
             reload_recent_projects()
-            refresh_toolchain_status()
             current_theme = theme_manager.theme.value
             current_theme_preset = theme_manager.preset.value
             custom_theme_accent = theme_manager.custom_accent.value
@@ -140,18 +130,6 @@ class main_activity : ComponentActivity() {
 
     private suspend fun reload_recent_projects() {
         recent_projects = project_manager.get_recent_projects().map { it.to_ui_recent_project() }
-    }
-
-    private suspend fun refresh_toolchain_status() {
-        toolchain_status = withContext(Dispatchers.IO) {
-            val go = toolchain_manager.installed_go()
-            main_tools_install_status(
-                go_installed = go != null,
-                gopls_installed = toolchain_manager.is_gopls_installed(),
-                git_installed = toolchain_manager.is_git_installed(),
-                installed_go_version = go?.version.orEmpty()
-            )
-        }
     }
 
     private fun open_terminal() {
@@ -320,7 +298,7 @@ class main_activity : ComponentActivity() {
         on_log: (String) -> Unit,
         on_progress: (Int) -> Unit
     ): Boolean {
-        if (!toolchain_status.git_installed) {
+        if (!toolchain_manager.is_git_installed()) {
             on_log("Git 未安装，请先到「工具」页安装 Git")
             return false
         }
@@ -677,12 +655,10 @@ class main_activity : ComponentActivity() {
         on_log: (String) -> Unit,
         on_progress: (Int) -> Unit
     ): Boolean {
-        return when (trigger.action) {
-            toolchain_action.INSTALL_GO -> install_go_toolchain(on_log, on_progress)
-            toolchain_action.INSTALL_GOPLS -> install_gopls(on_log, on_progress)
-            toolchain_action.INSTALL_GIT -> install_git(on_log, on_progress)
-            toolchain_action.INSTALL_GCC -> install_gcc(on_log, on_progress)
-            toolchain_action.INSTALL_GARBLE -> install_garble(on_log, on_progress)
+        return if (trigger.uninstall) {
+            toolchain_status_store.uninstall(trigger.id) { on_log(it) }
+        } else {
+            toolchain_status_store.install(trigger.id, { on_log(it) }, { on_progress(it) })
         }
     }
 
@@ -691,7 +667,6 @@ class main_activity : ComponentActivity() {
         // 工具链已变化，让 installed_go() 探测缓存失效（编辑器重组热路径依赖它）
         toolchain_manager.invalidate_go_probe()
         app_toast.show(this, "${trigger.title} 完成", app_toast.LENGTH_SHORT)
-        lifecycleScope.launch { refresh_toolchain_status() }
     }
 
     private fun recent_project_info.to_ui_recent_project(): recent_project {

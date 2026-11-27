@@ -20,6 +20,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.pluginapi.CommandArgs
+import com.jmwl.gostudio.pluginruntime.command_def
+import com.jmwl.gostudio.pluginruntime.menu_context
+import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.plugins.host.plugin_host_display_name
+import com.jmwl.gostudio.plugins.host.run_menu_command
+import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.ui.components.sub_page_top_bar
 import com.jmwl.gostudio.ui.theme.*
 import kotlinx.coroutines.launch
@@ -36,7 +43,8 @@ fun main_settings_screen(
     on_about_click: () -> Unit = {},
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
-    on_plugins_click: () -> Unit = {}
+    on_plugins_click: () -> Unit = {},
+    on_open_plugin_detail: (String) -> Unit = {}
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -53,6 +61,7 @@ fun main_settings_screen(
             on_feedback_click = on_feedback_click,
             on_tools_click = on_tools_click,
             on_plugins_click = on_plugins_click,
+            on_open_plugin_detail = on_open_plugin_detail,
             show_title = false,
             modifier = Modifier.padding(padding_values)
         )
@@ -75,6 +84,7 @@ fun main_settings_content(
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
     on_plugins_click: () -> Unit = {},
+    on_open_plugin_detail: (String) -> Unit = {},
     show_title: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -83,6 +93,8 @@ fun main_settings_content(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val update_controller = remember { com.jmwl.gostudio.update.app_update_controller(context) }
     var update_checking by remember { mutableStateOf(false) }
+
+    val plugin_group = remember_settings_plugin_group()
 
     // 模块代理源切换弹窗（应用后刷新副标题显示）
     var show_goproxy_dialog by remember { mutableStateOf(false) }
@@ -240,6 +252,49 @@ fun main_settings_content(
             )
         }
 
+        if (plugin_group.entries.isNotEmpty() || plugin_group.commands.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(22.dp))
+
+            settings_group(colors = colors, title = "插件") {
+                val items: List<settings_plugin_group_item> =
+                    plugin_group.entries.map { entry ->
+                        settings_plugin_group_item(
+                            key = "plugin:${entry.id}",
+                            icon = Icons.Default.Extension,
+                            title = entry.name,
+                            subtitle = entry.subtitle
+                        ) {
+                            on_open_plugin_detail(entry.id)
+                        }
+                    } + plugin_group.commands.map { def ->
+                        settings_plugin_group_item(
+                            key = "command:${def.key}",
+                            icon = plugin_command_icon(def.icon),
+                            title = def.title,
+                            subtitle = "由插件 ${plugin_host_display_name(def.owner)} 提供"
+                        ) {
+                            scope.launch {
+                                run_menu_command(def, CommandArgs(project = null, file = null, params = emptyMap()))
+                            }
+                        }
+                    }
+                items.forEachIndexed { index, item ->
+                    main_settings_card_item(
+                        icon = item.icon,
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        colors = colors,
+                        onClick = item.on_click,
+                        is_top = index == 0,
+                        is_bottom = index == items.lastIndex
+                    )
+                    if (index < items.lastIndex) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(22.dp))
 
         settings_group(colors = colors, title = "AI") {
@@ -319,6 +374,57 @@ private fun settings_group(
         }
     }
 }
+
+private data class settings_plugin_entry(val id: String, val name: String, val subtitle: String)
+
+private data class settings_plugin_group(
+    val entries: List<settings_plugin_entry>,
+    val commands: List<command_def>
+)
+
+private data class settings_plugin_group_item(
+    val key: String,
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val on_click: () -> Unit
+)
+
+@Composable
+private fun remember_settings_plugin_group(): settings_plugin_group {
+    val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+    val configurations by registry.configurations.collectAsState()
+    val settings_pages by registry.settings_pages.collectAsState()
+    val commands by registry.commands.collectAsState()
+    var generation_tick by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = {
+            generation_tick++
+            Unit
+        }
+        plugin_manager.add_listener(listener)
+        onDispose { plugin_manager.remove_listener(listener) }
+    }
+    val settings_commands = remember(commands) { registry.menu("settings.main", menu_context()) }
+    return remember(generation_tick, configurations, settings_pages, settings_commands) {
+        val entries = plugin_manager.all()
+            .filter { it.enabled && it.compatible }
+            .mapNotNull { instance ->
+                val defs = configurations.filter { it.owner == instance.id }
+                val pages = settings_pages.filter { it.owner == instance.id }
+                if (defs.isEmpty() && pages.isEmpty()) return@mapNotNull null
+                val summary = listOfNotNull(
+                    defs.takeIf { it.isNotEmpty() }?.let { "${it.size} 项设置" },
+                    pages.takeIf { it.isNotEmpty() }?.let { "设置页" }
+                ).joinToString(" · ")
+                settings_plugin_entry(instance.id, instance.manifest.name, summary)
+            }
+        settings_plugin_group(entries, settings_commands)
+    }
+}
+
+private fun plugin_command_icon(icon: String): ImageVector =
+    host_icon_registry.icon(icon) ?: Icons.Default.Extension
 
 @Composable
 private fun main_settings_card_item(

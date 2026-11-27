@@ -84,6 +84,7 @@ object plugin_host {
             code_loader = code_loader_factory()
         )
         runtime_ref = created
+        builtin_toolchain_contributions.register()
         plugin_event_bus.dispatcher = { event -> created.dispatch(event) }
         (app_context as? Application)?.let { foreground_activity_tracker.register(it) }
         sync()
@@ -94,6 +95,7 @@ object plugin_host {
             join_teardowns()
             sync_now()
             refresh_toolchains()
+            plugin_toolchains_state.refresh()
             publish_app_started()
         }
     }

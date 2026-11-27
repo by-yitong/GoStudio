@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 private const val GO_PACKAGES = "go git ca-certificates"
 
 /** gopls 版本，与 Alpine v3.24 community 源的 gopls 0.21.1 / go 1.26.3 配对。 */
-private const val GOPLS_VERSION = "v0.21.1"
+internal const val GOPLS_VERSION = "v0.21.1"
 
 /**
  * 安装完整 Go 工具链（go + gopls + git）。测速选镜像后 apk 安装，失败回退。

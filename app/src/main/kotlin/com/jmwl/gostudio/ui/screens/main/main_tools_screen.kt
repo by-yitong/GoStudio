@@ -1,9 +1,6 @@
 package com.jmwl.gostudio.ui.screens.main
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,36 +18,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.pluginapi.CommandArgs
+import com.jmwl.gostudio.pluginapi.ToolchainStatus
+import com.jmwl.gostudio.pluginruntime.builtin_owner
+import com.jmwl.gostudio.pluginruntime.command_def
+import com.jmwl.gostudio.pluginruntime.menu_context
+import com.jmwl.gostudio.pluginruntime.toolchain_def
+import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.plugins.host.plugin_host
+import com.jmwl.gostudio.plugins.host.plugin_host_display_name
+import com.jmwl.gostudio.plugins.host.run_menu_command
+import com.jmwl.gostudio.plugins.host.toolchain_state
+import com.jmwl.gostudio.plugins.host.toolchain_status_store
 import com.jmwl.gostudio.ui.components.sub_page_top_bar
 import com.jmwl.gostudio.ui.theme.app_colors
 import com.jmwl.gostudio.ui.theme.app_theme_provider
-
-/**
- * Go 工具链安装状态（由 main_activity.refresh_toolchain_status 填充）。
- *
- * Go 工具链组件通过 apk 在 proot Alpine rootfs 内安装：
- * - go: Go 编译器（go build / go run / go install）
- * - gopls:  Go 语言服务器（IDE 补全/诊断/跳转/格式化）
- * - git:    版本控制（go get / go mod 依赖）
- */
-data class main_tools_install_status(
-    val go_installed: Boolean = false,
-    val gopls_installed: Boolean = false,
-    val git_installed: Boolean = false,
-    val installed_go_version: String = ""
-)
+import kotlinx.coroutines.launch
 
 @Composable
 fun main_tools_screen(
     on_back: () -> Unit,
-    on_install_go: () -> Unit = {},
-    on_install_gopls: () -> Unit = {},
-    on_install_git: () -> Unit = {},
-    on_install_gcc: () -> Unit = {},
-    on_install_garble: () -> Unit = {},
-    install_status: main_tools_install_status = main_tools_install_status()
+    on_toolchain_trigger: (toolchain_trigger) -> Unit = {}
 ) {
     val colors = app_theme_provider.colors
+    val scope = rememberCoroutineScope()
+    val registry = plugin_host.runtime.registry
+    val toolchains by registry.toolchains.collectAsState()
+    val commands by registry.commands.collectAsState()
+    val plugin_commands = remember(commands) { registry.menu("tools.page", menu_context()) }
+    val states by toolchain_status_store.states.collectAsState()
+    val state_of = remember(states) { states.associateBy { it.id } }
+    var confirm_uninstall by remember { mutableStateOf<toolchain_def?>(null) }
+
+    LaunchedEffect(Unit) { toolchain_status_store.refresh() }
+
+    val core = toolchains.filter { it.category == "core" }
+    val language_servers = toolchains.filter { it.category == "languageServer" }
+    val development = toolchains.filter { it.category != "core" && it.category != "languageServer" }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -82,65 +86,67 @@ fun main_tools_screen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                main_tools_group_title("核心组件")
+                if (core.isNotEmpty()) {
+                    main_tools_group_title("核心组件")
+                    core.forEach { def ->
+                        main_tools_tool_card(
+                            def = def,
+                            state = state_of[def.id],
+                            on_install = {
+                                on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
+                            },
+                            on_update = {
+                                on_toolchain_trigger(toolchain_trigger(title = "更新 ${def.name}", id = def.id))
+                            },
+                            on_request_uninstall = { confirm_uninstall = def }
+                        )
+                    }
+                }
 
-                main_tools_tool_card(
-                    icon = Icons.Default.Code,
-                    title = "Go 工具链",
-                    description = "Go 编译器 + gopls + git（一键安装全部）",
-                    status_text = if (install_status.go_installed)
-                        if (install_status.installed_go_version.isNotBlank())
-                            "已安装 · Go ${install_status.installed_go_version}"
-                        else "已安装"
-                    else "未安装",
-                    installed = install_status.go_installed,
-                    install_text = if (install_status.go_installed) "重装 Go 工具链" else "安装 Go 工具链",
-                    on_install = on_install_go
-                )
+                if (language_servers.isNotEmpty()) {
+                    main_tools_group_title("语言服务器")
+                    language_servers.forEach { def ->
+                        main_tools_tool_card(
+                            def = def,
+                            state = state_of[def.id],
+                            on_install = {
+                                on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
+                            },
+                            on_update = {
+                                on_toolchain_trigger(toolchain_trigger(title = "更新 ${def.name}", id = def.id))
+                            },
+                            on_request_uninstall = { confirm_uninstall = def }
+                        )
+                    }
+                }
 
-                main_tools_group_title("语言服务器")
+                if (development.isNotEmpty()) {
+                    main_tools_group_title("开发工具")
+                    development.forEach { def ->
+                        main_tools_tool_card(
+                            def = def,
+                            state = state_of[def.id],
+                            on_install = {
+                                on_toolchain_trigger(toolchain_trigger(title = "安装 ${def.name}", id = def.id))
+                            },
+                            on_update = {
+                                on_toolchain_trigger(toolchain_trigger(title = "更新 ${def.name}", id = def.id))
+                            },
+                            on_request_uninstall = { confirm_uninstall = def }
+                        )
+                    }
+                }
 
-                main_tools_tool_card(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "gopls",
-                    description = "Go 语言服务器：补全、诊断、跳转、悬浮提示、格式化",
-                    status_text = if (install_status.gopls_installed) "已安装" else "未安装",
-                    installed = install_status.gopls_installed,
-                    install_text = if (install_status.gopls_installed) "重装 gopls" else "安装 gopls",
-                    on_install = on_install_gopls
-                )
-
-                main_tools_group_title("开发工具")
-
-                main_tools_tool_card(
-                    icon = Icons.Default.CallSplit,
-                    title = "git",
-                    description = "版本控制，go get / go mod 拉取依赖所需",
-                    status_text = if (install_status.git_installed) "已安装" else "未安装",
-                    installed = install_status.git_installed,
-                    install_text = if (install_status.git_installed) "重装 git" else "安装 git",
-                    on_install = on_install_git
-                )
-
-                main_tools_tool_card(
-                    icon = Icons.Default.EnhancedEncryption,
-                    title = "garble",
-                    description = "Go 代码混淆工具（go install mvdan.cc/garble）",
-                    status_text = "可选工具",
-                    installed = false,
-                    install_text = "安装 garble",
-                    on_install = on_install_garble
-                )
-
-                main_tools_tool_card(
-                    icon = Icons.Default.Build,
-                    title = "gcc（cgo 编译器）",
-                    description = "C/C++ 编译器 + musl 头文件，编译调用 C 库的项目（cgo）时安装",
-                    status_text = "可选工具",
-                    installed = false,
-                    install_text = "安装 gcc",
-                    on_install = on_install_gcc
-                )
+                if (plugin_commands.isNotEmpty()) {
+                    main_tools_group_title("插件")
+                    plugin_commands.forEach { def ->
+                        main_tools_command_card(def = def) {
+                            scope.launch {
+                                run_menu_command(def, CommandArgs(project = null, file = null, params = emptyMap()))
+                            }
+                        }
+                    }
+                }
 
                 main_tools_info_card(
                     icon = Icons.Default.Info,
@@ -154,20 +160,65 @@ fun main_tools_screen(
             }
         }
     }
+
+    confirm_uninstall?.let { def ->
+        AlertDialog(
+            onDismissRequest = { confirm_uninstall = null },
+            containerColor = colors.dialog_bg,
+            title = { Text("卸载 ${def.name}", color = colors.dialog_text) },
+            text = {
+                Text(
+                    "卸载后,依赖「${def.name}」的插件与项目将无法运行。",
+                    color = colors.dialog_hint
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm_uninstall = null
+                    on_toolchain_trigger(toolchain_trigger(title = "卸载 ${def.name}", id = def.id, uninstall = true))
+                }) {
+                    Text("卸载", color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm_uninstall = null }) {
+                    Text("取消", color = colors.dialog_hint)
+                }
+            }
+        )
+    }
 }
 
-/** 单个 Go 工具卡片：图标 + 标题 + 描述 + 状态 + 安装按钮。 */
+private fun toolchain_has_update(def: toolchain_def, state: toolchain_state?): Boolean {
+    val declared = def.version?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: return false
+    val installed = state?.installed_version?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: return false
+    return installed != declared
+}
+
 @Composable
 private fun main_tools_tool_card(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    status_text: String,
-    installed: Boolean,
-    install_text: String,
-    on_install: () -> Unit
+    def: toolchain_def,
+    state: toolchain_state?,
+    on_install: () -> Unit,
+    on_update: () -> Unit,
+    on_request_uninstall: () -> Unit
 ) {
     val colors = app_theme_provider.colors
+    val status = state?.status ?: ToolchainStatus.NOT_INSTALLED
+    val installed = status == ToolchainStatus.INSTALLED
+    val installed_version = state?.installed_version.orEmpty()
+    val has_update = installed && toolchain_has_update(def, state)
+    val can_uninstall = def.uninstall != null || def.uninstall_recipe != null
+    val status_text = when (status) {
+        ToolchainStatus.INSTALLING -> "安装中"
+        ToolchainStatus.INSTALLED -> when {
+            has_update -> "可更新"
+            installed_version.isNotBlank() -> "已安装 · $installed_version"
+            else -> "已安装"
+        }
+        else -> "未安装"
+    }
+    val status_danger = has_update
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -186,7 +237,7 @@ private fun main_tools_tool_card(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                main_tools_icon_box(icon = icon, title = title, colors = colors)
+                main_tools_icon_box(icon = toolchain_category_icon(def.category), title = def.name, colors = colors)
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -198,66 +249,167 @@ private fun main_tools_tool_card(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = title,
+                            text = def.name,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.card_text_title
                         )
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = if (installed) colors.dialog_clone_bg.copy(alpha = 0.18f) else colors.card_text_subtitle.copy(alpha = 0.12f)
+                            color = when {
+                                status_danger -> colors.warning.copy(alpha = 0.16f)
+                                installed -> colors.dialog_clone_bg.copy(alpha = 0.18f)
+                                else -> colors.card_text_subtitle.copy(alpha = 0.12f)
+                            }
                         ) {
                             Text(
                                 text = status_text,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (installed) colors.dialog_clone_bg else colors.card_text_subtitle,
+                                color = when {
+                                    status_danger -> colors.warning
+                                    installed -> colors.dialog_clone_bg
+                                    else -> colors.card_text_subtitle
+                                },
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                     Text(
-                        text = description,
+                        text = def.description,
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.Light,
                         color = colors.card_text_subtitle
                     )
+                    if (def.owner != builtin_owner) {
+                        Text(
+                            text = "由插件 ${plugin_host_display_name(def.owner)} 提供",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Light,
+                            color = colors.card_text_subtitle.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = on_install,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.dialog_clone_bg,
-                        contentColor = colors.dialog_clone_text
-                    ),
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                if (status == ToolchainStatus.INSTALLING) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.dialog_clone_bg
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = install_text,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                } else {
+                    if (installed && can_uninstall) {
+                        TextButton(onClick = on_request_uninstall) {
+                            Text(
+                                text = "卸载",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.card_text_subtitle
+                            )
+                        }
+                    }
+                    when {
+                        status == ToolchainStatus.NOT_INSTALLED -> main_tools_install_button("安装", on_install)
+                        has_update -> main_tools_install_button("更新", on_update)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun main_tools_install_button(text: String, on_click: () -> Unit) {
+    val colors = app_theme_provider.colors
+    Button(
+        onClick = on_click,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.dialog_clone_bg,
+            contentColor = colors.dialog_clone_text
+        ),
+        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        modifier = Modifier.height(34.dp)
+    ) {
+        Icon(
+            Icons.Default.Download,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun main_tools_command_card(def: command_def, on_click: () -> Unit) {
+    val colors = app_theme_provider.colors
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.card_bg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            main_tools_icon_box(
+                icon = host_icon_registry.icon(def.icon) ?: Icons.Default.Extension,
+                title = def.title,
+                colors = colors
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = def.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.card_text_title
+                )
+                Text(
+                    text = "由插件 ${plugin_host_display_name(def.owner)} 提供",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Light,
+                    color = colors.card_text_subtitle
+                )
+            }
+            TextButton(onClick = on_click) {
+                Text(
+                    text = "运行",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.title_highlight
+                )
+            }
+        }
+    }
+}
+
+private fun toolchain_category_icon(category: String): ImageVector = when (category) {
+    "core" -> Icons.Default.Code
+    "languageServer" -> Icons.Default.AutoAwesome
+    else -> Icons.Default.Build
 }
 
 @Composable

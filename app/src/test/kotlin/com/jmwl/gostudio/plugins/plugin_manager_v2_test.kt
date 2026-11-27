@@ -457,7 +457,8 @@ class plugin_manager_v2_test {
 
         val defs = plugin_host.toolchain_defs()
 
-        assertThat(defs.map { it.id }).containsExactly("node", "zig").inOrder()
+        assertThat(defs.map { it.id }).containsAtLeast("node", "zig")
+        assertThat(defs.count { it.id == "node" }).isEqualTo(1)
         assertThat(defs.first { it.id == "node" }.owner).isEqualTo("builtin")
         assertThat(defs.first { it.id == "node" }.description).isEqualTo("内置声明")
     }

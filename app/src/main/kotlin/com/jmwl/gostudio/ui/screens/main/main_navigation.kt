@@ -123,7 +123,6 @@ private fun shared_axis_exit(forward: Boolean): ExitTransition {
 @Composable
 fun main_navigation(
     recent_projects: List<recent_project>,
-    toolchain_status: main_tools_install_status,
     current_theme: app_theme_type,
     current_theme_preset: app_theme_preset,
     custom_theme_accent: Int,
@@ -260,6 +259,7 @@ fun main_navigation(
                     recent_projects = recent_projects,
                     on_tools = { nav_controller.navigate("tools") },
                     on_plugins = { nav_controller.navigate("plugins") },
+                    on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") },
                     on_terminal = on_terminal,
                     on_ai = { nav_controller.navigate("agent") },
                     on_learn_open_track = { track_id -> nav_controller.navigate("learn_track/$track_id") },
@@ -283,47 +283,7 @@ fun main_navigation(
             composable("tools") {
                 main_tools_screen(
                     on_back = { nav_controller.popBackStack() },
-                    on_install_go = {
-                        on_toolchain_trigger_change(
-                            toolchain_trigger(
-                                title = "安装 Go 工具链",
-                                action = toolchain_action.INSTALL_GO
-                            )
-                        )
-                    },
-                    on_install_gopls = {
-                        on_toolchain_trigger_change(
-                            toolchain_trigger(
-                                title = "安装 gopls",
-                                action = toolchain_action.INSTALL_GOPLS
-                            )
-                        )
-                    },
-                    on_install_git = {
-                        on_toolchain_trigger_change(
-                            toolchain_trigger(
-                                title = "安装 git",
-                                action = toolchain_action.INSTALL_GIT
-                            )
-                        )
-                    },
-                    on_install_gcc = {
-                        on_toolchain_trigger_change(
-                            toolchain_trigger(
-                                title = "安装 gcc",
-                                action = toolchain_action.INSTALL_GCC
-                            )
-                        )
-                    },
-                    on_install_garble = {
-                        on_toolchain_trigger_change(
-                            toolchain_trigger(
-                                title = "安装 garble",
-                                action = toolchain_action.INSTALL_GARBLE
-                            )
-                        )
-                    },
-                    install_status = toolchain_status
+                    on_toolchain_trigger = { trigger -> on_toolchain_trigger_change(trigger) }
                 )
             }
 
@@ -381,7 +341,9 @@ fun main_navigation(
                     on_ai_click = { nav_controller.navigate("ai_settings") },
                     on_git_click = { nav_controller.navigate("git_settings") },
                     on_about_click = { nav_controller.navigate("about") },
-                    on_feedback_click = { nav_controller.navigate("feedback") }
+                    on_feedback_click = { nav_controller.navigate("feedback") },
+                    on_plugins_click = { nav_controller.navigate("plugins") },
+                    on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") }
                 )
             }
             composable("about") {
