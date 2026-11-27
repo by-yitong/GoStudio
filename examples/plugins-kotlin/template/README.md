@@ -14,7 +14,17 @@
 4. `code.jar` 里没有引用图标库 `androidx.compose.material.icons`(不在保留清单里,正式版会崩)。要图标:用 `ui.icon("名字")`,或用 `ImageVector.Builder` 把图标写成代码。
 5. dex 引用到的每个类型,要么在 dex 里有定义(本模块 + 随包打包的依赖),要么属于宿主运行时(android.jar 里的全部类,含 java/android/org.json 等)或保留清单里的库——引用了谁都不提供的类会在这里拦下,避免真机 `NoClassDefFoundError`。
 
-**依赖规则:**宿主已经提供的库(上面保留清单里那些,加上插件接口本身)写成 `compileOnly`;其他第三方库正常写 `implementation`,会随插件一起打进 `code.jar`,与宿主里的互不冲突。`compileOnly` 的依赖只参与编译,不会打进包。
+**依赖规则:**下面这些库宿主已经自带,写成 `compileOnly`(只参与编译,不随包):
+
+- `org.jetbrains.kotlin:kotlin-stdlib*`
+- `org.jetbrains.kotlinx:kotlinx-coroutines-*`
+- `androidx.compose.*` 全系(模板已用 enforcedPlatform 把 Compose 版本钉死)
+- `com.google.android.material:*`
+- `androidx.appcompat:*`、`androidx.core:*`、`androidx.activity:*`、`androidx.lifecycle:*`、`androidx.drawerlayout:*`
+- `com.android.tools.build:apksig`
+- 插件接口 `libs/plugin-api.jar`
+
+其他第三方库正常写 `implementation`,会随插件一起打进 `code.jar`(例如 kotlin-reflect、okhttp、serialization)。注意:**只打包类**——资源文件、`META-INF/services`、原生库(.so)与依赖里的内嵌 jar 不会随包,构建日志会逐个依赖提示;不同依赖带同名类时构建直接失败;自己的代码不要写进上面这些库的包名里(构建会拦)。
 
 ## 前置条件
 

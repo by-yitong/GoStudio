@@ -1,5 +1,6 @@
 import org.gradle.api.GradleException
 import org.gradle.api.Task
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.tasks.TaskProvider
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -65,7 +66,7 @@ configurations.configureEach {
 dependencies {
     compileOnly(files("libs/plugin-api.jar"))
     compileOnly(libs.kotlin.stdlib)
-    compileOnly(platform(libs.androidx.compose.bom))
+    compileOnly(enforcedPlatform(libs.androidx.compose.bom))
     compileOnly(libs.androidx.compose.runtime)
     compileOnly(libs.androidx.ui)
     compileOnly(libs.androidx.ui.graphics)
@@ -92,6 +93,20 @@ val hostPrefixes = listOf(
     "Lcom/jmwl/gostudio/pluginapi/",
     "L_COROUTINE/"
 )
+
+fun isHostModule(group: String, name: String): Boolean = when {
+    group == "org.jetbrains.kotlin" && name.startsWith("kotlin-stdlib") -> true
+    group == "org.jetbrains.kotlinx" && name.startsWith("kotlinx-coroutines") -> true
+    group.startsWith("androidx.compose") -> true
+    group == "com.google.android.material" -> true
+    group == "androidx.appcompat" -> true
+    group == "androidx.core" -> true
+    group == "androidx.activity" -> true
+    group == "androidx.lifecycle" -> true
+    group == "androidx.drawerlayout" -> true
+    group == "com.android.tools.build" && name == "apksig" -> true
+    else -> false
+}
 
 fun fail(message: String): Nothing = throw GradleException(message)
 
@@ -241,18 +256,41 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         return segment == "R" || segment.startsWith("R$")
     }
 
-    fun isHostClass(name: String): Boolean = hostPrefixes.any { descriptorOf(name).startsWith(it) }
 
-    fun extractClasses(zip: ZipFile, targetDir: File, skip: (String) -> Boolean): Int {
+    val packedBy = HashMap<String, String>()
+    val conflicts = mutableListOf<String>()
+    val warnings = mutableListOf<String>()
+
+    fun extractClasses(zip: ZipFile, targetDir: File, source: String): Int {
         var count = 0
+        var dropped = 0
         for (entry in zip.entries().asSequence()) {
-            if (entry.isDirectory || !entry.name.endsWith(".class") || entry.name.startsWith("META-INF/")) continue
-            if (skip(entry.name)) continue
-            val target = File(targetDir, entry.name)
+            if (entry.isDirectory) continue
+            val name = entry.name
+            if (name.startsWith("META-INF/")) {
+                dropped++
+                continue
+            }
+            if (name == "module-info.class") {
+                dropped++
+                continue
+            }
+            if (!name.endsWith(".class")) {
+                dropped++
+                continue
+            }
+            if (isRClass(name) || name.startsWith("_COROUTINE/")) continue
+            val target = File(targetDir, name)
+            if (target.exists()) {
+                conflicts.add("$name:已由「${packedBy[name]}」提供,又被「$source」提供")
+                continue
+            }
             target.parentFile?.mkdirs()
             zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+            packedBy[name] = source
             count++
         }
+        if (dropped > 0) warnings.add("依赖 $source 含 $dropped 个资源 / META-INF 条目,未随包")
         return count
     }
 
@@ -267,34 +305,66 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
             val target = File(classesDir, zipEntry.name)
             target.parentFile?.mkdirs()
             zip.getInputStream(zipEntry).use { input -> target.outputStream().use { input.copyTo(it) } }
+            packedBy[zipEntry.name] = "本模块"
         }
         entries.size
     }
 
+    val moduleReserved = classesDir.walkTopDown()
+        .filter { it.isFile && it.name.endsWith(".class") }
+        .map { descriptorOf(it.relativeTo(classesDir).path.replace(File.separatorChar, '/')) }
+        .filter { descriptor -> hostPrefixes.any { descriptor.startsWith(it) } }
+        .sorted()
+        .toList()
+    if (moduleReserved.isNotEmpty()) {
+        fail(
+            "你的代码写进了宿主保留包名,真机会与宿主冲突,请改成自己的包名:\n" +
+                moduleReserved.take(10).joinToString("\n") { "  - $it" }
+        )
+    }
+
     val ownBuildPath = File(projectDir, "build").canonicalPath
-    val runtimeArtifacts = configurations.getByName("releaseRuntimeClasspath").files
-        .filter { it.name != "android.jar" && it.isFile && !it.canonicalPath.startsWith(ownBuildPath) }
+    val runtimeResolved = configurations.getByName("releaseRuntimeClasspath").incoming.artifacts
+        .filter { it.id.componentIdentifier is ModuleComponentIdentifier && it.file.isFile && !it.file.canonicalPath.startsWith(ownBuildPath) }
     var depClassCount = 0
-    for (artifact in runtimeArtifacts.sortedBy { it.name }) {
-        when (artifact.extension.lowercase()) {
-            "jar" -> ZipFile(artifact).use { zip ->
-                depClassCount += extractClasses(zip, depsDir) { isHostClass(it) || isRClass(it) }
+    for (artifact in runtimeResolved.sortedBy { it.file.name }) {
+        val component = artifact.id.componentIdentifier as ModuleComponentIdentifier
+        if (isHostModule(component.group, component.module)) continue
+        val coord = "${component.group}:${component.module}:${component.version}"
+        val file = artifact.file
+        when (file.extension.lowercase()) {
+            "jar" -> ZipFile(file).use { zip ->
+                depClassCount += extractClasses(zip, depsDir, coord)
             }
             "aar" -> {
-                val innerJar = File(projectDir, "build/aar-classes/${artifact.name}")
+                val innerJar = File(projectDir, "build/aar-classes/${artifact.file.name}")
                 innerJar.parentFile?.mkdirs()
-                ZipFile(artifact).use { outer ->
+                var aarDropped = 0
+                ZipFile(file).use { outer ->
+                    for (entry in outer.entries().asSequence()) {
+                        if (entry.isDirectory || entry.name == "classes.jar") continue
+                        aarDropped++
+                    }
                     val classesEntry = outer.getEntry("classes.jar")
-                        ?: fail("依赖 ${artifact.name} 是 .aar 但里面没有 classes.jar")
+                        ?: fail("依赖 $coord 是 .aar 但里面没有 classes.jar")
                     outer.getInputStream(classesEntry).use { input -> innerJar.outputStream().use { input.copyTo(it) } }
                 }
                 ZipFile(innerJar).use { zip ->
-                    depClassCount += extractClasses(zip, depsDir) { isHostClass(it) || isRClass(it) }
+                    depClassCount += extractClasses(zip, depsDir, coord)
                 }
                 innerJar.delete()
+                if (aarDropped > 0) warnings.add("依赖 $coord 是 .aar,含 $aarDropped 个资源 / 内嵌 jar / 原生库条目,未随包")
             }
-            else -> {}
+            else -> warnings.add("依赖 $coord 是不支持的构件类型(.${file.extension}),未随包")
         }
+    }
+    warnings.forEach { println("警告:$it") }
+
+    if (conflicts.isNotEmpty()) {
+        fail(
+            "不同依赖(或依赖与本模块)带同名类,无法同时打进插件包,请去掉多余的依赖:\n" +
+                conflicts.take(10).joinToString("\n") { "  - $it" }
+        )
     }
 
     val classFiles = (classesDir.walkTopDown().filter { it.isFile && it.name.endsWith(".class") } +
@@ -344,14 +414,6 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         }
     }
 
-    val bundled = definedClasses.filter { descriptor -> hostPrefixes.any { descriptor.startsWith(it) } }
-    if (bundled.isNotEmpty()) {
-        fail(
-            "code.jar 里打进了宿主保留清单里的类,真机会与宿主自带的那份冲突。宿主已提供的库请写成 compileOnly:\n" +
-                bundled.take(10).joinToString("\n") { "  - $it" }
-        )
-    }
-
     if (dumpText.contains("Landroidx/compose/material/icons/")) {
         fail(
             "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
@@ -359,23 +421,73 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         )
     }
 
-    val androidJarTypes = ZipFile(resolveAndroidJar(sdk)).use { zip ->
-        zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }
-            .map { descriptorOf(it.name) }.toSet()
+    fun addHostClasses(file: File, into: MutableSet<String>) {
+        if (!file.isFile) return
+        when (file.extension.lowercase()) {
+            "jar" -> ZipFile(file).use { zip ->
+                for (entry in zip.entries().asSequence()) {
+                    if (!entry.isDirectory && entry.name.endsWith(".class") && !entry.name.startsWith("META-INF/")) {
+                        into.add(descriptorOf(entry.name))
+                    }
+                }
+            }
+            "aar" -> {
+                val innerJar = File(projectDir, "build/aar-classes/host-${file.name}")
+                innerJar.parentFile?.mkdirs()
+                ZipFile(file).use { outer ->
+                    val classesEntry = outer.getEntry("classes.jar") ?: return
+                    outer.getInputStream(classesEntry).use { input -> innerJar.outputStream().use { input.copyTo(it) } }
+                }
+                ZipFile(innerJar).use { zip ->
+                    for (entry in zip.entries().asSequence()) {
+                        if (!entry.isDirectory && entry.name.endsWith(".class") && !entry.name.startsWith("META-INF/")) {
+                            into.add(descriptorOf(entry.name))
+                        }
+                    }
+                }
+                innerJar.delete()
+            }
+        }
     }
-    val referencedTypes = Regex("L[\\w$/]+;").findAll(dumpText).map { it.value }.toSortedSet()
-    val undefinedTypes = referencedTypes.filter { type ->
-        type !in definedClasses && type !in androidJarTypes && hostPrefixes.none { type.startsWith(it) }
+
+    val hostProvidedTypes = mutableSetOf<String>()
+    ZipFile(resolveAndroidJar(sdk)).use { zip ->
+        for (entry in zip.entries().asSequence()) {
+            if (!entry.isDirectory && entry.name.endsWith(".class")) hostProvidedTypes.add(descriptorOf(entry.name))
+        }
     }
-    if (undefinedTypes.isNotEmpty()) {
+    for (configName in listOf("releaseCompileClasspath", "releaseRuntimeClasspath")) {
+        for (artifact in configurations.getByName(configName).incoming.artifacts) {
+            val component = artifact.id.componentIdentifier as? ModuleComponentIdentifier ?: continue
+            if (isHostModule(component.group, component.module)) addHostClasses(artifact.file, hostProvidedTypes)
+        }
+    }
+    addHostClasses(File(projectDir, "libs/plugin-api.jar"), hostProvidedTypes)
+    val moduleDescriptors = packedBy.filterValues { it == "本模块" }.map { descriptorOf(it.key) }.toSet()
+    val moduleMissing = sortedSetOf<String>()
+    val depMissing = mutableListOf<Pair<String, String>>()
+    for (block in dumpText.split(Regex("Class #\\d+\\s*-")).drop(1)) {
+        val descriptor = Regex("Class descriptor\\s*:\\s*'([^']+)'").find(block)?.groupValues[1] ?: continue
+        val missing = Regex("L[\\w$/]+;").findAll(block).map { it.value }
+            .filter { it !in definedClasses && it !in hostProvidedTypes }
+            .toSortedSet()
+        if (missing.isEmpty()) continue
+        if (descriptor in moduleDescriptors) moduleMissing.addAll(missing)
+        else missing.forEach { depMissing.add(descriptor to it) }
+    }
+    if (moduleMissing.isNotEmpty()) {
         fail(
             "code.jar 引用了 dex 里没有定义、宿主也不会提供的类,真机运行会 NoClassDefFoundError。" +
                 "常见原因:把宿主没有的库写成了 compileOnly,或依赖没有被正确打包。未定义的类型:\n" +
-                undefinedTypes.take(20).joinToString("\n") { "  - $it" }
+                moduleMissing.take(20).joinToString("\n") { "  - $it" }
         )
     }
+    if (depMissing.isNotEmpty()) {
+        println("警告:${depMissing.size} 处依赖内部引用了谁也不提供的类型,可能是库在探测可选依赖,请自行确认:")
+        depMissing.take(10).forEach { (from, type) -> println("  - $from 引用 $type") }
+    }
 
-    println("本模块类 $moduleClassCount 个,依赖类 $depClassCount 个(宿主保留清单与 R 类已排除)")
+    println("本模块类 $moduleClassCount 个,依赖类 $depClassCount 个(宿主自带构件与 R 类已排除)")
 
     val codeJar = File(projectDir, "build/plugin/code.jar")
     codeJar.parentFile?.mkdirs()
