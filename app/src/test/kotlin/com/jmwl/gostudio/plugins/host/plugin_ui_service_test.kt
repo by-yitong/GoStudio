@@ -118,6 +118,7 @@ class plugin_ui_service_test {
         val service = service_with_files_dir(files_dir)
         val update_dir = File(files_dir, "update").apply { mkdirs() }
         val source = File(update_dir, "com.test.ui__demo.apk").apply { writeBytes(byteArrayOf(5)) }
+        assertThat(stage_file_for_plugin_share(source, update_dir, "com.test.ui")).isSameInstanceAs(source)
         var launched: File? = null
         service.can_request_installs = { true }
         service.launch_install = { staged -> launched = staged }

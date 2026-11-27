@@ -178,6 +178,7 @@ class plugin_settings_service_test {
         first.set("appName", "卸载前的值")
         assertThat(service()).isSameInstanceAs(first)
 
+        settings_file().delete()
         plugin_settings_service.forget_plugin("p")
 
         val reinstalled = service()

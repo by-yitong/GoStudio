@@ -31,8 +31,8 @@ internal fun stage_file_for_plugin_share(file: File, update_dir: File, plugin_id
     if (!file.isFile) return null
     return runCatching {
         update_dir.mkdirs()
+        if (file.canonicalFile.parentFile == update_dir.canonicalFile) return@runCatching file
         val target = File(update_dir, staged_file_name(plugin_id, file.name))
-        if (target.canonicalFile == file.canonicalFile) return@runCatching target
         clear_staged_files_of(plugin_id, update_dir)
         file.copyTo(target, overwrite = true)
         target

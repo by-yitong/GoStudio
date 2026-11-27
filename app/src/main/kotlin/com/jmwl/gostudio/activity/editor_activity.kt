@@ -311,7 +311,10 @@ class editor_activity : ComponentActivity() {
             }
             editor_project_holder.current = null
         }
-        editor_file_opener.unregister(file_opener_registration)
+        if (!isChangingConfigurations) {
+            com.jmwl.gostudio.plugins.host.editor_project_state.clear(this)
+        }
+        editor_file_opener.unregister(file_opener_registration, isChangingConfigurations)
         editor_recovery_job?.cancel()
         flush_editor_recovery_drafts()
         persist_editor_session()
@@ -1535,6 +1538,7 @@ class editor_activity : ComponentActivity() {
                 if (auto) "克隆项目，自动整理依赖（go mod tidy）..." else "go mod tidy...",
                 editor_output_line_level.NORMAL
             )
+            com.jmwl.gostudio.plugins.host.editor_build_state.begin()
             val success = try {
                 proot_manager.execute_command_with_environment(
                     command = "go mod tidy",
@@ -1546,6 +1550,7 @@ class editor_activity : ComponentActivity() {
                 output_panel_state.append_output("tidy 已停止", editor_output_line_level.WARNING)
                 return@launch
             } finally {
+                com.jmwl.gostudio.plugins.host.editor_build_state.end()
                 output_panel_state.task_running = false
                 output_panel_state.task_stopping = false
             }
@@ -1598,6 +1603,7 @@ class editor_activity : ComponentActivity() {
                 output_panel_state.task_stopping = false
                 return@launch
             }
+            com.jmwl.gostudio.plugins.host.editor_build_state.begin()
             val success = try {
                 proot_manager.execute_command_with_environment(
                     command = "go test ./...",
@@ -1609,6 +1615,7 @@ class editor_activity : ComponentActivity() {
                 output_panel_state.append_output("测试已停止", editor_output_line_level.WARNING)
                 return@launch
             } finally {
+                com.jmwl.gostudio.plugins.host.editor_build_state.end()
                 output_panel_state.task_running = false
                 output_panel_state.task_stopping = false
             }

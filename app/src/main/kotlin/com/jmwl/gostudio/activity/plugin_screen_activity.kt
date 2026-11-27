@@ -73,6 +73,7 @@ class plugin_screen_activity : AppCompatActivity() {
     private fun plugin_screen_content(token: String, request: plugin_view_request) {
         val colors = app_theme_provider.colors
         var title by remember { mutableStateOf(request.title ?: request.plugin.id) }
+        val show_top_bar = remember(token) { plugin_screen_show_top_bar(request.title) }
         val closed = remember { AtomicBoolean(false) }
 
         fun close_with(result: Any?) {
@@ -101,7 +102,7 @@ class plugin_screen_activity : AppCompatActivity() {
                 .fillMaxSize()
                 .background(colors.gradient_start),
             topBar = {
-                if (plugin_screen_show_top_bar(title)) {
+                if (show_top_bar) {
                     TopAppBar(
                         title = { Text(title, color = colors.title_large) },
                         navigationIcon = {
@@ -130,4 +131,4 @@ class plugin_screen_activity : AppCompatActivity() {
     }
 }
 
-internal fun plugin_screen_show_top_bar(title: String): Boolean = title.isNotEmpty()
+internal fun plugin_screen_show_top_bar(request_title: String?): Boolean = request_title?.isNotEmpty() ?: true

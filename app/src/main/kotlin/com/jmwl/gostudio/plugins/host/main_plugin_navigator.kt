@@ -125,7 +125,9 @@ object main_plugin_navigator : plugin_ui_navigator {
     override suspend fun open_screen(owner: String, view_id: String, input: Any?): Any? {
         val plugin = plugin_self_of(owner) ?: return log_and_null("openScreen($owner/$view_id): 插件不存在")
         val activity = live_activity() ?: return log_and_null("openScreen($owner/$view_id): 没有前台界面")
-        val token = plugin_view_transfers.put(plugin_view_request(owner, view_id, null, input, plugin))
+        val token = plugin_view_transfers.put(
+            plugin_view_request(owner, view_id, screen_view_title_of(owner, view_id), input, plugin)
+        )
         val deferred = plugin_view_transfers.await_result(token)
         try {
             plugin_dialog_overlay.post {
@@ -185,6 +187,12 @@ object main_plugin_navigator : plugin_ui_navigator {
         return null
     }
 }
+
+internal fun screen_view_title_of(owner: String, view_id: String): String? =
+    runCatching { plugin_host.runtime.registry.views.value }
+        .getOrNull()
+        ?.firstOrNull { it.owner == owner && it.id == view_id }
+        ?.title
 
 internal fun plugin_self_of(owner: String): PluginSelf? {
     val app = gostudio_application.instance

@@ -176,7 +176,8 @@ internal fun editor_screen(
     )
     val registry_commands_for_menu = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.commands.collectAsState().value
     val building_for_menu by com.jmwl.gostudio.plugins.host.editor_build_state.building.collectAsState()
-    val more_commands = remember(menu_context, registry_commands_for_menu, building_for_menu) {
+    val go_project_for_menu by com.jmwl.gostudio.plugins.host.editor_project_state.go_project.collectAsState()
+    val more_commands = remember(menu_context, registry_commands_for_menu, building_for_menu, go_project_for_menu) {
         com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.menu("editor.more", menu_context)
     }
     val toolbar_commands = editor_menu_commands("editor.toolbar", menu_context)

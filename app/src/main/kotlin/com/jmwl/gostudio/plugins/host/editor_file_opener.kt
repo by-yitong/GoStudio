@@ -29,10 +29,12 @@ object editor_file_opener {
         registration_id
     }
 
-    fun unregister(registration_id: Long) = synchronized(lock) {
+    fun unregister(registration_id: Long, keep_for_rebuild: Boolean = false) = synchronized(lock) {
         if (this.registration_id == registration_id) {
-            this.handler = null
-            pending_opens.clear()
+            if (!keep_for_rebuild) {
+                this.handler = null
+                pending_opens.clear()
+            }
         }
     }
 

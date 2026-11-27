@@ -15,6 +15,8 @@ import org.junit.Test
 class main_plugin_navigator_open_page_test {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val default_dispatcher = main_plugin_navigator.page_dispatcher
+    private val default_bind_timeout = main_plugin_navigator.page_bind_timeout_millis
 
     private fun fake_self(): PluginSelf = PluginSelf(
         id = "com.test.page",
@@ -51,6 +53,8 @@ class main_plugin_navigator_open_page_test {
         } finally {
             plugin_view_transfers.clear(token)
             plugin_dialog_overlay.main_poster = default_poster
+            main_plugin_navigator.page_dispatcher = default_dispatcher
+            main_plugin_navigator.page_bind_timeout_millis = default_bind_timeout
         }
     }
 
@@ -81,6 +85,13 @@ class main_plugin_navigator_open_page_test {
         } finally {
             plugin_view_transfers.clear(token)
             plugin_dialog_overlay.main_poster = default_poster
+            main_plugin_navigator.page_dispatcher = default_dispatcher
+            main_plugin_navigator.page_bind_timeout_millis = default_bind_timeout
         }
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        executor.shutdownNow()
     }
 }

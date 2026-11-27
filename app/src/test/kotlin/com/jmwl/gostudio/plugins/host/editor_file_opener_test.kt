@@ -187,4 +187,22 @@ class editor_file_opener_queue_test {
             tmp.delete()
         }
     }
+
+    @Test
+    fun `配置重建的 unregister 保留队列与登记交给新实例`() = with_inline_poster {
+        val tmp = org.junit.rules.TemporaryFolder()
+        tmp.create()
+        try {
+            val received = mutableListOf<Pair<String, String?>>()
+            val registration = editor_file_opener.register { file, symbol -> received.add(file to symbol) }
+            editor_file_opener.open(project(tmp.root), "a.go", null)
+
+            editor_file_opener.unregister(registration, keep_for_rebuild = true)
+            editor_file_opener.dispatch_pending()
+
+            assertThat(received).hasSize(1)
+        } finally {
+            tmp.delete()
+        }
+    }
 }
