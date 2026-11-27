@@ -1,5 +1,8 @@
 package com.jmwl.gostudio.plugins
 
+import com.jmwl.gostudio.pluginruntime.form_field_def
+import com.jmwl.gostudio.pluginruntime.form_field_option
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -30,7 +33,8 @@ data class plugin_tool_def(
     val name: String,
     val kind: String,
     val icon: String = "Construction",
-    val description: String = ""
+    val description: String = "",
+    val fields: List<form_field_def> = emptyList()
 ) {
     /** 全局唯一键 */
     val key: String get() = "$plugin_id/$tool_id"
@@ -53,9 +57,39 @@ data class plugin_tool_def(
                     name = name,
                     kind = kind,
                     icon = json.optString("icon").trim().ifEmpty { "Construction" },
-                    description = json.optString("description").trim()
+                    description = json.optString("description").trim(),
+                    fields = parse_fields(json)
                 )
             }.getOrNull()
+        }
+
+        private fun parse_fields(json: JSONObject): List<form_field_def> {
+            val array = json.optJSONArray("fields") ?: return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                val field = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = field.optString("id").trim()
+                if (id.isEmpty()) return@mapNotNull null
+                form_field_def(
+                    id = id,
+                    title = field.optString("title").trim().ifEmpty { id },
+                    type = field.optString("type").trim().ifEmpty { "text" },
+                    default = field.optString("default").takeIf { it.isNotEmpty() },
+                    placeholder = field.optString("placeholder").takeIf { it.isNotEmpty() },
+                    required = field.optBoolean("required", false),
+                    pattern = field.optString("pattern").takeIf { it.isNotEmpty() },
+                    options = parse_options(field.optJSONArray("options"))
+                )
+            }
+        }
+
+        private fun parse_options(array: JSONArray?): List<form_field_option> {
+            if (array == null) return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                val option = array.optJSONObject(index) ?: return@mapNotNull null
+                val value = option.optString("value").trim()
+                if (value.isEmpty()) return@mapNotNull null
+                form_field_option(value = value, label = option.optString("label").trim().ifEmpty { value })
+            }
         }
     }
 }

@@ -1,11 +1,32 @@
 package com.jmwl.gostudio.ui.dialogs.editor
 
+import com.google.common.truth.Truth.assertThat
+import com.jmwl.gostudio.pluginruntime.form_field_def
+import com.jmwl.gostudio.pluginruntime.form_field_option
+import com.jmwl.gostudio.ui.components.select_uses_sheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+
+private fun tool_field(
+    id: String,
+    type: String = "text",
+    required: Boolean = false,
+    pattern: String? = null,
+    options: List<form_field_option> = emptyList()
+) = form_field_def(
+    id = id,
+    title = "字段-$id",
+    type = type,
+    default = null,
+    placeholder = null,
+    required = required,
+    pattern = pattern,
+    options = options
+)
 
 class tool_dialog_state_test {
 
@@ -96,6 +117,54 @@ class tool_dialog_state_test {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `required 为空与 pattern 不匹配时报错且合法输入不报`() {
+        val fields = listOf(
+            tool_field("name", required = true, pattern = "^[a-z]+$"),
+            tool_field("ratio", required = false)
+        )
+        assertThat(tool_field_errors(fields, mapOf("name" to "", "ratio" to "x")))
+            .containsKey("name")
+        assertThat(tool_field_errors(fields, mapOf("name" to "Name", "ratio" to "x")))
+            .containsKey("name")
+        assertThat(tool_field_errors(fields, mapOf("name" to "good", "ratio" to "x"))).isEmpty()
+    }
+
+    @Test
+    fun `select 选项外的值报错且 boolean 非法值报错`() {
+        val fields = listOf(
+            tool_field(
+                "mode",
+                type = "select",
+                options = listOf(form_field_option("a", "甲"), form_field_option("b", "乙"))
+            ),
+            tool_field("flag", type = "boolean")
+        )
+        assertThat(tool_field_errors(fields, mapOf("mode" to "c", "flag" to "true"))).containsKey("mode")
+        assertThat(tool_field_errors(fields, mapOf("mode" to "a", "flag" to "yes"))).containsKey("flag")
+        assertThat(tool_field_errors(fields, mapOf("mode" to "a", "flag" to "false"))).isEmpty()
+    }
+
+    @Test
+    fun `合并选项时声明字段补默认且已存值优先`() {
+        val fields = listOf(
+            tool_field("name"),
+            tool_field("mode", type = "select", options = listOf(form_field_option("a", "甲"))),
+            tool_field("flag", type = "boolean")
+        )
+        val defaults = merged_tool_options(fields, null)
+        assertThat(defaults).containsExactly("name", "", "mode", "a", "flag", "").inOrder()
+        val restored = merged_tool_options(fields, mapOf("name" to "填过的"))
+        assertThat(restored["name"]).isEqualTo("填过的")
+        assertThat(restored["mode"]).isEqualTo("a")
+    }
+
+    @Test
+    fun `select 超过六个选项走底部弹层`() {
+        assertThat(select_uses_sheet(6)).isFalse()
+        assertThat(select_uses_sheet(7)).isTrue()
     }
 
     @Test

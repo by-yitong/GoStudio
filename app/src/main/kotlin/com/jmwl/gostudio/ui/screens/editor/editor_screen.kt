@@ -1,11 +1,9 @@
 package com.jmwl.gostudio.ui.screens.editor
-
 import com.jmwl.gostudio.editor.model.editor_tab_item
 import com.jmwl.gostudio.editor.model.editor_file_node
 import com.jmwl.gostudio.editor.model.default_symbol_bar_snippets
 import com.jmwl.gostudio.editor.model.default_symbol_bar_symbols
 import com.jmwl.gostudio.project.project_ide_config
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -52,14 +50,11 @@ import io.github.rosemoe.sora.event.EventReceiver
 import io.github.rosemoe.sora.event.PublishSearchResultEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import kotlin.math.roundToInt
-
 private enum class editor_create_dialog_type { FILE, FOLDER }
-
 private data class editor_create_dialog_request(
     val type: editor_create_dialog_type,
     val parent_path: String
 )
-
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun editor_screen(
@@ -67,11 +62,6 @@ internal fun editor_screen(
     project_root_path: String,
     editor: CodeEditor,
     current_file_name: String,
-    /**
-     * 光标状态以 provider/StateFlow 传入，在最小的叶子组合里读取：
-     * 若直接以 Int/Boolean 参数传入，每次光标移动都会让整个 editor_screen 重组
-     * （顶栏/标签栏/输出面板全部重新执行），造成主线程过慢、拖动光标卡顿。
-     */
     cursor_line_provider: () -> Int,
     cursor_column_provider: () -> Int,
     cursor_selected_provider: () -> Boolean,
@@ -93,7 +83,6 @@ internal fun editor_screen(
     terminal_extra_environment: Map<String, String>,
     on_toggle_toolbar: () -> Unit,
     on_project_config_apply: (project_ide_config, () -> Unit) -> Unit,
-    /** 项目配置页「编译」：按面板当前配置交叉编译并导出 */
     on_project_config_compile: (project_ide_config) -> Unit = {},
     on_compile_cancel: () -> Unit = {},
     compile_dialog_state: editor_compile_dialog_state? = null,
@@ -105,20 +94,14 @@ internal fun editor_screen(
     on_close_all_tabs: () -> Unit,
     on_build: () -> Unit,
     on_run: () -> Unit,
-    /** 当前项目有插件任务在跑:运行按钮显示停止 */
     plugin_task_running: Boolean = false,
     on_stop_plugin_tasks: () -> Unit = {},
-    /** 菜单上下文的项目类型(当前项目配置里的 template,内置 go) */
     menu_project_kind: String? = null,
-    /** project_kind_resolver 判定出的项目类型;决定运行按钮可见性与动作列表 */
     project_kind: com.jmwl.gostudio.pluginruntime.project_kind_def? = null,
-    /** 外部想打开项目配置页时 +1 */
     project_config_open_trigger: Int = 0,
-    /** 外部想切换 Markdown 预览时 +1 */
     markdown_preview_toggle_trigger: Int = 0,
     on_save: () -> Unit,
     on_format: () -> Unit,
-    /** 浮动条「展开/折叠参数」：把光标所在调用的参数展开为 Go 多行风格/折叠回单行 */
     on_toggle_call_args: () -> Unit = {},
     on_toggle_read_only: () -> Unit,
     on_undo: () -> Unit,
@@ -130,14 +113,10 @@ internal fun editor_screen(
     on_replace_all: (String) -> Unit,
     on_clear_search: () -> Unit,
     on_insert_symbol: (String) -> Unit,
-    /** 符号栏方向键：左/右/上/下移动光标一格 */
     on_move_cursor: (editor_cursor_move) -> Unit,
-    /** 符号栏第一行符号与第二行快捷片段（来自编辑器设置，可自定义） */
     symbol_bar_symbols: List<String> = default_symbol_bar_symbols,
     symbol_bar_snippets: List<Pair<String, String>> = default_symbol_bar_snippets,
-    /** 长按符号栏 // ：注释/取消注释当前行 */
     on_toggle_comment: () -> Unit = {},
-    /** 错误面板「AI 修复」：把当前文件全部诊断发给 AI 修复 */
     on_ai_fix_diagnostics: () -> Unit = {},
     on_create_file: (String, String, editor_create_file_template) -> Unit,
     on_create_folder: (String, String) -> Unit,
@@ -162,13 +141,9 @@ internal fun editor_screen(
     on_ai_model_choice: (com.jmwl.gostudio.ai.ai_model_choice) -> Unit = {},
     ai_global_prompts_dir: java.io.File? = null,
     ai_project_prompts_dir: java.io.File? = null,
-    /** 递增触发器：外部想让 AI 弹窗打开时把这个值 +1 */
     ai_open_trigger: Int = 0,
-    /** 递增触发器：外部想让左侧日志栏打开时把这个值 +1（构建/打包前自动弹出） */
     sidebar_log_open_trigger: Int = 0,
-    /** 递增触发器：App 编译完成并进入运行界面后切走编译日志 */
     sidebar_log_close_trigger: Int = 0,
-    /** AI 设置覆盖层打开或正在退出时，禁用 AI 页自身返回处理 */
     ai_settings_visible: Boolean = false
 ) {
     val colors = app_theme_provider.colors
@@ -180,7 +155,6 @@ internal fun editor_screen(
     val is_markdown_file = selected_tab_path?.lowercase()?.let {
         it.endsWith(".md") || it.endsWith(".markdown")
     } == true
-    // Markdown 文件默认进入预览；切换文件时重新初始化模式。
     var markdown_preview_enabled by remember(selected_tab_path) { mutableStateOf(true) }
     val show_markdown_preview = has_open_file && is_markdown_file && markdown_preview_enabled
     var search_query by remember { mutableStateOf("") }
@@ -194,10 +168,8 @@ internal fun editor_screen(
     var create_dialog_request by remember { mutableStateOf<editor_create_dialog_request?>(null) }
     var show_ai_page by remember { mutableStateOf(false) }
     var show_project_config by remember { mutableStateOf(false) }
-    // 全屏 Git 页（提交历史/分支），由 Git 面板顶栏入口打开
     var show_git_page by remember { mutableStateOf(false) }
     var git_page_initial_tab by remember { mutableStateOf(git_page_tab.HISTORY) }
-
     val menu_context = com.jmwl.gostudio.pluginruntime.menu_context(
         project_kind = menu_project_kind,
         file = selected_tab_path
@@ -223,16 +195,13 @@ internal fun editor_screen(
         }
     }
     val project_action_commands = (kind_action_commands + registry_menu_actions).distinctBy { it.key }
-
     val registry_views = editor_plugin_registry_views()
     val plugin_panels = remember(registry_views) {
         editor_limited_views(registry_views, "editor.panel")
     }
-
     fun close_plugin_panel() {
         selected_tool = editor_sidebar_keys.FILE
     }
-
     fun run_menu_command_from_ui(def: com.jmwl.gostudio.pluginruntime.command_def, file: String?) {
         com.jmwl.gostudio.plugins.host.plugin_host.scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -247,7 +216,6 @@ internal fun editor_screen(
             }
         }
     }
-
     var data_tools by remember { mutableStateOf(plugin_manager.enabled_tools(tool_engine.supported_kinds)) }
     DisposableEffect(Unit) {
         val listener = {
@@ -261,7 +229,6 @@ internal fun editor_screen(
     val tool_entries = data_tools.map { it.to_editor_tool_entry() } +
         registry_tools.map { it.to_editor_tool_entry() }
     var active_tool by remember { mutableStateOf<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry?>(null) }
-
     val file_tree_extra_actions = remember(menu_project_kind) {
         { path: String ->
             com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
@@ -275,7 +242,6 @@ internal fun editor_screen(
                 }
         }
     }
-
     LaunchedEffect(ai_open_trigger) {
         if (ai_open_trigger > 0) show_ai_page = true
     }
@@ -300,7 +266,6 @@ internal fun editor_screen(
     val sidebar_offset_px = (-(drawer_width_px * (1f - drawer_progress_value))).roundToInt()
     val ime_visible = WindowInsets.ime.getBottom(density) > 0
     val show_symbol_bar = has_open_file && editor_focused && ime_visible
-
     LaunchedEffect(show_markdown_preview) {
         if (show_markdown_preview) {
             editor.clearFocus()
@@ -308,7 +273,6 @@ internal fun editor_screen(
             search_visible = false
         }
     }
-
     LaunchedEffect(drawer_open) {
         if (drawer_open) {
             editor.clearFocus()
@@ -319,10 +283,7 @@ internal fun editor_screen(
             animationSpec = tween(motion.SLOW, easing = motion.quiet)
         )
     }
-
-    // 抽屉打开时返回键先关闭抽屉
     BackHandler(enabled = drawer_open) { drawer_open = false }
-
     LaunchedEffect(sidebar_log_open_trigger) {
         if (sidebar_log_open_trigger > 0) {
             selected_tool = editor_sidebar_keys.LOG
@@ -335,29 +296,20 @@ internal fun editor_screen(
             drawer_open = false
         }
     }
-
-    // AI 页面打开时返回键先关闭页面
     BackHandler(enabled = show_ai_page) { show_ai_page = false }
-
-    // 项目配置页打开时返回键先关闭页面
     BackHandler(enabled = show_project_config) { show_project_config = false }
-
-    // 全屏 Git 页打开时返回键先关闭页面
     BackHandler(enabled = show_git_page) { show_git_page = false }
-
     LaunchedEffect(search_visible) {
         if (search_visible) {
             search_expanded = false
             search_panel_offset = Offset.Zero
         }
     }
-
     LaunchedEffect(has_open_file) {
         if (!has_open_file) {
             search_visible = false
         }
     }
-
     DisposableEffect(editor) {
         val receipt = editor.subscribeEvent(PublishSearchResultEvent::class.java, EventReceiver { event, _ ->
             search_has_match = runCatching {
@@ -367,7 +319,6 @@ internal fun editor_screen(
         })
         onDispose { receipt.unsubscribe() }
     }
-
     LaunchedEffect(search_visible, has_open_file, search_query, search_match_case, search_whole_word, search_regex) {
         if (search_visible && has_open_file) {
             search_has_match = on_search_change(search_query, search_match_case, search_whole_word, search_regex)
@@ -376,7 +327,6 @@ internal fun editor_screen(
             on_clear_search()
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -426,7 +376,6 @@ internal fun editor_screen(
                             on_open_tool = { active_tool = it }
                         )
                     }
-                    // 顶栏正下方的编辑工具栏：收编原右上角浮动条（热区过小且遮挡代码）
                     if (has_open_file && !show_markdown_preview) {
                         editor_toolbar(
                             can_undo = can_undo,
@@ -445,7 +394,6 @@ internal fun editor_screen(
                             on_open_tool = { active_tool = it }
                         )
                     }
-                    // 文件标签栏保持在顶部
                     if (has_open_file) {
                         editor_tabs_bar(
                             tabs = tabs,
@@ -476,8 +424,6 @@ internal fun editor_screen(
                             modifier = Modifier.fillMaxSize(),
                             on_focus_change = { focused -> editor_focused = focused }
                         )
-
-                        // 左下角行列号（独立叶子：光标移动只重组这一小块）
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -488,7 +434,6 @@ internal fun editor_screen(
                                 cursor_column_provider = cursor_column_provider
                             )
                         }
-
                         androidx.compose.animation.AnimatedVisibility(
                             visible = search_visible,
                             modifier = Modifier
@@ -537,9 +482,6 @@ internal fun editor_screen(
                         )
                     }
                 }
-
-                // 符号栏作为编辑器布局的一部分，让 CodeEditor 的可用高度同步收缩。
-                // 这样自动补全弹窗只会出现在编辑器区域内，不会压到键盘上方的符号输入区。
                 if (show_symbol_bar) {
                     editor_symbol_bar(
                         on_insert = on_insert_symbol,
@@ -549,13 +491,9 @@ internal fun editor_screen(
                         on_toggle_comment = on_toggle_comment
                     )
                 }
-
-                // 底部只留导航条安全距离
                 Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
-
-        // 左缘右滑：跟手拉出左侧抽屉
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -598,8 +536,6 @@ internal fun editor_screen(
                     }
                 }
         )
-
-        // 右缘左滑：打开 AI 聊天窗口
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -620,7 +556,6 @@ internal fun editor_screen(
                     }
                 }
         )
-
         if (drawer_open || drawer_progress_value > 0f) {
             editor_sidebar(
                 drawer_width = drawer_width,
@@ -676,7 +611,6 @@ internal fun editor_screen(
                 }
             )
         }
-
         if (drawer_open) {
             Box(
                 modifier = Modifier
@@ -687,8 +621,6 @@ internal fun editor_screen(
                     }
             )
         }
-
-
         create_dialog_request?.let { request ->
             editor_create_entry_dialog(
                 is_folder = request.type == editor_create_dialog_type.FOLDER,
@@ -703,15 +635,12 @@ internal fun editor_screen(
                 on_dismiss = { create_dialog_request = null }
             )
         }
-
         active_tool?.let { tool ->
             com.jmwl.gostudio.ui.dialogs.editor.editor_tool_dialog(
                 tool = tool,
                 on_dismiss = { active_tool = null }
             )
         }
-
-        // AI 助手全屏页面（点击顶栏 AI 图标进入）
         AnimatedVisibility(
             visible = show_ai_page,
             enter = slideInHorizontally(
@@ -729,7 +658,6 @@ internal fun editor_screen(
                     agent = agent,
                     on_close = { show_ai_page = false },
                     on_open_settings = {
-                        // 保持 AI 页面在下层：设置页关闭后返回这里，而不是退出到工作区
                         on_open_ai_settings()
                     },
                     current_choice = ai_current_choice,
@@ -745,8 +673,6 @@ internal fun editor_screen(
                 show_ai_page = false
             }
         }
-
-        // 项目配置全屏页（顶栏「更多」菜单进入；原为左侧抽屉工具页签）
         AnimatedVisibility(
             visible = show_project_config,
             enter = slideInHorizontally(
@@ -798,8 +724,6 @@ internal fun editor_screen(
                 )
             }
         }
-
-        // 全屏 Git 页（提交历史/分支），侧栏 Git 面板顶栏入口进入；与 AI 页覆盖层同层级
         if (show_git_page) {
             editor_git_page(
                 project_root_path = project_root_path,
@@ -809,17 +733,12 @@ internal fun editor_screen(
         }
     }
 }
-
-/**
- * Markdown 工作区预览：复用 AI 会话的轻量 Markdown 渲染器。
- */
 @Composable
 private fun markdown_preview_panel(
     text: String,
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors
-
     Box(
         modifier = modifier
             .background(colors.editor_bg)
@@ -840,10 +759,6 @@ private fun markdown_preview_panel(
         }
     }
 }
-
-/**
- * 左下角行列号 chip：独立的叶子组合，光标移动只重组它。
- */
 @Composable
 private fun editor_cursor_position_chip(
     cursor_line_provider: () -> Int,

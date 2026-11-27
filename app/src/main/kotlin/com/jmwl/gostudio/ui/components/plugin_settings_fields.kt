@@ -73,6 +73,10 @@ fun plugin_settings_fields(
 
 private val setting_field_types = setOf("boolean", "string", "number", "select")
 
+internal const val select_sheet_threshold = 6
+
+internal fun select_uses_sheet(option_count: Int): Boolean = option_count > select_sheet_threshold
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun plugin_setting_field(
@@ -149,7 +153,7 @@ private fun plugin_setting_select(
             Text(def.description, fontSize = 11.sp, color = colors.card_text_subtitle)
         }
         Spacer(Modifier.height(6.dp))
-        if (def.options.size > 6) {
+        if (select_uses_sheet(def.options.size)) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
