@@ -113,7 +113,7 @@ private fun sweep_marked_processes(session_id: String, signal: Int) {
 
 internal const val collect_grace_millis = 2_000L
 
-internal fun stop_guest_session(process: Process, session_id: String, stdin_stream: OutputStream?) {
+fun stop_guest_session(process: Process, session_id: String, stdin_stream: OutputStream?) {
     runCatching { stdin_stream?.close() }
     runCatching {
         try {

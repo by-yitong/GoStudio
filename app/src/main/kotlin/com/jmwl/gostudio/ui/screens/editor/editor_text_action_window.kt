@@ -21,10 +21,13 @@ class editor_text_action_window(
     private val can_show_details: () -> Boolean = { false },
     private val on_show_details: () -> Unit = {},
     private val can_show_goto: () -> Boolean = { false },
-    private val on_goto_definition: () -> Unit = {}
+    private val on_goto_definition: () -> Unit = {},
+    private val can_toggle_block_comment: () -> Boolean = { false },
+    private val on_toggle_block_comment: () -> Unit = {}
 ) : EditorTextActionWindow(editor) {
 
     private var comment_button: ImageButton? = null
+    private var block_comment_button: ImageButton? = null
     private var ai_button: ImageButton? = null
     private var details_button: ImageButton? = null
     private var goto_button: ImageButton? = null
@@ -32,6 +35,8 @@ class editor_text_action_window(
     init {
         val comment = create_comment_button()
         comment_button = comment
+        val block_comment = create_block_comment_button()
+        block_comment_button = block_comment
         val ai = create_ai_button()
         ai_button = ai
         val details = create_details_button()
@@ -41,6 +46,7 @@ class editor_text_action_window(
         val scroll_view = getView().findViewById<HorizontalScrollView>(SoraR.id.panel_hv)
         val action_container = scroll_view?.getChildAt(0) as? LinearLayout
         action_container?.addView(comment)
+        action_container?.addView(block_comment)
         action_container?.addView(ai)
         action_container?.addView(details)
         action_container?.addView(goto)
@@ -51,6 +57,12 @@ class editor_text_action_window(
         val should_uncomment = current_comment_action()
         comment_button?.visibility = if (editor.cursor.isSelected && editor.isEditable && should_uncomment != null) {
             update_comment_button_mode(should_uncomment)
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        // 块注释按钮：选中文本且语言声明了块注释符时显示
+        block_comment_button?.visibility = if (editor.cursor.isSelected && editor.isEditable && can_toggle_block_comment()) {
             View.VISIBLE
         } else {
             View.GONE
@@ -86,6 +98,14 @@ class editor_text_action_window(
     private fun create_comment_button(): ImageButton {
         return create_action_button(R.drawable.ic_editor_comment, "注释") {
             on_toggle_comment()
+            dismiss()
+        }
+    }
+
+    /** 块注释动作按钮：给选中区域加上/去掉语言的块注释符 */
+    private fun create_block_comment_button(): ImageButton {
+        return create_action_button(R.drawable.ic_editor_comment, "块注释") {
+            on_toggle_block_comment()
             dismiss()
         }
     }
@@ -149,6 +169,7 @@ class editor_text_action_window(
     private fun apply_action_button_color() {
         val color = editor.colorScheme.getColor(EditorColorScheme.TEXT_ACTION_WINDOW_ICON_COLOR)
         comment_button?.setColorFilter(color)
+        block_comment_button?.setColorFilter(color)
         ai_button?.setColorFilter(color)
         details_button?.setColorFilter(color)
         goto_button?.setColorFilter(color)

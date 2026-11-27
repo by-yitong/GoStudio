@@ -68,6 +68,7 @@ object plugin_host {
             cache_dir = File(app.cacheDir, "plugins"),
             app_context = app
         )
+        language_registry_host.install_all()
     }
 
     internal fun install_runtime(plugins_dir: File, data_dir: File, cache_dir: File, app_context: Context) {

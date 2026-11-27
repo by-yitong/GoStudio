@@ -185,9 +185,12 @@ internal fun apply_textmate_language_settings(
     settings: editor_settings_state,
     file_path: String?
 ) {
-    val go_file = is_go_file(file_path)
+    val registered_language = file_path?.let { path ->
+        com.jmwl.gostudio.plugins.host.language_registry_host.language_for(java.io.File(path).name)
+    }
+    val is_go = registered_language?.id == "go"
     language.useTab(true)
     language.setTabSize(settings.tab_size.coerceIn(2, 8))
-    language.setAutoCompleteEnabled(settings.auto_completion && go_file)
-    language.setCompleterKeywords(if (go_file) go_completion_keywords else emptyArray())
+    language.setAutoCompleteEnabled(settings.auto_completion && registered_language != null)
+    language.setCompleterKeywords(if (is_go) go_completion_keywords else emptyArray())
 }

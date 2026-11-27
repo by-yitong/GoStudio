@@ -65,6 +65,10 @@ class gostudio_application : Application() {
         plugin_manager.init(this)
         // 内置插件随 APK 发布：启动时释放到插件目录（版本升级覆盖，启用状态不动）
         plugin_manager.release_builtin_plugins(this)
+
+        // TextMate 资产先于插件平台就绪：语言登记时要从 assets 读语法文件
+        init_textmate()
+
         com.jmwl.gostudio.plugins.host.plugin_host.init(this)
         com.jmwl.gostudio.plugins.host.builtin_editor_commands.register()
         com.jmwl.gostudio.plugins.host.builtin_project_contributions.register()
@@ -81,7 +85,6 @@ class gostudio_application : Application() {
             }
         }
 
-        init_textmate()
         start_keep_alive_service()
         app_lifecycle_observer.init(this)
         setup_uncaught_exception_handler()
@@ -112,22 +115,15 @@ class gostudio_application : Application() {
         }
     }
 
-    fun get_language_scope_name(file_name: String): String {
-        return when {
-            file_name.endsWith(".go", ignoreCase = true) -> "source.go"
-            file_name.equals("go.mod", ignoreCase = true) -> "source.go"
-            file_name.equals("go.sum", ignoreCase = true) -> "source.go"
-            file_name.endsWith(".json", ignoreCase = true) -> "source.json"
-            file_name.equals(".env", ignoreCase = true) ||
-                file_name.startsWith(".env.", ignoreCase = true) -> "source.dotenv"
-            else -> "source.go" // GoStudio 默认按 Go 处理
-        }
+    /** 文件 → TextMate scope;未登记语言返回 null(按纯文本处理,不再默认当成 Go) */
+    fun get_language_scope_name(file_name: String): String? {
+        return com.jmwl.gostudio.plugins.host.language_registry_host.scope_name_for(file_name)
     }
 
     fun create_textmate_language(file_name: String): TextMateLanguage? {
         if (!textmate_initialized) return null
 
-        val scope_name = get_language_scope_name(file_name)
+        val scope_name = get_language_scope_name(file_name) ?: return null
         return try {
             TextMateLanguage.create(scope_name, false)
         } catch (e: Exception) {

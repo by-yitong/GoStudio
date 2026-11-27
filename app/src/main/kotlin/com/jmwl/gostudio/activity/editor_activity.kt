@@ -67,7 +67,6 @@ import com.jmwl.gostudio.project.project_ide_config
 import com.jmwl.gostudio.project.project_kind
 import com.jmwl.gostudio.project.project_kind_resolver
 import com.jmwl.gostudio.project.project_manager
-import com.jmwl.gostudio.lsp.gopls.gopls_lsp_config
 import com.jmwl.gostudio.lsp.gopls.gopls_lsp_project
 import com.jmwl.gostudio.lsp.gopls.translation.gopls_translation_settings
 import com.jmwl.gostudio.lsp.gopls.apply_code_action
@@ -77,6 +76,8 @@ import com.jmwl.gostudio.lsp.gopls.warm_up_analysis
 import com.jmwl.gostudio.lsp.gopls.request_code_actions
 import com.jmwl.gostudio.lsp.gopls.request_definition
 import com.jmwl.gostudio.lsp.gopls.request_hover
+import com.jmwl.gostudio.lsp.gopls_lsp_project_handle
+import com.jmwl.gostudio.lsp.language_lsp_manager
 import com.jmwl.gostudio.editor.theme.editor_theme_manager
 import com.jmwl.gostudio.ui.dialogs.editor.editor_exit_confirm_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_unsaved_file_dialog
@@ -86,7 +87,6 @@ import com.jmwl.gostudio.ui.theme.motion
 import com.jmwl.gostudio.gostudio_application
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
-import io.github.rosemoe.sora.lsp.client.languageserver.LspFeature
 import io.github.rosemoe.sora.lsp.editor.LspEditor
 import io.github.rosemoe.sora.lsp.editor.LspLanguage
 import io.github.rosemoe.sora.lsp.editor.LspEditorStatus
@@ -124,8 +124,7 @@ class editor_activity : ComponentActivity() {
     /** 项目文件监听：终端(proot)里 git pull / touch / rm 等外部变更自动刷新文件树与打开的 tab */
     private var project_watcher: editor_file_watcher? = null
     private var textmate_prewarm_started = false
-    private var gopls_project: gopls_lsp_project? = null
-    private var gopls_connect_job: Job? = null
+    private var language_connect_job: Job? = null
     private var gopls_warmup_job: Job? = null
     private val gopls_skipped_files = mutableSetOf<String>()
 
@@ -270,6 +269,12 @@ class editor_activity : ComponentActivity() {
         editor_action_dispatcher.attach { key, args ->
             withContext(Dispatchers.Main) { run_editor_command(key, args) }
         }
+        com.jmwl.gostudio.plugins.host.builtin_go_lsp.stderr_sink = { line ->
+            val message = clean_gopls_log_line(line)
+            if (message != null) {
+                lifecycleScope.launch(Dispatchers.Main) { output_panel_state.append_log("gopls: $message") }
+            }
+        }
         val project_handle = ProjectHandle(
             root = project_dir,
             name = state.project_name,
@@ -337,9 +342,8 @@ class editor_activity : ComponentActivity() {
         file_tree_job?.cancel()
         project_watcher?.stop()
         project_watcher = null
-        gopls_connect_job?.cancel()
-        gopls_project?.dispose()
-        gopls_project = null
+        language_connect_job?.cancel()
+        language_lsp_manager.dispose_project(project_dir)
         val tab_editors = state.open_tabs.mapNotNull { tab -> tab.editor }.toSet()
         state.open_tabs.toList().forEach { tab -> release_tab_editor(tab) }
         if (::editor.isInitialized && editor !in tab_editors) {
@@ -593,35 +597,47 @@ class editor_activity : ComponentActivity() {
             on_selection_changed = { changed_editor -> handle_editor_selection_changed(changed_editor) },
             current_comment_action = { current_line_comment_action() },
             on_toggle_comment = { toggle_line_comment() },
+            can_toggle_block_comment = { current_block_comment_tokens() != null },
+            on_toggle_block_comment = { toggle_block_comment() },
             on_ai_action = { action, selection -> handle_ai_action_from_editor(action, selection) },
             can_show_details = { can_request_hover_details() },
             on_show_details = { open_hover_detail_sheet() },
             can_show_goto = {
                 val path = state.current_file_path
-                path != null && is_go_file(path) && gopls_project != null
+                path != null && current_file_language_id() == "go" && go_lsp_project() != null
             },
             on_goto_definition = { goto_definition() },
             initial_styles_timeout_ms = initial_editor_styles_timeout_ms
         )
     }
 
-    /** 长按工具栏「详情」按钮可见性：当前文件是 .go 且 gopls 已连接且 hover 设置开启。 */
+    /** 当前文件的语言 id(未登记返回 null = 纯文本) */
+    private fun current_file_language_id(): String? {
+        val name = state.current_file_path?.let { File(it).name } ?: return null
+        return com.jmwl.gostudio.plugins.host.language_registry_host.language_for(name)?.id
+    }
+
+    /** 当前项目的 gopls 实例(由内置语言工厂创建;仅 Go 专属功能使用) */
+    private fun go_lsp_project(): gopls_lsp_project? =
+        com.jmwl.gostudio.plugins.host.builtin_go_lsp.of(project_dir)
+
+    /** 长按工具栏「详情」按钮可见性：当前文件语言是 Go 且 gopls 已连接且 hover 设置开启。 */
     private fun can_request_hover_details(): Boolean {
         val path = state.current_file_path ?: return false
-        if (!is_go_file(path)) return false
+        if (current_file_language_id() != "go") return false
         if (!state.editor_settings.gopls_hover) return false
-        val project = gopls_project ?: return false
+        val project = go_lsp_project() ?: return false
         return project.is_hover_available(File(path))
     }
 
     /** 打开符号详情弹层：取当前选区（或光标）中点请求 gopls hover，结果交给底部弹窗。 */
     private fun open_hover_detail_sheet() {
-        val project = gopls_project ?: run {
+        val project = go_lsp_project() ?: run {
             app_toast.show(this, "gopls 未就绪", app_toast.LENGTH_SHORT)
             return
         }
         val path = state.current_file_path ?: return
-        if (!is_go_file(path)) return
+        if (current_file_language_id() != "go") return
         if (!::editor.isInitialized) return
 
         // 选区中点落在符号内部；无选区时用光标位置
@@ -744,7 +760,7 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun apply_editor_settings(settings: editor_settings_state) {
-        val gopls_settings_changed = state.editor_settings.gopls_enabled != settings.gopls_enabled ||
+        val language_settings_changed = state.editor_settings.gopls_enabled != settings.gopls_enabled ||
             state.editor_settings.gopls_completion != settings.gopls_completion ||
             state.editor_settings.gopls_signature_help != settings.gopls_signature_help ||
             state.editor_settings.gopls_document_highlight != settings.gopls_document_highlight ||
@@ -752,15 +768,16 @@ class editor_activity : ComponentActivity() {
             state.editor_settings.gopls_hover != settings.gopls_hover
         state.editor_settings = settings
         save_editor_settings(this, settings)
-        gopls_project?.update_translation_settings(
+        com.jmwl.gostudio.plugins.host.builtin_go_lsp.update_translation_settings(
+            project_dir,
             gopls_translation_settings(
                 enabled = settings.gopls_translate_documentation,
                 endpoint = settings.gopls_translation_endpoint,
                 backend_api_key = settings.gopls_translation_api_key
             )
         )
-        if (gopls_settings_changed) {
-            reset_gopls_project()
+        if (language_settings_changed) {
+            reset_language_service()
         }
         open_editors().forEach { tab_editor ->
             apply_editor_behavior_settings(
@@ -806,8 +823,8 @@ class editor_activity : ComponentActivity() {
             .onSuccess {
                 on_saved()
                 app_toast.show(this, "项目配置已应用", app_toast.LENGTH_SHORT)
-                // 配置变更后重启 gopls，让其重新加载构建约束等
-                reset_gopls_project()
+                // 配置变更后重启语言服务，让其重新加载构建约束等
+                reset_language_service()
             }
             .onFailure { error ->
                 app_toast.show(this, "项目配置保存失败: ${error.message}", app_toast.LENGTH_LONG)
@@ -1441,8 +1458,10 @@ class editor_activity : ComponentActivity() {
     private fun format_current_file() {
         val file_path = state.current_file_path ?: return
         if (state.read_only) return
-        if (is_go_file(file_path) && !state.editor_settings.gopls_formatting) {
-            app_toast.show(this, "gopls 格式化已关闭", app_toast.LENGTH_SHORT)
+        if (language_lsp_manager.has_language_service(File(file_path).name) &&
+            !state.editor_settings.gopls_formatting
+        ) {
+            app_toast.show(this, "语言服务格式化已关闭", app_toast.LENGTH_SHORT)
             return
         }
         val cursor = editor.cursor
@@ -2206,11 +2225,11 @@ class editor_activity : ComponentActivity() {
         if (_goto_in_progress.value) return
         val tab = active_tab() ?: return
         val file = File(tab.file_path)
-        val project = gopls_project ?: run {
+        val project = go_lsp_project() ?: run {
             app_toast.show(this, "gopls 未就绪", app_toast.LENGTH_SHORT)
             return
         }
-        if (!is_go_file(file.absolutePath)) return
+        if (current_file_language_id() != "go") return
         val cursor_line = editor.cursor.leftLine
         val cursor_column = editor.cursor.leftColumn
 
@@ -2551,13 +2570,13 @@ class editor_activity : ComponentActivity() {
     private fun on_project_file_saved(file_path: String) {
         val saved_file = File(file_path)
         val go_mod_file = File(project_dir, "go.mod")
-        // 保存 go.mod 后重启 gopls，让其重新加载模块依赖与构建约束
+        // 保存 go.mod 后重启语言服务，让其重新加载模块依赖与构建约束
         if (saved_file.absolutePath == go_mod_file.absolutePath &&
-            detected_project_info.kind == project_kind.GO &&
+            current_file_language_id() == "go" &&
             go_build_job?.isActive != true
         ) {
-            output_panel_state.append_log("go.mod 已保存，重启 gopls")
-            reset_gopls_project()
+            output_panel_state.append_log("go.mod 已保存，重启语言服务")
+            reset_language_service()
         }
     }
 
@@ -2670,25 +2689,15 @@ class editor_activity : ComponentActivity() {
         update_history_state()
         editor.requestFocus()
         schedule_block_end_hints_update()
-        connect_gopls_if_needed(tab)
+        connect_language_service_if_needed(tab)
     }
 
-    private fun disabled_gopls_features(settings: editor_settings_state): Set<LspFeature> {
-        return buildSet {
-            if (!settings.gopls_completion) add(LspFeature.Completion)
-            if (!settings.gopls_signature_help) add(LspFeature.SignatureHelp)
-            if (!settings.gopls_document_highlight) add(LspFeature.DocumentHighlight)
-            if (!settings.gopls_formatting) add(LspFeature.Formatting)
-            if (!settings.gopls_hover) add(LspFeature.Hover)
-        }
-    }
-
-    private fun reset_gopls_project() {
-        gopls_connect_job?.cancel()
+    /** 编辑器设置或项目配置变更、go.mod 保存后:释放并重连当前文件的语言服务 */
+    private fun reset_language_service() {
+        language_connect_job?.cancel()
         restore_editor_languages_from_lsp()
-        gopls_project?.dispose()
-        gopls_project = null
-        active_tab()?.let { connect_gopls_if_needed(it) }
+        language_lsp_manager.dispose_project(project_dir)
+        active_tab()?.let { connect_language_service_if_needed(it) }
     }
 
     private fun restore_editor_languages_from_lsp() {
@@ -2700,65 +2709,46 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    private fun connect_gopls_if_needed(tab: editor_open_tab) {
-        gopls_connect_job?.cancel()
+    private fun connect_language_service_if_needed(tab: editor_open_tab) {
+        language_connect_job?.cancel()
         val file = File(tab.file_path)
-        if (!is_go_file(file.absolutePath)) return
+        val language = com.jmwl.gostudio.plugins.host.language_registry_host.language_for(file.name) ?: return
         if (!state.editor_settings.gopls_enabled) return
-        if (!toolchain_manager.is_gopls_installed()) {
+        if (!language_lsp_manager.has_language_service(file.name)) return
+        if (language.id == "go" && !toolchain_manager.is_gopls_installed()) {
             log_gopls_skip_once(file, "gopls 未安装，请在「开发工具」中安装 Go 工具链")
             return
         }
+        val handle = language_lsp_manager.prepare(file) ?: return
+        val go_project = if (language.id == "go") {
+            (handle as? gopls_lsp_project_handle)?.project ?: return
+        } else {
+            null
+        }
 
-        val project_environment = toolchain_manager.project_environment(project_dir.absolutePath)
-        val disabled_features = disabled_gopls_features(state.editor_settings)
-        // gopls 实际路径由探测结果决定（apt=/usr/bin/gopls，go install=/home/go/bin/gopls，手动=/usr/local/go/bin/gopls）
-        val gopls_command = toolchain_manager.installed_go()?.gopls_proot_path ?: "/usr/bin/gopls"
-        val lsp_project = gopls_project ?: gopls_lsp_project(
-            project_dir = project_dir,
-            disabled_features = disabled_features,
-            translation_settings = gopls_translation_settings(
-                enabled = state.editor_settings.gopls_translate_documentation,
-                endpoint = state.editor_settings.gopls_translation_endpoint,
-                backend_api_key = state.editor_settings.gopls_translation_api_key
-            ),
-            config_factory = { working_dir ->
-                gopls_lsp_config(
-                    runtime_paths = toolchain_runtime_provider.paths(),
-                    project_dir = project_dir,
-                    path = project_environment.environment["PATH"] ?: toolchain_manager.proot_path(),
-                    gopls_command = gopls_command,
-                    extra_environment = project_environment.environment,
-                    disabled_features = disabled_features,
-                    on_stderr = on_stderr@{ line ->
-                        val message = clean_gopls_log_line(line) ?: return@on_stderr
-                        lifecycleScope.launch(Dispatchers.Main) { output_panel_state.append_log("gopls: $message") }
-                    }
-                )
-            }
-        ).also { gopls_project = it }
-
-        gopls_connect_job = lifecycleScope.launch {
-            val lsp_editor = lsp_project.get_or_create_editor(file, editor)
-            lsp_editor.isEnableHover = state.editor_settings.gopls_hover
-            lsp_editor.isEnableSignatureHelp = state.editor_settings.gopls_signature_help
-            lsp_editor.eventListener = { _, new_status, old_status ->
-                if (new_status != old_status) {
-                    log_gopls_status(file, new_status)
-                    if (new_status == LspEditorStatus.CONNECTED) {
-                        // 连接完成后 gopls 很快会推送首批诊断，稍等再读容器
-                        schedule_diagnostics_refresh(1500L)
-                        // VS Code 式预热：后台强制 gopls 完成当前文件依赖树类型检查，
-                        // 让 net/http 这类冷包的首次签名提示/补全不再超时
-                        warm_up_gopls(file)
+        language_connect_job = lifecycleScope.launch {
+            val lsp_editor = go_project?.get_or_create_editor(file, editor)
+            if (go_project != null && lsp_editor != null) {
+                lsp_editor.isEnableHover = state.editor_settings.gopls_hover
+                lsp_editor.isEnableSignatureHelp = state.editor_settings.gopls_signature_help
+                lsp_editor.eventListener = { _, new_status, old_status ->
+                    if (new_status != old_status) {
+                        log_gopls_status(file, new_status)
+                        if (new_status == LspEditorStatus.CONNECTED) {
+                            // 连接完成后 gopls 很快会推送首批诊断，稍等再读容器
+                            schedule_diagnostics_refresh(1500L)
+                            // VS Code 式预热：后台强制 gopls 完成当前文件依赖树类型检查，
+                            // 让 net/http 这类冷包的首次签名提示/补全不再超时
+                            warm_up_gopls(file)
+                        }
                     }
                 }
             }
-            if (!lsp_editor.isConnected) {
-                output_panel_state.append_log("gopls: 正在连接 ${file.name}")
-                val connected = lsp_project.connect(file, editor)
+            if (lsp_editor == null || !lsp_editor.isConnected) {
+                output_panel_state.append_log("${language.name}: 正在连接 ${file.name}")
+                val connected = language_lsp_manager.connect(file, editor)
                 if (!connected) {
-                    output_panel_state.append_log("gopls: 连接失败 ${file.name}", editor_output_line_level.ERROR)
+                    output_panel_state.append_log("${language.name}: 连接失败 ${file.name}", editor_output_line_level.ERROR)
                 }
             }
         }
@@ -2831,7 +2821,7 @@ class editor_activity : ComponentActivity() {
     /** 编辑后防抖刷新诊断（gopls 推送有延迟，默认 800ms 后读容器）。 */
     /** VS Code 式预热：连上 gopls 后台请求一次 documentSymbol，强制完成依赖树类型检查。 */
     private fun warm_up_gopls(file: File) {
-        val project = gopls_project ?: return
+        val project = go_lsp_project() ?: return
         gopls_warmup_job?.cancel()
         gopls_warmup_job = lifecycleScope.launch(Dispatchers.IO) {
             val start = android.os.SystemClock.elapsedRealtime()
@@ -2853,7 +2843,7 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun refresh_file_diagnostics() {
-        val project = gopls_project
+        val project = go_lsp_project()
         val path = state.current_file_path
         if (project == null || path == null) {
             file_diagnostics = emptyList()
@@ -2870,7 +2860,7 @@ class editor_activity : ComponentActivity() {
         navigate_to_structure_line(diagnostic.line)
         sheet_actions_job?.cancel()
         sheet_actions_job = lifecycleScope.launch {
-            val project = gopls_project
+            val project = go_lsp_project()
             val path = state.current_file_path
             val actions = if (project != null && path != null) {
                 runCatching {
@@ -2886,7 +2876,7 @@ class editor_activity : ComponentActivity() {
 
     /** 应用快速修复后：关闭弹层并延时刷新诊断。 */
     private fun apply_diagnostic_action(action: com.jmwl.gostudio.lsp.gopls.gopls_code_action) {
-        val project = gopls_project
+        val project = go_lsp_project()
         val path = state.current_file_path
         if (project != null && path != null) {
             val ok = runCatching { project.apply_code_action(File(path), action) }.getOrDefault(false)
@@ -2978,9 +2968,9 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun release_tab_editor(tab: editor_open_tab) {
-        gopls_project?.let { project ->
-            val file = File(tab.file_path)
-            lifecycleScope.launch(Dispatchers.IO) { project.close_file(file) }
+        val file = File(tab.file_path)
+        lifecycleScope.launch(Dispatchers.IO) {
+            language_lsp_manager.close_file(file)
         }
         tab_lifecycle.release(tab)
     }
@@ -3260,8 +3250,22 @@ class editor_activity : ComponentActivity() {
         return current_line_comment_state()?.should_uncomment
     }
 
+    /** 当前文件语言的行注释符(没有返回 null,注释按钮不显示) */
+    private fun current_line_comment_token(): String? {
+        val path = state.current_file_path ?: return null
+        return com.jmwl.gostudio.plugins.host.language_registry_host.line_comment_for(File(path).name)
+    }
+
+    /** 当前文件语言的块注释符(open/close,没有返回 null,块注释按钮不显示) */
+    private fun current_block_comment_tokens(): List<String>? {
+        val path = state.current_file_path ?: return null
+        val tokens = com.jmwl.gostudio.plugins.host.language_registry_host.block_comment_for(File(path).name) ?: return null
+        return tokens.takeIf { it.size >= 2 }
+    }
+
     private fun current_line_comment_state(): editor_line_comment_state? {
         if (state.current_file_path == null) return null
+        val comment_token = current_line_comment_token() ?: return null
 
         val cursor = editor.cursor
         val text = editor.text
@@ -3281,13 +3285,14 @@ class editor_activity : ComponentActivity() {
         }
 
         val target_lines = (start_line..end_line).map { line -> line to text.getLineString(line) }
-        return create_line_comment_state(target_lines)
+        return create_line_comment_state(target_lines, comment_token)
     }
 
     private fun toggle_line_comment() {
         if (state.read_only || state.current_file_path == null) return
 
         val comment_state = current_line_comment_state() ?: return
+        val comment_token = comment_state.comment_token
         val text = editor.text
 
         text.beginBatchEdit()
@@ -3297,16 +3302,57 @@ class editor_activity : ComponentActivity() {
 
                 val indent_length = line_comment_indent_length(line_text)
                 if (comment_state.should_uncomment) {
-                    if (!is_toggleable_line_comment(line_text)) return@forEach
+                    if (!is_toggleable_line_comment(line_text, comment_token)) return@forEach
 
                     val after_indent = line_text.substring(indent_length)
                     when {
-                        after_indent.startsWith("// ") -> text.delete(line, indent_length, line, indent_length + 3)
-                        after_indent.startsWith("//") -> text.delete(line, indent_length, line, indent_length + 2)
+                        after_indent.startsWith("$comment_token ") ->
+                            text.delete(line, indent_length, line, indent_length + comment_token.length + 1)
+                        after_indent.startsWith(comment_token) ->
+                            text.delete(line, indent_length, line, indent_length + comment_token.length)
                     }
-                } else if (!is_line_commented(line_text)) {
-                    text.insert(line, indent_length, "// ")
+                } else if (!is_line_commented(line_text, comment_token)) {
+                    text.insert(line, indent_length, "$comment_token ")
                 }
+            }
+        } finally {
+            text.endBatchEdit()
+        }
+
+        update_history_state()
+        editor.invalidate()
+    }
+
+    /** 块注释切换:给选中区域加上/去掉 open...close(语言声明了块注释符才可用) */
+    private fun toggle_block_comment() {
+        if (state.read_only || state.current_file_path == null) return
+
+        val tokens = current_block_comment_tokens() ?: return
+        val open_token = tokens[0]
+        val close_token = tokens[1]
+        val text = editor.text
+        val cursor = editor.cursor
+        if (!cursor.isSelected) return
+        val start = cursor.left().index
+        val end = cursor.right().index
+        if (end <= start) return
+
+        text.beginBatchEdit()
+        try {
+            val selected = text.toString().substring(start, end)
+            val open_at = selected.indexOf(open_token)
+            val close_at = selected.lastIndexOf(close_token)
+            val is_block_commented = open_at >= 0 &&
+                close_at >= open_at + open_token.length &&
+                selected.substring(0, open_at).isBlank()
+            if (is_block_commented) {
+                text.delete(start + close_at, start + close_at + close_token.length)
+                text.delete(start + open_at, start + open_at + open_token.length)
+            } else {
+                val end_position = text.getIndexer().getCharPosition(end)
+                text.insert(end_position.line, end_position.column, close_token)
+                val start_position = text.getIndexer().getCharPosition(start)
+                text.insert(start_position.line, start_position.column, open_token)
             }
         } finally {
             text.endBatchEdit()
@@ -3464,7 +3510,7 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun apply_textmate_language(file_path: String) {
-        val scope_name = gostudio_application.instance.get_language_scope_name(file_path)
+        val scope_name = com.jmwl.gostudio.plugins.host.language_registry_host.scope_name_for(File(file_path).name)
         val current_textmate_language = current_textmate_language()
 
         if (current_textmate_scope == scope_name && current_textmate_language != null) {
@@ -3489,11 +3535,11 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    private fun create_configured_textmate_language(file_path: String): TextMateLanguage {
-        return (gostudio_application.instance.create_textmate_language(file_path)
-            ?: TextMateLanguage.create("source.go", false)).also { language ->
-            apply_textmate_language_settings(language, state.editor_settings, file_path)
-        }
+    /** 未登记语言的文件按纯文本处理(不再默认当成 Go) */
+    private fun create_configured_textmate_language(file_path: String): TextMateLanguage? {
+        val language = gostudio_application.instance.create_textmate_language(file_path) ?: return null
+        apply_textmate_language_settings(language, state.editor_settings, file_path)
+        return language
     }
 
     private fun clear_editor_diagnostics() {
