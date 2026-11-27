@@ -24,6 +24,21 @@ class toolchain_archive_extractor_test {
 
     private data class entry_spec(val name: String, val mode: Int, val content: String?)
 
+    private val unix_symlink_flag = 0xA000
+
+    private fun write_tar_gz_with_duplicate_symlinks(file: File): File {
+        TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(file))).use { tar ->
+            repeat(2) {
+                val entry = TarArchiveEntry("top/link", TarArchiveEntry.LF_SYMLINK)
+                entry.linkName = "elsewhere"
+                tar.putArchiveEntry(entry)
+                tar.closeArchiveEntry()
+            }
+            tar.finish()
+        }
+        return file
+    }
+
     private fun write_tar_gz(file: File, entries: List<entry_spec>): File {
         TarArchiveOutputStream(GZIPOutputStream(FileOutputStream(file))).use { tar ->
             for (entry in entries) {
@@ -134,7 +149,7 @@ class toolchain_archive_extractor_test {
     }
 
     @Test
-    fun `目标目录已存在时先删除再落位`() {
+    fun `目标目录已存在时旧内容被整体替换`() {
         val archive = write_tar_gz(
             tmp.root.resolve("over.tar.gz"),
             listOf(entry_spec("top/old.txt", mode_plain, "new"))
@@ -147,6 +162,7 @@ class toolchain_archive_extractor_test {
 
         assertThat(File(target, "old.txt").readText()).isEqualTo("new")
         assertThat(File(target, "stale.txt").exists()).isFalse()
+        assertThat(target.parentFile!!.list()!!.filter { it != target.name }).isEmpty()
     }
 
     @Test
@@ -205,7 +221,7 @@ class toolchain_archive_extractor_test {
     fun `zip 条目没有 unix mode 时按文件名回落权限`() {
         val archive = tmp.root.resolve("nomode.zip")
         ZipArchiveOutputStream(archive).use { zip ->
-            for (name in listOf("bin/node", "bin/run.sh", "README.txt")) {
+            for (name in listOf("bin/node", "bin/run.sh", "bin/python3.12", "README.txt")) {
                 val entry = ZipArchiveEntry(name)
                 entry.setSize(1)
                 zip.putArchiveEntry(entry)
@@ -224,6 +240,8 @@ class toolchain_archive_extractor_test {
         assertThat(File(target, "bin/node").canExecute()).isTrue()
         assertThat(File(target, "bin/run.sh").canRead()).isTrue()
         assertThat(File(target, "bin/run.sh").canExecute()).isTrue()
+        assertThat(File(target, "bin/python3.12").canRead()).isTrue()
+        assertThat(File(target, "bin/python3.12").canExecute()).isTrue()
         assertThat(File(target, "README.txt").canRead()).isTrue()
         assertThat(File(target, "README.txt").canExecute()).isFalse()
     }
@@ -234,6 +252,62 @@ class toolchain_archive_extractor_test {
         assertThat(effective_unix_mode(0, "bin/run.sh")).isEqualTo(mode_exec)
         assertThat(effective_unix_mode(0, "README.txt")).isEqualTo(mode_plain)
         assertThat(effective_unix_mode(mode_plain, "bin/node")).isEqualTo(mode_plain)
+    }
+
+    @Test
+    fun `mode 回落对 bin 与 sbin 目录下的带点条目默认可执行`() {
+        assertThat(effective_unix_mode(0, "tool/bin/python3.12")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "bin/python3.12")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "sbin/daemon")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "tool/sbin/x-loader")).isEqualTo(mode_exec)
+        assertThat(effective_unix_mode(0, "lib/libfoo.so.1")).isEqualTo(mode_plain)
+        assertThat(effective_unix_mode(0, "bin/docs/readme.txt")).isEqualTo(mode_plain)
+    }
+
+    @Test
+    fun `zip 软链条目按软链解出而不是普通文件`() {
+        val archive = tmp.root.resolve("links.zip")
+        ZipArchiveOutputStream(archive).use { zip ->
+            val real = ZipArchiveEntry("top/bin/node").apply {
+                unixMode = mode_exec
+                setSize(2)
+            }
+            zip.putArchiveEntry(real)
+            zip.write("go".toByteArray())
+            zip.closeArchiveEntry()
+            val link = ZipArchiveEntry("top/bin/nodejs").apply {
+                unixMode = unix_symlink_flag or mode_exec
+                setSize("node".length.toLong())
+            }
+            zip.putArchiveEntry(link)
+            zip.write("node".toByteArray())
+            zip.closeArchiveEntry()
+            zip.finish()
+        }
+        val target = new_target("ziplink")
+
+        toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+
+        val link = File(target, "bin/nodejs")
+        assertThat(java.nio.file.Files.isSymbolicLink(link.toPath())).isTrue()
+        assertThat(java.nio.file.Files.readSymbolicLink(link.toPath()).toString()).isEqualTo("node")
+        assertThat(File(target, "bin/node").isFile).isTrue()
+        assertThat(File(target, "bin/nodejs").readText()).isEqualTo("go")
+    }
+
+    @Test
+    fun `软链创建失败时整次解压失败且目标目录不受影响`() {
+        val archive = write_tar_gz_with_duplicate_symlinks(tmp.root.resolve("dup-link.tar.gz"))
+        val target = new_target("dup-link")
+        target.mkdirs()
+        File(target, "keep.txt").writeText("keep")
+
+        assertThrows(IOException::class.java) {
+            toolchain_archive_extractor.extract(archive, target, strip_components = 1)
+        }
+
+        assertThat(target.list()!!.toList()).containsExactly("keep.txt")
+        assertThat(target.parentFile!!.list()!!.filter { it != target.name }).isEmpty()
     }
 
     @Test

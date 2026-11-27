@@ -12,6 +12,8 @@ import com.jmwl.gostudio.toolchain.install_gopls
 
 object builtin_toolchain_contributions {
 
+    internal val version_pattern_with_optional_v = "[vV]?([0-9]+\\.[0-9.]+)"
+
     fun register() {
         plugin_host.runtime.registry.add_builtin(builtin_owner) {
             toolchain(
@@ -45,7 +47,7 @@ object builtin_toolchain_contributions {
                 detect = { null },
                 install = { log -> install_gopls({ log.log(it) }, { log.progress(it) }) },
                 uninstall_recipe = toolchain_recipe.delete("/home/go/bin/gopls"),
-                detect_recipe = toolchain_detect_recipe.guest_command(listOf("gopls", "version"), "v([0-9.]+)")
+                detect_recipe = toolchain_detect_recipe.guest_command(listOf("gopls", "version"), version_pattern_with_optional_v)
             )
             toolchain(
                 id = "gcc",
@@ -67,7 +69,7 @@ object builtin_toolchain_contributions {
                 detect = { null },
                 install = { log -> install_garble({ log.log(it) }, { log.progress(it) }) },
                 uninstall_recipe = toolchain_recipe.delete("/home/go/bin/garble"),
-                detect_recipe = toolchain_detect_recipe.guest_command(listOf("garble", "version"), "v([0-9.]+)")
+                detect_recipe = toolchain_detect_recipe.guest_command(listOf("garble", "version"), version_pattern_with_optional_v)
             )
         }
     }

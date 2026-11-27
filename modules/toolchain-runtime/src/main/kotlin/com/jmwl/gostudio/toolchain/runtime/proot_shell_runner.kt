@@ -53,6 +53,7 @@ class proot_shell_runner(
         val process = ProcessBuilder(proot_command)
             .apply { environment().putAll(proot_env) }
             .start()
+        runCatching { process.outputStream.close() }
         val coroutine_context = currentCoroutineContext()
 
         val stdout = create_log_reader_thread(process.inputStream, "[OUT] ", on_log)

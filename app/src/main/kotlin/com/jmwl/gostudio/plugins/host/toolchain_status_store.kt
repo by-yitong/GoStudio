@@ -50,12 +50,24 @@ object toolchain_status_store {
 
     suspend fun install(id: String, on_log: (String) -> Unit, on_progress: (Int) -> Unit): Boolean {
         val def = def_of(id) ?: return false
-        return operate(def) { run_install(def, log_of(on_log, on_progress)) }
+        return operate(def) {
+            if (installed_and_same_version(def)) {
+                true
+            } else {
+                run_install(def, log_of(on_log, on_progress))
+            }
+        }
     }
 
     suspend fun uninstall(id: String, on_log: (String) -> Unit): Boolean {
         val def = def_of(id) ?: return false
         return operate(def) { run_uninstall(def, log_of(on_log, {})) }
+    }
+
+    internal fun installing_keys(): Set<String> = operating.toSet()
+
+    internal fun publish_cached() {
+        publish()
     }
 
     internal suspend fun refresh_once() = refresh_mutex.withLock {
@@ -73,6 +85,11 @@ object toolchain_status_store {
 
     private suspend fun probe_of(def: toolchain_def): String? =
         probe_version?.invoke(def) ?: toolchain_detector.installed_version(def)
+
+    private fun installed_and_same_version(def: toolchain_def): Boolean {
+        val installed = toolchain_contributions.installed_version_of(def) ?: return false
+        return def.version == null || def.version == installed
+    }
 
     private suspend fun operate(def: toolchain_def, operation: suspend () -> Boolean): Boolean {
         val key = toolchain_key(def)
@@ -100,12 +117,13 @@ object toolchain_status_store {
         _states.update { compute_states(last_versions) }
     }
 
-    private fun compute_states(versions: Map<String, String>): List<toolchain_state> =
-        toolchain_contributions.all().map { def ->
+    private fun compute_states(versions: Map<String, String>): List<toolchain_state> {
+        val installing_keys = installing_keys()
+        return toolchain_contributions.all().map { def ->
             val key = toolchain_key(def)
-            val version = versions[key]
+            val version = versions[key] ?: toolchain_contributions.installed_version_of(def)
             val status = when {
-                key in operating -> ToolchainStatus.INSTALLING
+                key in installing_keys -> ToolchainStatus.INSTALLING
                 version != null -> ToolchainStatus.INSTALLED
                 else -> ToolchainStatus.NOT_INSTALLED
             }
@@ -115,6 +133,7 @@ object toolchain_status_store {
                 installed_version = version.takeIf { status == ToolchainStatus.INSTALLED }
             )
         }
+    }
 
     private fun log_of(on_log: (String) -> Unit, on_progress: (Int) -> Unit): toolchain_log {
         return object : toolchain_log {
@@ -128,3 +147,4 @@ object toolchain_status_store {
         }
     }
 }
+

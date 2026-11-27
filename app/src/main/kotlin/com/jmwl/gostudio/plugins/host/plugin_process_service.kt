@@ -8,6 +8,7 @@ import com.jmwl.gostudio.toolchain.runtime.guest_command_spec
 import com.jmwl.gostudio.toolchain.runtime.guest_process_runner
 import com.jmwl.gostudio.toolchain.runtime.guest_process_session
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -128,6 +129,8 @@ class plugin_process_service(
             ProcessResult(result.exit_code, result.stdout, result.stderr, result.timed_out)
         } catch (error: IllegalArgumentException) {
             ProcessResult(-1, "", error.message ?: error.javaClass.simpleName, false)
+        } catch (error: IOException) {
+            ProcessResult(-1, "", error.message ?: error.javaClass.simpleName, false)
         }
     }
 
@@ -137,6 +140,8 @@ class plugin_process_service(
             plugin_process_registry.register(plugin_id, session)
             plugin_process_handle(session)
         } catch (error: IllegalArgumentException) {
+            failed_process_handle(error.message ?: error.javaClass.simpleName)
+        } catch (error: IOException) {
             failed_process_handle(error.message ?: error.javaClass.simpleName)
         }
     }

@@ -214,4 +214,71 @@ class toolchain_installer_test {
         assertThat(File(rootfs_dir, "opt/a/payload.txt").readText()).isEqualTo("a")
         assertThat(File(rootfs_dir, "opt/d/payload.txt").readText()).isEqualTo("d")
     }
+
+    @Test
+    fun `lambda 安装路径也先装前置`() = runBlocking {
+        val install_calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val log_lines = mutableListOf<String>()
+        val def = toolchain_def(
+            id = "tool",
+            owner = "com.example.test",
+            name = "tool",
+            category = "development",
+            description = "",
+            version = "1.0",
+            path = emptyList(),
+            env = emptyMap(),
+            requires = listOf("go"),
+            detect = { null },
+            install = { _ ->
+                install_calls.incrementAndGet()
+                true
+            },
+            uninstall = null,
+            install_recipe = null,
+            uninstall_recipe = null
+        )
+        toolchain_contributions.set_provider { listOf(def) }
+
+        val missing_ok = toolchain_installer.install(def, log_of(log_lines))
+
+        assertThat(missing_ok).isFalse()
+        assertThat(install_calls.get()).isEqualTo(0)
+        assertThat(log_lines.joinToString("\n")).contains("缺少前置工具链: go")
+
+        val satisfied_dep = def.copy(id = "go", requires = emptyList(), install = { _ -> true }, detect = { "1.26" })
+        toolchain_contributions.set_provider { listOf(def, satisfied_dep) }
+        val satisfied_ok = toolchain_installer.install(def, log_of(log_lines))
+
+        assertThat(satisfied_ok).isTrue()
+        assertThat(install_calls.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `script 安装路径也先装前置`() = runBlocking {
+        val log_lines = mutableListOf<String>()
+        val def = toolchain_def(
+            id = "tool",
+            owner = "com.example.test",
+            name = "tool",
+            category = "development",
+            description = "",
+            version = "1.0",
+            path = emptyList(),
+            env = emptyMap(),
+            requires = listOf("missing-dep"),
+            detect = { null },
+            install = null,
+            uninstall = null,
+            install_recipe = toolchain_recipe.script(command = "echo installed"),
+            uninstall_recipe = null
+        )
+        val undeclared_dep = def.copy(id = "missing-dep", requires = emptyList(), install = null, install_recipe = null)
+        toolchain_contributions.set_provider { listOf(def, undeclared_dep) }
+
+        val ok = toolchain_installer.install(def, log_of(log_lines))
+
+        assertThat(ok).isFalse()
+        assertThat(log_lines.joinToString("\n")).contains("先安装前置工具链 missing-dep")
+    }
 }

@@ -41,7 +41,8 @@ data class guest_command_result(
     val exit_code: Int,
     val stdout: String,
     val stderr: String,
-    val timed_out: Boolean
+    val timed_out: Boolean,
+    val truncated: Boolean = false
 )
 
 internal data class guest_launch_plan(
@@ -187,18 +188,26 @@ class guest_process_runner(
     }
 ) {
 
+    internal var run_output_limit_chars: Int = DEFAULT_RUN_OUTPUT_LIMIT_CHARS
+
     suspend fun run(spec: guest_command_spec): guest_command_result {
         val session = start(spec)
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         try {
             var timed_out = false
+            var stdout_truncated = false
+            var stderr_truncated = false
             coroutineScope {
                 val stdout_job = launch {
-                    for (line in session.stdout_lines) stdout.append(line).append('\n')
+                    for (line in session.stdout_lines) {
+                        if (!append_within_limit(stdout, line, run_output_limit_chars)) stdout_truncated = true
+                    }
                 }
                 val stderr_job = launch {
-                    for (line in session.stderr_lines) stderr.append(line).append('\n')
+                    for (line in session.stderr_lines) {
+                        if (!append_within_limit(stderr, line, run_output_limit_chars)) stderr_truncated = true
+                    }
                 }
                 if (spec.timeout_millis > 0) {
                     val finished = withTimeoutOrNull(spec.timeout_millis) { session.await_exit() }
@@ -216,11 +225,17 @@ class guest_process_runner(
                 stdout_job.join()
                 stderr_job.join()
             }
+            val exit_code = if (timed_out) {
+                withTimeoutOrNull(exit_grace_millis) { session.await_exit() } ?: -1
+            } else {
+                session.await_exit()
+            }
             return guest_command_result(
-                exit_code = session.await_exit(),
+                exit_code = exit_code,
                 stdout = stdout.toString().removeSuffix("\n"),
                 stderr = stderr.toString().removeSuffix("\n"),
-                timed_out = timed_out
+                timed_out = timed_out,
+                truncated = stdout_truncated || stderr_truncated
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
@@ -263,4 +278,17 @@ class guest_process_runner(
         }
         return guest_process_session(process, session_id, stdin_stream)
     }
+
+    private companion object {
+        const val DEFAULT_RUN_OUTPUT_LIMIT_CHARS = 8 * 1024 * 1024
+    }
+}
+
+internal const val exit_grace_millis = 1_000L
+
+private fun append_within_limit(builder: StringBuilder, line: String, limit: Int): Boolean {
+    if (builder.length >= limit) return false
+    val keep = minOf(line.length, limit - builder.length)
+    builder.append(line, 0, keep).append('\n')
+    return keep == line.length
 }

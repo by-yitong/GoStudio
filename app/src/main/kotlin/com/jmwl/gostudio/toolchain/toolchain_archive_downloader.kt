@@ -7,7 +7,10 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 object toolchain_archive_downloader {
@@ -17,13 +20,16 @@ object toolchain_archive_downloader {
         target: File,
         on_progress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
         on_error: (message: String) -> Unit = {}
-    ): Boolean = withContext(Dispatchers.IO) { download_blocking(url, target, on_progress, on_error) }
+    ): Boolean = withContext(Dispatchers.IO) {
+        download_blocking(url, target, on_progress, on_error) { !coroutineContext.isActive }
+    }
 
     private fun download_blocking(
         url: String,
         target: File,
         on_progress: (Long, Long) -> Unit,
-        on_error: (String) -> Unit
+        on_error: (String) -> Unit,
+        is_cancelled: () -> Boolean
     ): Boolean {
         var connection: HttpURLConnection? = null
         var input: InputStream? = null
@@ -53,6 +59,7 @@ object toolchain_archive_downloader {
             var downloaded = 0L
             var last_report_time = System.currentTimeMillis()
             while (true) {
+                if (is_cancelled()) throw CancellationException("下载已取消")
                 val read = input.read(buffer)
                 if (read == -1) break
                 output.write(buffer, 0, read)
@@ -74,6 +81,8 @@ object toolchain_archive_downloader {
                 temp_file.delete()
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             on_error(e.message ?: e.javaClass.simpleName)
             false

@@ -18,6 +18,7 @@ object toolchain_installer {
     internal var plugin_dir_of: (String) -> File? = { plugin_manager.dir_of(it) }
 
     private val install_mutex = Mutex()
+    private val apk_package_name_pattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
     suspend fun install(def: toolchain_def, log: toolchain_log): Boolean = install_mutex.withLock {
         val ok = guarded(log, def.id) { install_internal(def, log, mutableSetOf()) }
@@ -65,7 +66,11 @@ object toolchain_installer {
             val install = def.install
             val install_recipe = def.install_recipe
             return when {
-                install != null -> install.invoke(log)
+                install != null -> install_with_requires(def, log, visiting) { install.invoke(log) }
+                install_recipe is toolchain_recipe.apk ->
+                    install_with_requires(def, log, visiting) { install_apk(install_recipe, log) }
+                install_recipe is toolchain_recipe.script ->
+                    install_with_requires(def, log, visiting) { install_script(install_recipe, log) }
                 install_recipe != null -> install_by_recipe(def, install_recipe, log, visiting)
                 else -> {
                     log.log("工具链 ${def.id} 未声明安装方式")
@@ -77,6 +82,16 @@ object toolchain_installer {
         }
     }
 
+    private suspend fun install_with_requires(
+        def: toolchain_def,
+        log: toolchain_log,
+        visiting: MutableSet<String>,
+        step: suspend () -> Boolean
+    ): Boolean {
+        if (!install_requires(def, log, visiting)) return false
+        return step()
+    }
+
     private suspend fun install_by_recipe(
         def: toolchain_def,
         recipe: toolchain_recipe,
@@ -84,10 +99,12 @@ object toolchain_installer {
         visiting: MutableSet<String>
     ): Boolean = when (recipe) {
         is toolchain_recipe.archive -> install_archive(def, recipe, log, visiting)
-        is toolchain_recipe.apk -> install_apk(recipe, log)
-        is toolchain_recipe.script -> install_script(recipe, log)
         is toolchain_recipe.delete -> {
             log.log("工具链 ${def.id} 的 install 配方不能是 delete")
+            false
+        }
+        else -> {
+            log.log("工具链 ${def.id} 的 install 配方类型无法识别")
             false
         }
     }
@@ -212,7 +229,7 @@ object toolchain_installer {
     }
 
     private suspend fun install_apk(recipe: toolchain_recipe.apk, log: toolchain_log): Boolean {
-        val packages = recipe.packages.joinToString(" ")
+        val packages = recipe.packages.filter { apk_package_name_pattern.matches(it) }.joinToString(" ")
         if (packages.isBlank()) {
             log.log("apk 配方没有包名")
             return false
@@ -241,7 +258,7 @@ object toolchain_installer {
     private suspend fun uninstall_by_recipe(recipe: toolchain_recipe, log: toolchain_log): Boolean = when (recipe) {
         is toolchain_recipe.delete -> uninstall_delete(recipe, log)
         is toolchain_recipe.apk -> {
-            val packages = recipe.packages.joinToString(" ")
+            val packages = recipe.packages.filter { apk_package_name_pattern.matches(it) }.joinToString(" ")
             if (packages.isBlank()) {
                 log.log("apk 配方没有包名")
                 false

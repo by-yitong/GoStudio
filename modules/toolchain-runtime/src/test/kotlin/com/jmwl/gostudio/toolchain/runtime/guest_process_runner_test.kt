@@ -162,4 +162,50 @@ class guest_process_runner_test {
         assertThat(process_ref.get()).isNotNull()
         assertThat(stopped).isTrue()
     }
+
+    @Test
+    fun `超时后仍有进程握住输出管道时 run 也有上限地返回`() = runBlocking {
+        val spec = guest_command_spec(command = "orphan", timeout_millis = 300)
+        val runner = guest_process_runner(
+            paths = temp_paths(),
+            environment = { toolchain_environment_snapshot("/usr/bin", linkedMapOf("PATH" to "/usr/bin")) },
+            process_factory = { _, host_environment ->
+                ProcessBuilder("sh", "-c", "env -i sleep 8 & echo bg-started")
+                    .apply { environment().putAll(host_environment) }
+                    .start()
+            }
+        )
+
+        val started_at = System.currentTimeMillis()
+        val result = withTimeout(5_000) { runner.run(spec) }
+        val elapsed = System.currentTimeMillis() - started_at
+
+        assertThat(result.timed_out).isTrue()
+        assertThat(result.exit_code).isEqualTo(-1)
+        assertThat(result.stdout).contains("bg-started")
+        assertThat(elapsed).isAtMost(4_500)
+    }
+
+    @Test
+    fun `run 的输出超过上限时截断并标记 truncated`() = runBlocking {
+        val (runner, spec) = runner_with_command("seq 1 10000", timeout_millis = 10_000)
+        runner.run_output_limit_chars = 4 * 6
+
+        val result = withTimeout(10_000) { runner.run(spec) }
+
+        assertThat(result.timed_out).isFalse()
+        assertThat(result.truncated).isTrue()
+        assertThat(result.stdout.length).isAtMost(4 * 6 + 10)
+    }
+
+    @Test
+    fun `输出在上限内时不标记 truncated`() = runBlocking {
+        val (runner, spec) = runner_with_command("echo hello", timeout_millis = 5_000)
+        runner.run_output_limit_chars = 100
+
+        val result = runner.run(spec)
+
+        assertThat(result.stdout).isEqualTo("hello")
+        assertThat(result.truncated).isFalse()
+    }
 }

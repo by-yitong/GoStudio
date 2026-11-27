@@ -3,6 +3,7 @@ package com.jmwl.gostudio.toolchain
 import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.pluginruntime.toolchain_detect_recipe
 import com.jmwl.gostudio.toolchain.runtime.guest_command_spec
+import com.jmwl.gostudio.toolchain.runtime.guest_process_runner
 import com.jmwl.gostudio.toolchain.runtime.proot_process_runner
 import com.jmwl.gostudio.toolchain.runtime.toolchain_runtime_paths
 import java.io.File
@@ -73,6 +74,8 @@ internal fun safe_host_dir_of(
 object toolchain_detector {
 
     internal var paths_provider: () -> toolchain_runtime_paths = { toolchain_runtime_provider.paths() }
+    internal var guest_runner_provider: () -> guest_process_runner = { toolchain_runtime_provider.guest_runner() }
+    internal var base_path_provider: () -> String = { toolchain_environment.snapshot().path }
 
     suspend fun installed_version(def: toolchain_def): String? = try {
         when (val recipe = def.detect_recipe) {
@@ -86,6 +89,9 @@ object toolchain_detector {
         null
     }
 
+    internal fun detect_path_of(base_path: String): String =
+        merge_path(toolchain_contributions.all().flatMap { it.path }, base_path)
+
     private fun version_from_file(def: toolchain_def, guest_file: String): String? {
         if (guest_file.isBlank()) return null
         val paths = paths_provider()
@@ -96,8 +102,13 @@ object toolchain_detector {
     private suspend fun version_from_command(recipe: toolchain_detect_recipe.guest_command): String? {
         if (recipe.argv.isEmpty()) return null
         val command = recipe.argv.joinToString(" ") { proot_process_runner.shell_quote(it) }
-        val result = toolchain_runtime_provider.guest_runner()
-            .run(guest_command_spec(command = command, timeout_millis = detect_timeout_millis))
+        val result = guest_runner_provider().run(
+            guest_command_spec(
+                command = command,
+                timeout_millis = detect_timeout_millis,
+                env = mapOf("PATH" to detect_path_of(base_path_provider())),
+            )
+        )
         if (result.timed_out || result.exit_code != 0) return null
         val output = result.stdout + "\n" + result.stderr
         val match = runCatching { Regex(recipe.output_pattern).find(output) }.getOrNull() ?: return null

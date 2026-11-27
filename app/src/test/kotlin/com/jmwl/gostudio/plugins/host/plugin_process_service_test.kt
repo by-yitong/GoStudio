@@ -182,6 +182,33 @@ class plugin_process_service_test {
     }
 
     @Test
+    fun `启动抛出 IO 异常时 run 与 start 都返回失败而不是异常`() = runBlocking<Unit> {
+        val paths = toolchain_runtime_paths(
+            gostudio_dir = gostudio_dir,
+            home_dir = home_dir,
+            rootfs_dir = tmp.newFolder("rootfs"),
+            proot_tmp_dir = tmp.newFolder("proot-tmp"),
+            external_storage_dir = null,
+            native_library_dir = tmp.root
+        )
+        val runner = guest_process_runner(
+            paths = paths,
+            environment = { snapshot },
+            process_factory = { _, _ -> throw java.io.IOException("fd 耗尽") }
+        )
+        val service = plugin_process_service("pid-io", runner)
+
+        val result = service.run(ProcessSpec(command = "go version"))
+        val handle = service.start(ProcessSpec(command = "go version"))
+
+        assertThat(result.exitCode).isEqualTo(-1)
+        assertThat(result.stderr).isEqualTo("fd 耗尽")
+        assertThat(handle.awaitExit()).isEqualTo(-1)
+        assertThat(handle.stderr.receiveCatching().getOrNull()).isEqualTo("fd 耗尽")
+        assertThat(plugin_process_registry.sessions_of("pid-io")).isEmpty()
+    }
+
+    @Test
     fun `run 超时终止进程并标记 timedOut`() = runBlocking<Unit> {
         val process = fake_process(2, exit_immediately = false)
         val service = plugin_process_service("pid", runner_of(process))

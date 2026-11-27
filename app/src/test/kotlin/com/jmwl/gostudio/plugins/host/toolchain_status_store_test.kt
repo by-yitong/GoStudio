@@ -4,9 +4,11 @@ import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.ToolchainStatus
 import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.toolchain.toolchain_contributions
+import com.jmwl.gostudio.toolchain.toolchain_key
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -146,5 +148,81 @@ class toolchain_status_store_test {
         assertThat(toolchain_status_store.uninstall("missing") {}).isFalse()
         assertThat(install_calls.get()).isEqualTo(0)
         assertThat(uninstall_calls.get()).isEqualTo(0)
+    }
+
+    @Test
+    fun `工具页与插件入口并发安装时共用同一把锁只装一次`() = runBlocking {
+        val install_started = CompletableDeferred<Unit>()
+        val release_install = CompletableDeferred<Unit>()
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.probe_version = { _ -> if (install_calls.get() > 0) "22.1.0" else null }
+        toolchain_status_store.run_install = { _, _ ->
+            install_calls.incrementAndGet()
+            install_started.complete(Unit)
+            release_install.await()
+            true
+        }
+        val tool_page_result = CompletableDeferred<Boolean>()
+        val plugin_result = CompletableDeferred<Boolean>()
+        val first = launch(Dispatchers.IO) { tool_page_result.complete(toolchain_status_store.install("node", {}, {})) }
+        withTimeout(5000) { install_started.await() }
+        val second = launch(Dispatchers.IO) { plugin_result.complete(plugin_toolchains_state.ensure_installed("node")) }
+        delay(300)
+        assertThat(install_calls.get()).isEqualTo(1)
+
+        release_install.complete(Unit)
+        first.join()
+        second.join()
+
+        assertThat(tool_page_result.await()).isTrue()
+        assertThat(plugin_result.await()).isTrue()
+        assertThat(install_calls.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `已安装且版本相同时工具页安装直接返回成功`() = runBlocking {
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.probe_version = { _ -> "22.1.0" }
+        toolchain_status_store.refresh_once()
+
+        val ok = toolchain_status_store.install("node", {}, {})
+
+        assertThat(ok).isTrue()
+        assertThat(install_calls.get()).isEqualTo(0)
+    }
+
+    @Test
+    fun `一个入口安装时两个状态流都显示安装中`() = runBlocking {
+        val install_started = CompletableDeferred<Unit>()
+        val release_install = CompletableDeferred<Unit>()
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        toolchain_status_store.probe_version = { _ -> null }
+        toolchain_status_store.run_install = { _, _ ->
+            install_calls.incrementAndGet()
+            install_started.complete(Unit)
+            release_install.await()
+            true
+        }
+        val job = launch(Dispatchers.IO) { toolchain_status_store.install("node", {}, {}) }
+        withTimeout(5000) { install_started.await() }
+
+        assertThat(toolchain_status_store.states.value.single().status).isEqualTo(ToolchainStatus.INSTALLING)
+        plugin_toolchains_state.refresh()
+        assertThat(plugin_toolchains_state.states.value.single().status).isEqualTo(ToolchainStatus.INSTALLING)
+
+        release_install.complete(Unit)
+        job.join()
+    }
+
+    @Test
+    fun `已安装缓存先于探测结果时直接作为状态来源`() = runBlocking {
+        toolchain_contributions.set_provider { listOf(def_of("node")) }
+        plugin_toolchains_state.accept_installed(mapOf(toolchain_key(def_of("node")) to "22.1.0"))
+
+        toolchain_status_store.publish_cached()
+
+        val state = toolchain_status_store.states.value.single()
+        assertThat(state.status).isEqualTo(ToolchainStatus.INSTALLED)
+        assertThat(state.installed_version).isEqualTo("22.1.0")
     }
 }

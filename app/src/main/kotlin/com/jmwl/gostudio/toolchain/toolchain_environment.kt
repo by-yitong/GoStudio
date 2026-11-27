@@ -3,6 +3,8 @@ package com.jmwl.gostudio.toolchain
 import com.jmwl.gostudio.pluginruntime.toolchain_def
 import com.jmwl.gostudio.toolchain.runtime.toolchain_environment_snapshot
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object toolchain_contributions {
 
@@ -42,6 +44,8 @@ internal fun merge_path(toolchain_paths: List<String>, base_path: String): Strin
 
 object toolchain_environment {
 
+    private val refresh_mutex = Mutex()
+
     fun snapshot(): toolchain_environment_snapshot = snapshot(toolchain_manager.base_environment())
 
     internal fun snapshot(base: Map<String, String>): toolchain_environment_snapshot {
@@ -55,7 +59,7 @@ object toolchain_environment {
 
     internal fun apply_to(base: Map<String, String>): Map<String, String> = snapshot(base).env
 
-    suspend fun refresh() {
+    suspend fun refresh() = refresh_mutex.withLock {
         val versions = LinkedHashMap<String, String>()
         for (def in toolchain_contributions.all()) {
             val version = toolchain_detector.installed_version(def) ?: continue

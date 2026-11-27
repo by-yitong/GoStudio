@@ -6,6 +6,7 @@ import com.jmwl.gostudio.pluginruntime.toolchain_detect_recipe
 import com.jmwl.gostudio.toolchain.runtime.toolchain_runtime_paths
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -279,5 +280,33 @@ class toolchain_environment_test {
         val base = toolchain_manager.base_environment(manual_go)
 
         assertThat(toolchain_environment.apply_to(base)).isEqualTo(base)
+    }
+
+    @Test
+    fun `并发 refresh 不让先开始的结果覆盖后开始的结果`() = runBlocking<Unit> {
+        val probe_started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release_probe = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val gating_def = def_of("node").copy(detect = {
+            if (calls.incrementAndGet() == 1) {
+                probe_started.complete(Unit)
+                kotlinx.coroutines.runBlocking { release_probe.await() }
+                null
+            } else {
+                "1.0"
+            }
+        })
+        toolchain_contributions.set_provider { listOf(gating_def) }
+
+        kotlinx.coroutines.coroutineScope {
+            val first = launch(kotlinx.coroutines.Dispatchers.IO) { toolchain_environment.refresh() }
+            probe_started.await()
+            val second = launch(kotlinx.coroutines.Dispatchers.IO) { toolchain_environment.refresh() }
+            release_probe.complete(Unit)
+            first.join()
+            second.join()
+        }
+
+        assertThat(toolchain_contributions.installed().map { it.id }).containsExactly("node")
     }
 }

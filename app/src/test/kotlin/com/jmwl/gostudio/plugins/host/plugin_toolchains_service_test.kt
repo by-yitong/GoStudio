@@ -89,6 +89,7 @@ class plugin_toolchains_service_test {
             first_result.complete(service().ensureInstalled("node"))
         }
         withTimeout(5000) { first_started.await() }
+        plugin_toolchains_state.refresh()
         assertThat(plugin_toolchains_state.states.value.single().status).isEqualTo(ToolchainStatus.INSTALLING)
         val second = launch(Dispatchers.IO) {
             second_result.complete(service().ensureInstalled("node"))
@@ -117,5 +118,29 @@ class plugin_toolchains_service_test {
     fun `清单里没有的工具链返回 false`() = runBlocking {
         toolchain_contributions.set_provider { emptyList() }
         assertThat(service().ensureInstalled("missing")).isFalse()
+    }
+
+    @Test
+    fun `插件入口先开始安装时工具页入口排队且不重复安装`() = runBlocking {
+        val install_calls = AtomicInteger(0)
+        val first_started = CompletableDeferred<Unit>()
+        val release_first = CompletableDeferred<Unit>()
+        toolchain_contributions.set_provider { listOf(def_of(install_calls, first_started, release_first)) }
+        val plugin_result = CompletableDeferred<Boolean>()
+        val tool_page_result = CompletableDeferred<Boolean>()
+        val first = launch(Dispatchers.IO) { plugin_result.complete(service().ensureInstalled("node")) }
+        withTimeout(5000) { first_started.await() }
+        val second = launch(Dispatchers.IO) {
+            tool_page_result.complete(toolchain_status_store.install("node", {}, {}))
+        }
+        release_first.complete(Unit)
+        first.join()
+        second.join()
+
+        assertThat(plugin_result.await()).isTrue()
+        assertThat(tool_page_result.await()).isTrue()
+        assertThat(install_calls.get()).isEqualTo(1)
+        plugin_toolchains_state.refresh()
+        assertThat(plugin_toolchains_state.states.value.single().status).isEqualTo(ToolchainStatus.INSTALLED)
     }
 }

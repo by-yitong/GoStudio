@@ -15,18 +15,29 @@ object toolchain_archive_extractor {
     fun extract(archive: File, target_dir: File, strip_components: Int) {
         val parent = target_dir.parentFile ?: throw IOException("目标目录缺少父目录: $target_dir")
         val staging_dir = File(parent, "${target_dir.name}.staging-${System.nanoTime()}")
+        val backup_dir = File(parent, "${target_dir.name}.old-${System.nanoTime()}")
+        var backup_moved_aside = false
         try {
             parent.mkdirs()
             delete_without_following_symlinks(staging_dir)
+            delete_without_following_symlinks(backup_dir)
             if (!staging_dir.mkdirs()) throw IOException("无法创建解压临时目录: $staging_dir")
             extract_into(archive, staging_dir, strip_components)
-            if (target_dir.exists() && !delete_without_following_symlinks(target_dir)) {
-                throw IOException("无法删除已存在的目标目录: $target_dir")
+            if (target_dir.exists()) {
+                if (!target_dir.renameTo(backup_dir)) {
+                    throw IOException("无法备份已存在的目标目录: $target_dir")
+                }
+                backup_moved_aside = true
             }
             if (!staging_dir.renameTo(target_dir)) {
                 throw IOException("无法把解压结果移动到目标目录: $target_dir")
             }
+            backup_moved_aside = false
+            delete_without_following_symlinks(backup_dir)
         } catch (e: Exception) {
+            if (backup_moved_aside && !target_dir.exists()) {
+                backup_dir.renameTo(target_dir)
+            }
             delete_without_following_symlinks(staging_dir)
             throw e
         }
@@ -67,6 +78,11 @@ object toolchain_archive_extractor {
                 val target = safe_entry_file(staging_dir, relative)
                 if (entry.isDirectory) {
                     target.mkdirs()
+                    continue
+                }
+                if (entry.isUnixSymlink) {
+                    val link_name = zip.getInputStream(entry).use { input -> input.readBytes().toString(Charsets.UTF_8) }
+                    create_symlink(staging_dir, target, link_name)
                     continue
                 }
                 zip.getInputStream(entry).use { input ->
@@ -117,7 +133,7 @@ object toolchain_archive_extractor {
     }
 
     private fun create_symlink(root: File, target: File, link_name: String) {
-        if (link_name.isBlank()) return
+        if (link_name.isBlank()) throw IOException("压缩包软链条目缺少链接目标")
         val link_target = if (File(link_name).isAbsolute) {
             val inside = File(root, link_name.trimStart('/'))
             if (inside.exists()) {
@@ -128,14 +144,25 @@ object toolchain_archive_extractor {
         } else {
             File(link_name)
         }
-        runCatching { Files.createSymbolicLink(target.toPath(), link_target.toPath()) }
+        try {
+            Files.createSymbolicLink(target.toPath(), link_target.toPath())
+        } catch (e: IOException) {
+            throw IOException("创建软链接失败: $link_name -> $link_target", e)
+        }
     }
 }
 
 internal fun effective_unix_mode(mode: Int, entry_name: String): Int {
     if (mode != 0) return mode
     val name = entry_name.substringAfterLast('/').substringAfterLast('\\')
-    return if (!name.contains('.') || name.endsWith(".sh")) 0b111_101_101 else 0b100_100_100
+    val directory = entry_name.substringBeforeLast('/').substringBeforeLast('\\')
+    val executable_by_directory = directory == "bin" || directory == "sbin" ||
+        directory.endsWith("/bin") || directory.endsWith("/sbin")
+    return if (!name.contains('.') || name.endsWith(".sh") || executable_by_directory) {
+        0b111_101_101
+    } else {
+        0b100_100_100
+    }
 }
 
 internal fun delete_without_following_symlinks(file: File): Boolean {
