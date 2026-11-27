@@ -33,7 +33,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,8 +85,9 @@ internal class editor_output_panel_state {
     val output_lines = mutableStateListOf<editor_output_line>()
     val log_lines = mutableStateListOf<editor_output_line>()
 
-    /** 插件输出通道合并进「IDE日志」的行快照:插件停用后保留,直到清空面板 */
     val plugin_lines = mutableStateListOf<editor_output_line>()
+
+    val plugin_output_seen = HashMap<String, Long>()
 
     fun append_output(text: String, level: editor_output_line_level = editor_output_line_level.NORMAL) {
         append_lines(output_lines, text, level)
@@ -177,10 +177,21 @@ internal fun editor_log_panel(
 
     collect_plugin_output_lines(state)
 
-    val plugin_tab_selected = plugin_views.any {
+    val selected_view = plugin_views.firstOrNull {
         plugin_view_tab_key(it.owner, it.id) == state.selected_tab
     }
+    LaunchedEffect(selected_view, state.selected_tab) {
+        val is_builtin_key = editor_output_tab.entries.any { it.key == state.selected_tab }
+        if (selected_view == null && !is_builtin_key) {
+            state.selected_tab = editor_output_tab.Log.key
+        }
+    }
+
+    val plugin_tab_selected = selected_view != null
     val is_builtin_tab = !plugin_tab_selected
+    val selected_title = selected_view?.title
+        ?: editor_output_tab.entries.firstOrNull { it.key == state.selected_tab }?.title
+        ?: "日志"
 
     Column(
         modifier = modifier
@@ -250,7 +261,7 @@ internal fun editor_log_panel(
                             .clickable {
                                 share_editor_output_text(
                                     context = context,
-                                    title = state.selected_tab,
+                                    title = selected_title,
                                     text = state.selected_tab_text()
                                 )
                             },
@@ -292,10 +303,12 @@ internal fun editor_log_panel(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            val lines = when (state.selected_tab) {
-                editor_output_tab.Output.key -> state.output_lines
-                editor_output_tab.Log.key -> state.log_lines + state.plugin_lines
-                else -> emptyList()
+            val lines = remember(state.selected_tab, state.output_revision) {
+                when (state.selected_tab) {
+                    editor_output_tab.Output.key -> state.output_lines.toList()
+                    editor_output_tab.Log.key -> state.log_lines + state.plugin_lines
+                    else -> emptyList()
+                }
             }
             if (lines.isEmpty()) {
                 Box(
@@ -325,17 +338,25 @@ internal fun editor_log_panel(
 @Composable
 private fun collect_plugin_output_lines(state: editor_output_panel_state) {
     val channels by com.jmwl.gostudio.plugins.host.plugin_output_channels.channels.collectAsState()
-    val seen_counts = remember { mutableStateMapOf<String, Int>() }
     LaunchedEffect(channels) {
-        for (channel in channels) {
-            val seen = seen_counts[channel.key] ?: -1
-            if (seen == channel.lines.size) continue
-            val fresh = if (seen < 0 || seen > channel.lines.size) channel.lines else channel.lines.drop(seen)
-            for (line in fresh) {
-                state.append_plugin_output("${channel.plugin_name} / ${channel.name}", line.text, line.error)
-            }
-            seen_counts[channel.key] = channel.lines.size
+        drain_plugin_output_into(state, channels)
+    }
+}
+
+/** 按通道累计行数(total)做增量合并:通道被截头后新行仍能源源不断进入「IDE 日志」 */
+internal fun drain_plugin_output_into(
+    state: editor_output_panel_state,
+    channels: List<com.jmwl.gostudio.plugins.host.plugin_output_channel>
+) {
+    for (channel in channels) {
+        val seen = state.plugin_output_seen[channel.key] ?: 0L
+        val fresh = (channel.total - seen).toInt()
+        if (fresh <= 0) continue
+        val fresh_lines = channel.lines.takeLast(minOf(fresh, channel.lines.size))
+        for (line in fresh_lines) {
+            state.append_plugin_output("${channel.plugin_name} / ${channel.name}", line.text, line.error)
         }
+        state.plugin_output_seen[channel.key] = channel.total
     }
 }
 
@@ -348,10 +369,20 @@ private fun editor_plugin_merged_line_list(
 ) {
     val colors = app_theme_provider.colors
     val list_state = androidx.compose.foundation.lazy.rememberLazyListState()
+    var previous_size by remember { mutableStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(revision, lines.size) {
-        if (lines.isNotEmpty()) {
-            list_state.animateScrollToItem(lines.size - 1)
+        if (lines.isEmpty()) {
+            previous_size = 0
+            return@LaunchedEffect
         }
+        val info = list_state.layoutInfo
+        val last_visible = info.visibleItemsInfo.lastOrNull()?.index
+        val was_at_bottom = previous_size == 0 ||
+            (last_visible != null && last_visible >= previous_size - 2)
+        if (was_at_bottom) {
+            list_state.scrollToItem(lines.size - 1)
+        }
+        previous_size = lines.size
     }
     androidx.compose.foundation.lazy.LazyColumn(
         state = list_state,

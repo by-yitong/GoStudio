@@ -120,7 +120,6 @@ fun plugins_screen(
         }
     }
 
-    // SAF 选择 ZIP 安装(本地导入,默认停用)
     val zip_picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -145,7 +144,6 @@ fun plugins_screen(
         }
     }
 
-    // 开发模式:SAF 选插件目录直接安装(免去先打成 zip)
     val dir_picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -274,11 +272,13 @@ fun plugins_screen(
             on_import_folder = { dir_picker.launch(null) },
             on_view_log = { plugin_id -> on_open_log(plugin_id) },
             on_reload_all = {
-                scope.launch {
-                    snackbar.showSnackbar("正在重新加载全部插件…")
+                more_menu_open = false
+                plugin_host.scope.launch {
                     withContext(Dispatchers.IO) { plugin_host.reload_all() }
-                    snackbar.showSnackbar("已重新加载全部插件")
-                    refresh()
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        snackbar.showSnackbar("已重新加载全部插件")
+                        refresh()
+                    }
                 }
             }
         )
@@ -329,8 +329,9 @@ private fun plugin_list_card(
     on_open_detail: () -> Unit
 ) {
     val colors = app_theme_provider.colors
-    val chips = remember(card.id, card.contributions) {
-        card.contributions.keys + (instance?.capabilities().orEmpty().filter { it !in card.contributions.keys })
+    val chips by produceState<Set<String>>(card.contributions.keys, card.id, card.contributions) {
+        val extra = withContext(Dispatchers.IO) { instance?.capabilities().orEmpty() }
+        value = card.contributions.keys + extra.filter { it !in card.contributions.keys }
     }
 
     Column(
@@ -344,7 +345,6 @@ private fun plugin_list_card(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 点信息区进详情(审查声明后再决定是否启用)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -397,7 +397,7 @@ private fun plugin_list_card(
                 enabled = card.state != plugin_card_state.INCOMPATIBLE,
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = colors.title_highlight,
-                    checkedThumbColor = Color.White
+                    checkedThumbColor = colors.dialog_clone_text
                 )
             )
         }
@@ -436,7 +436,7 @@ private fun plugin_list_card(
                 chips.take(5).forEach { chip ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(colors.card_icon_bg.copy(alpha = 0.12f))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {

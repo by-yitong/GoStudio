@@ -82,21 +82,22 @@ private fun plugin_setting_field(
     on_changed: () -> Unit
 ) {
     when (def.type) {
-        "boolean" -> plugin_setting_boolean(def, settings, on_changed)
-        "select" -> plugin_setting_select(def, settings, on_changed)
-        else -> plugin_setting_text(def, settings, is_number = def.type == "number", on_changed = on_changed)
+        "boolean" -> plugin_setting_boolean(plugin_id, def, settings, on_changed)
+        "select" -> plugin_setting_select(plugin_id, def, settings, on_changed)
+        else -> plugin_setting_text(plugin_id, def, settings, is_number = def.type == "number", on_changed = on_changed)
     }
 }
 
 @Composable
 private fun plugin_setting_boolean(
+    plugin_id: String,
     def: configuration_def,
     settings: Settings,
     on_changed: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     val scope = rememberCoroutineScope()
-    var checked by remember(def.key) {
+    var checked by remember(plugin_id, def.key) {
         mutableStateOf((settings.get(def.key) as? Boolean) ?: (def.default as? Boolean) ?: false)
     }
     Row(
@@ -121,7 +122,7 @@ private fun plugin_setting_boolean(
             },
             colors = SwitchDefaults.colors(
                 checkedTrackColor = colors.title_highlight,
-                checkedThumbColor = Color.White
+                checkedThumbColor = colors.dialog_clone_text
             )
         )
     }
@@ -130,16 +131,17 @@ private fun plugin_setting_boolean(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun plugin_setting_select(
+    plugin_id: String,
     def: configuration_def,
     settings: Settings,
     on_changed: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     val scope = rememberCoroutineScope()
-    var selected by remember(def.key) {
+    var selected by remember(plugin_id, def.key) {
         mutableStateOf((settings.get(def.key) as? String) ?: (def.default as? String) ?: def.options.firstOrNull()?.value.orEmpty())
     }
-    var picker_open by remember(def.key) { mutableStateOf(false) }
+    var picker_open by remember(plugin_id, def.key) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Text(def.title, fontSize = 14.sp, color = colors.card_text_title)
@@ -239,6 +241,7 @@ private fun plugin_setting_select(
 
 @Composable
 private fun plugin_setting_text(
+    plugin_id: String,
     def: configuration_def,
     settings: Settings,
     is_number: Boolean,
@@ -257,8 +260,8 @@ private fun plugin_setting_text(
             else -> ""
         }
     }
-    var text by remember(def.key) { mutableStateOf(read_value()) }
-    var saved_text by remember(def.key) { mutableStateOf(text) }
+    var text by remember(plugin_id, def.key) { mutableStateOf(read_value()) }
+    var saved_text by remember(plugin_id, def.key) { mutableStateOf(text) }
 
     LaunchedEffect(text) {
         if (text == saved_text) return@LaunchedEffect
@@ -300,7 +303,7 @@ private fun plugin_setting_text(
     }
 }
 
-private fun number_to_text(value: Number): String = when (value) {
+internal fun number_to_text(value: Number): String = when (value) {
     is Long -> value.toString()
     is Int -> value.toString()
     is Double -> if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()

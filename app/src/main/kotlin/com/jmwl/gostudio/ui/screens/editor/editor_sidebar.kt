@@ -97,7 +97,6 @@ internal fun editor_sidebar(
 ) {
 
     val colors = app_theme_provider.colors
-    // 顶部工具:内置页签在前,插件 editor.panel 页签追加在「终端」之后,窄屏左右滑动发现
     val builtin_tools = remember {
         listOf(
             editor_tool_item(editor_sidebar_keys.FILE, Icons.Default.Folder, "文件"),
@@ -135,7 +134,6 @@ internal fun editor_sidebar(
                     on_select = on_tool_selected
                 )
 
-                // 面板内容：淡入淡出切换（key 用稳定字符串,避免重组重启动画）
                 AnimatedContent(
                     targetState = selected_tool,
                     transitionSpec = { fadeIn(tween(motion.BASE)) togetherWith fadeOut(tween(motion.FAST)) },

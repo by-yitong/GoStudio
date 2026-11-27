@@ -24,7 +24,10 @@ import com.jmwl.gostudio.pluginapi.CommandArgs
 import com.jmwl.gostudio.pluginruntime.command_def
 import com.jmwl.gostudio.pluginruntime.menu_context
 import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.plugins.host.plugin_host_display_name
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.jmwl.gostudio.plugins.host.run_menu_command
 import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.ui.components.sub_page_top_bar
@@ -273,8 +276,14 @@ fun main_settings_content(
                             title = def.title,
                             subtitle = "由插件 ${plugin_host_display_name(def.owner)} 提供"
                         ) {
-                            scope.launch {
-                                run_menu_command(def, CommandArgs(project = null, file = null, params = emptyMap()))
+                            plugin_host.scope.launch {
+                                withContext(Dispatchers.Main.immediate) {
+                                    run_menu_command(
+                                        def,
+                                        CommandArgs(project = null, file = null, params = emptyMap()),
+                                        save_open_files = false
+                                    )
+                                }
                             }
                         }
                     }

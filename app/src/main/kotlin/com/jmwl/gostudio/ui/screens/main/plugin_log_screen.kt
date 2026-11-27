@@ -150,11 +150,31 @@ internal fun read_plugin_host_log_lines(plugin_id: String): List<plugin_log_line
         val file = File(log_dir, "log_$hour_key.txt")
         if (!file.isFile) continue
         val content = runCatching { file.readText() }.getOrDefault("")
+        var previous_hit = false
         for (raw in content.lineSequence()) {
-            if (tag !in raw) continue
-            val error = raw.startsWith("E/")
-            lines += plugin_log_line(raw, error)
+            val match = match_plugin_host_log_line(raw, tag, previous_hit)
+            if (!match.include) {
+                previous_hit = false
+                continue
+            }
+            previous_hit = true
+            lines += plugin_log_line(raw, match.error)
         }
     }
     return lines.asReversed()
+}
+
+internal data class plugin_host_log_match(val include: Boolean, val error: Boolean)
+
+internal fun match_plugin_host_log_line(raw: String, tag: String, previous_hit: Boolean): plugin_host_log_match {
+    val marker = "$tag: "
+    val index = raw.indexOf(marker)
+    if (index >= 2) {
+        val error = raw[index - 2] == 'E' && raw[index - 1] == '/'
+        return plugin_host_log_match(true, error)
+    }
+    if (previous_hit && (raw.startsWith(" ") || raw.startsWith("\t"))) {
+        return plugin_host_log_match(true, false)
+    }
+    return plugin_host_log_match(false, false)
 }

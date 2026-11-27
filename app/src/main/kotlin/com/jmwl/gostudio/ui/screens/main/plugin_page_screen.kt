@@ -1,6 +1,7 @@
 package com.jmwl.gostudio.ui.screens.main
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -42,11 +43,15 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {
     }
 
     val colors = app_theme_provider.colors
+    val back_dispatcher_owner = LocalOnBackPressedDispatcherOwner.current
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     var title by remember { mutableStateOf(request.title ?: request.plugin.id) }
     val closed = remember { AtomicBoolean(false) }
     DisposableEffect(token) {
         onDispose {
-            plugin_view_transfers.complete_result(token, null)
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                plugin_view_transfers.complete_result(token, null)
+            }
         }
     }
     fun close_with(result: Any?) {
@@ -74,7 +79,14 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {
             TopAppBar(
                 title = { Text(title, color = colors.title_large) },
                 navigationIcon = {
-                    IconButton(onClick = { close_with(null) }) {
+                    IconButton(onClick = {
+                        val owner = back_dispatcher_owner
+                        if (owner != null) {
+                            owner.onBackPressedDispatcher.onBackPressed()
+                        } else {
+                            close_with(null)
+                        }
+                    }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",

@@ -66,7 +66,6 @@ class gostudio_application : Application() {
         // 内置插件随 APK 发布：启动时释放到插件目录（版本升级覆盖，启用状态不动）
         plugin_manager.release_builtin_plugins(this)
 
-        // TextMate 资产先于插件平台就绪：语言登记时要从 assets 读语法文件
         init_textmate()
 
         com.jmwl.gostudio.plugins.host.plugin_host.init(this)

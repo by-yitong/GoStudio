@@ -36,6 +36,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +71,7 @@ import com.jmwl.gostudio.plugins.tool_defs
 import com.jmwl.gostudio.toolchain.toolchain_contributions
 import com.jmwl.gostudio.tools.tool_engine
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import com.jmwl.gostudio.ui.toast.app_toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,8 +88,25 @@ fun plugin_detail_screen(
 ) {
     val colors = app_theme_provider.colors
     val scope = rememberCoroutineScope()
-    val instance = remember(plugin_id) { plugin_manager.all().firstOrNull { it.id == plugin_id } }
-    val card = remember(instance) { instance?.let { plugin_card_models.of(it) } }
+    var generation_tick by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = {
+            generation_tick++
+            Unit
+        }
+        plugin_manager.add_listener(listener)
+        onDispose { plugin_manager.remove_listener(listener) }
+    }
+    var states_tick by remember { mutableStateOf(0) }
+    val runtime_states by com.jmwl.gostudio.plugins.host.plugin_host.runtime.states.collectAsState()
+    LaunchedEffect(runtime_states) { states_tick++ }
+
+    val instance = remember(plugin_id, generation_tick) {
+        plugin_manager.all().firstOrNull { it.id == plugin_id }
+    }
+    val card = remember(instance, generation_tick, states_tick) {
+        instance?.let { model -> plugin_card_models.of(model) }
+    }
 
     Scaffold(
         topBar = {
@@ -106,7 +126,8 @@ fun plugin_detail_screen(
         },
         containerColor = Color.Transparent
     ) { padding ->
-        if (instance == null || card == null) {
+        val current_card = card
+        if (instance == null || current_card == null) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
@@ -133,9 +154,15 @@ fun plugin_detail_screen(
         val skills_state by produceState<List<plugin_skill_summary>?>(null, plugin_id) {
             value = withContext(Dispatchers.IO) { read_plugin_skill_summaries(instance) }
         }
+        val data_tool_count by produceState(0, plugin_id) {
+            value = withContext(Dispatchers.IO) { instance.tool_defs().size }
+        }
         val skills = skills_state.orEmpty()
         var viewing_skill by remember { mutableStateOf<plugin_skill_summary?>(null) }
         var confirm_uninstall by remember { mutableStateOf(false) }
+        var toggle_busy by remember { mutableStateOf(false) }
+        var reload_busy by remember { mutableStateOf(false) }
+        val context_for_toast = androidx.compose.ui.platform.LocalContext.current
 
         val owner_commands = commands.filter { it.owner == plugin_id }
         val owner_views = views.filter { it.owner == plugin_id }
@@ -148,8 +175,11 @@ fun plugin_detail_screen(
         val owner_settings_pages = settings_pages.filter { it.owner == plugin_id }
         val plugin_scope_settings = owner_configurations.filter { it.scope == "plugin" }
         val other_settings = owner_configurations.filter { it.scope != "plugin" }
-        val settings_service = remember(plugin_id, owner_configurations) {
-            plugin_settings_service(plugin_id, plugin_data_dir_of(plugin_id), owner_configurations)
+        val settings_service = remember(plugin_id) {
+            plugin_settings_service.of_plugin(
+                plugin_id,
+                plugin_data_dir_of(plugin_id)
+            ) { com.jmwl.gostudio.plugins.host.plugin_host.configuration_defs_of(plugin_id) }
         }
 
         Column(
@@ -189,8 +219,8 @@ fun plugin_detail_screen(
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("v${instance.manifest.version}", fontSize = 11.sp, color = colors.card_text_subtitle)
-                        plugin_source_badge(card.source_label, card.builtin)
-                        plugin_state_badge(card.state)
+                        plugin_source_badge(current_card.source_label, current_card.builtin)
+                        plugin_state_badge(current_card.state)
                     }
                     if (instance.manifest.author.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
@@ -208,7 +238,7 @@ fun plugin_detail_screen(
                 )
             }
 
-            plugin_permission_card(manifest_v2?.permissions.orEmpty(), card.builtin)
+            plugin_permission_card(manifest_v2?.permissions.orEmpty(), current_card.builtin, data_only = !instance.is_code)
 
             plugin_capability_groups(
                 instance = instance,
@@ -265,15 +295,15 @@ fun plugin_detail_screen(
                 }
             }
 
-            if (card.broken != null) {
-                plugin_broken_section(card.broken, on_open_log)
+            if (current_card.broken != null) {
+                plugin_broken_section(current_card.broken, on_open_log)
             }
 
             if (plugin_scope_settings.isEmpty() &&
                 owner_commands.isEmpty() && owner_views.isEmpty() && owner_tools.isEmpty() &&
                 owner_templates.isEmpty() && owner_kinds.isEmpty() && owner_languages.isEmpty() &&
                 owner_toolchains.isEmpty() && other_settings.isEmpty() && skills_state?.isEmpty() == true &&
-                instance.tool_defs().isEmpty()
+                data_tool_count == 0
             ) {
                 Text("该插件没有声明任何能力。", fontSize = 12.sp, color = colors.card_text_subtitle)
             }
@@ -294,22 +324,31 @@ fun plugin_detail_screen(
             ) {
                 Button(
                     onClick = {
+                        if (toggle_busy) return@Button
+                        toggle_busy = true
                         scope.launch {
-                            withContext(Dispatchers.IO) { plugin_manager.set_enabled(plugin_id, !card.enabled) }
+                            withContext(Dispatchers.IO) {
+                                plugin_manager.set_enabled(plugin_id, !current_card.enabled)
+                            }
+                            toggle_busy = false
                         }
                     },
-                    enabled = card.state != plugin_card_state.INCOMPATIBLE,
+                    enabled = !toggle_busy && current_card.state != plugin_card_state.INCOMPATIBLE,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (card.enabled) colors.top_button_bg else colors.title_highlight,
-                        contentColor = if (card.enabled) colors.card_text_title else Color.White
+                        containerColor = if (current_card.enabled) colors.top_button_bg else colors.title_highlight,
+                        contentColor = if (current_card.enabled) colors.card_text_title else colors.dialog_clone_text
                     ),
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
                     Text(
-                        when (card.state) {
-                            plugin_card_state.INCOMPATIBLE -> "需要更新 App"
-                            plugin_card_state.ENABLED -> "停用"
-                            else -> "启用"
+                        if (toggle_busy) {
+                            "处理中…"
+                        } else {
+                            when (current_card.state) {
+                                plugin_card_state.INCOMPATIBLE -> "需要更新 App"
+                                plugin_card_state.ENABLED -> "停用"
+                                else -> "启用"
+                            }
                         },
                         fontSize = 15.sp
                     )
@@ -319,15 +358,28 @@ fun plugin_detail_screen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (instance.is_code && card.source == com.jmwl.gostudio.plugins.plugin_install_source.LOCAL) {
-                        TextButton(onClick = {
-                            scope.launch { withContext(Dispatchers.IO) { com.jmwl.gostudio.plugins.host.plugin_host.reload(plugin_id) } }
-                        }) {
-                            Text("重新加载", fontSize = 13.sp, color = colors.card_text_subtitle)
+                    if (instance.is_code && current_card.source == com.jmwl.gostudio.plugins.plugin_install_source.LOCAL) {
+                        TextButton(
+                            enabled = !reload_busy,
+                            onClick = {
+                                reload_busy = true
+                                com.jmwl.gostudio.plugins.host.plugin_host.scope.launch {
+                                    com.jmwl.gostudio.plugins.host.plugin_host.reload(plugin_id)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        reload_busy = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                if (reload_busy) "重新加载中…" else "重新加载",
+                                fontSize = 13.sp,
+                                color = colors.card_text_subtitle
+                            )
                         }
                         Spacer(Modifier.width(16.dp))
                     }
-                    if (!card.builtin) {
+                    if (!current_card.builtin) {
                         TextButton(onClick = { confirm_uninstall = true }) {
                             Text("卸载", fontSize = 13.sp, color = colors.danger)
                         }
@@ -349,8 +401,12 @@ fun plugin_detail_screen(
                     TextButton(onClick = {
                         confirm_uninstall = false
                         scope.launch {
-                            withContext(Dispatchers.IO) { plugin_manager.uninstall(plugin_id) }
-                            on_back()
+                            val removed = withContext(Dispatchers.IO) { plugin_manager.uninstall(plugin_id) }
+                            if (removed) {
+                                on_back()
+                            } else {
+                                app_toast.show(context_for_toast, "卸载失败,请重试", app_toast.LENGTH_SHORT)
+                            }
                         }
                     }) { Text("卸载", color = MaterialTheme.colorScheme.error) }
                 },
@@ -387,7 +443,7 @@ internal fun plugin_source_badge(label: String, builtin: Boolean) {
         fontSize = 10.sp,
         color = if (builtin) colors.card_text_subtitle else colors.title_highlight,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(if (builtin) colors.top_button_bg else colors.title_highlight.copy(alpha = 0.14f))
             .padding(horizontal = 8.dp, vertical = 2.dp)
     )
@@ -408,14 +464,14 @@ private fun plugin_state_badge(state: plugin_card_state) {
         fontSize = 10.sp,
         color = tint,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(tint.copy(alpha = 0.12f))
             .padding(horizontal = 8.dp, vertical = 2.dp)
     )
 }
 
 @Composable
-internal fun plugin_permission_card(permissions: List<String>, builtin: Boolean) {
+internal fun plugin_permission_card(permissions: List<String>, builtin: Boolean, data_only: Boolean = false) {
     val colors = app_theme_provider.colors
     val danger_style = !builtin
     val bg = if (danger_style) colors.danger_bg else colors.top_button_bg
@@ -443,7 +499,11 @@ internal fun plugin_permission_card(permissions: List<String>, builtin: Boolean)
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            plugin_permission_text(permissions),
+            if (data_only) {
+                "数据包不执行代码,只提供技能/工具/模板,由 App 解释执行。"
+            } else {
+                plugin_permission_text(permissions)
+            },
             fontSize = 12.sp,
             lineHeight = 18.sp,
             color = colors.card_text_title
@@ -516,7 +576,7 @@ private fun plugin_capability_groups(
                                     fontSize = 10.sp,
                                     color = if (row.badge_danger) colors.card_text_subtitle else colors.title_highlight,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(
                                             if (row.badge_danger) colors.top_button_bg
                                             else colors.title_highlight.copy(alpha = 0.14f)
