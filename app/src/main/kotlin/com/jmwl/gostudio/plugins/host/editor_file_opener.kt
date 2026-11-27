@@ -13,10 +13,15 @@ import java.io.File
 
 object editor_file_opener {
 
+    private const val pending_open_limit = 20
+
     private val lock = Any()
+    @Volatile
     private var handler: ((file: String, symbol: String?) -> Unit)? = null
     private var registration_id = 0L
+    private val pending_opens = ArrayDeque<Pair<String, String?>>()
     private val main_handler by lazy { Handler(Looper.getMainLooper()) }
+    internal var main_poster: (Runnable) -> Unit = { main_handler.post(it) }
 
     fun register(handler: (file: String, symbol: String?) -> Unit): Long = synchronized(lock) {
         registration_id += 1
@@ -27,6 +32,7 @@ object editor_file_opener {
     fun unregister(registration_id: Long) = synchronized(lock) {
         if (this.registration_id == registration_id) {
             this.handler = null
+            pending_opens.clear()
         }
     }
 
@@ -39,13 +45,37 @@ object editor_file_opener {
         val target = resolve_path(handle, file)
         val foreground = foreground_activity_tracker.current_activity()
         if (foreground is editor_activity) {
-            val current = handler
+            val current = synchronized(lock) { handler }
             if (current != null) {
-                main_handler.post { current(target, symbol) }
+                main_poster { current(target, symbol) }
                 return
             }
         }
+        if (synchronized(lock) { handler != null }) {
+            queue_open_locked(target, symbol)
+            return
+        }
         launch_editor(handle, target, symbol, foreground ?: gostudio_application.instance)
+    }
+
+    fun dispatch_pending() {
+        val pending = synchronized(lock) {
+            val copies = pending_opens.toList()
+            pending_opens.clear()
+            copies
+        }
+        if (pending.isEmpty()) return
+        val current = synchronized(lock) { handler } ?: return
+        for ((file, symbol) in pending) {
+            main_poster { current(file, symbol) }
+        }
+    }
+
+    private fun queue_open_locked(target: String, symbol: String?) {
+        while (pending_opens.size >= pending_open_limit) {
+            pending_opens.removeFirst()
+        }
+        pending_opens.addLast(target to symbol)
     }
 
     private fun resolve_path(project: ProjectHandle, file: String): String {
@@ -66,7 +96,7 @@ object editor_file_opener {
     }
 
     private fun toast_no_project() {
-        main_handler.post {
+        main_poster {
             val activity = foreground_activity_tracker.current_activity()
             if (activity != null) {
                 app_toast.show(activity, "没有打开的项目")

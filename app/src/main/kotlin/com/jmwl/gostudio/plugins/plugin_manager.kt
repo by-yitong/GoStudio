@@ -60,6 +60,7 @@ object plugin_manager {
     private var broken_records: HashMap<String, plugin_broken_record> = HashMap()
     private var released_records: HashMap<String, plugin_released_record> = HashMap()
     private val mutation_lock = Any()
+    private val install_gate = java.util.concurrent.Semaphore(1)
 
     /** 变更代数：安装/卸载/开关都会 +1；消费方（如 AI skill 索引）据此判断要不要重扫 */
     var generation: Long = 0
@@ -74,7 +75,16 @@ object plugin_manager {
         host_version_code = read_host_version(context)
         load_enabled_state()
         load_state()
+        cleanup_staging_dirs()
         discover()
+    }
+
+    private fun cleanup_staging_dirs() {
+        runCatching {
+            ensure_dir().listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith(".staging-") }
+                ?.forEach { it.deleteRecursively() }
+        }
     }
 
     /** 确保 lazy 初始化（未 init 时兜底，比如测试/预览） */
@@ -131,10 +141,15 @@ object plugin_manager {
         }
     }
 
-    /** builtin 默认启用；第三方默认禁用（装完由用户审查后手动启用） */
+    /** 内置来源默认启用；其余来源默认禁用（装完由用户审查后手动启用），不看清单 category */
     private fun compute_enabled(manifest: plugin_manifest): Boolean =
-        if (manifest.category == "builtin") manifest.id !in disabled_ids
+        if (is_builtin_installation(manifest.id)) manifest.id !in disabled_ids
         else manifest.id in enabled_ids
+
+    private fun is_builtin_installation(id: String): Boolean = synchronized(mutation_lock) {
+        if (sources[id] == plugin_install_source.BUILTIN) return@synchronized true
+        File(ensure_dir(), "$id/$BUILTIN_MARKER").isFile
+    }
 
     /** 当前插件列表（已排序） */
     fun all(): List<plugin_instance> = synchronized(mutation_lock) { plugins }
@@ -199,33 +214,38 @@ object plugin_manager {
         zip_stream: InputStream,
         source: plugin_install_source = plugin_install_source.LOCAL
     ): Result<plugin_manifest> {
-        return runCatching {
-            val dir = ensure_dir(context)
+        install_gate.acquireUninterruptibly()
+        return try {
+            runCatching {
+                val dir = ensure_dir(context)
 
-            // 1. 解压到临时目录
-            val staging = File(dir, ".staging-${System.currentTimeMillis()}")
-            staging.mkdirs()
-            try {
-                unzip(zip_stream, staging)
+                // 1. 解压到临时目录
+                val staging = File(dir, ".staging-${System.currentTimeMillis()}-${System.nanoTime()}")
+                staging.mkdirs()
+                try {
+                    unzip(zip_stream, staging)
 
-                // 2. 定位 manifest.json（根目录或唯一子目录）
-                val source_dir = locate_plugin_root(staging)
-                    ?: throw IllegalArgumentException("ZIP 中未找到有效的 manifest.json")
+                    // 2. 定位 manifest.json（根目录或唯一子目录）
+                    val source_dir = locate_plugin_root(staging)
+                        ?: throw IllegalArgumentException("ZIP 中未找到有效的 manifest.json")
 
-                val manifest = plugin_manifest.from_file(File(source_dir, "manifest.json"))
-                    ?: throw IllegalArgumentException("manifest.json 无效（缺 id/name 或格式错误）")
-                check_version_compatible(manifest, host_version(context))
-                check_code_plugin(source_dir)
+                    val manifest = plugin_manifest.from_file(File(source_dir, "manifest.json"))
+                        ?: throw IllegalArgumentException("manifest.json 无效（缺 id/name 或格式错误）")
+                    check_version_compatible(manifest, host_version(context))
+                    check_code_plugin(source_dir)
 
-                // 3. 移入正式目录（同 id 覆盖）
-                move_plugin_into_place(dir, source_dir, manifest)
+                    // 3. 移入正式目录（同 id 覆盖）
+                    move_plugin_into_place(dir, source_dir, manifest)
 
-                after_installed(manifest, source)
-                logger_manager.i(LOG_TAG, "插件安装成功: ${manifest.id} v${manifest.version}")
-                manifest
-            } finally {
-                staging.deleteRecursively()
+                    after_installed(manifest, source)
+                    logger_manager.i(LOG_TAG, "插件安装成功: ${manifest.id} v${manifest.version}")
+                    manifest
+                } finally {
+                    staging.deleteRecursively()
+                }
             }
+        } finally {
+            install_gate.release()
         }
     }
 
@@ -236,20 +256,27 @@ object plugin_manager {
     fun install_from_directory(
         source: File,
         origin: plugin_install_source = plugin_install_source.LOCAL
-    ): Result<plugin_manifest> = runCatching {
-        val dir = ensure_dir()
-        val plugin_root = locate_plugin_root(source)
-            ?: throw IllegalArgumentException("目录中未找到有效的 manifest.json")
-        val manifest = plugin_manifest.from_file(File(plugin_root, "manifest.json"))
-            ?: throw IllegalArgumentException("manifest.json 无效（缺 id/name 或格式错误）")
-        check_version_compatible(manifest, host_version_code)
-        check_code_plugin(plugin_root)
+    ): Result<plugin_manifest> {
+        install_gate.acquireUninterruptibly()
+        return try {
+            runCatching {
+                val dir = ensure_dir()
+                val plugin_root = locate_plugin_root(source)
+                    ?: throw IllegalArgumentException("目录中未找到有效的 manifest.json")
+                val manifest = plugin_manifest.from_file(File(plugin_root, "manifest.json"))
+                    ?: throw IllegalArgumentException("manifest.json 无效（缺 id/name 或格式错误）")
+                check_version_compatible(manifest, host_version_code)
+                check_code_plugin(plugin_root)
 
-        move_plugin_into_place(dir, plugin_root, manifest)
+                move_plugin_into_place(dir, plugin_root, manifest)
 
-        after_installed(manifest, origin)
-        logger_manager.i(LOG_TAG, "插件安装成功: ${manifest.id} v${manifest.version}")
-        manifest
+                after_installed(manifest, origin)
+                logger_manager.i(LOG_TAG, "插件安装成功: ${manifest.id} v${manifest.version}")
+                manifest
+            }
+        } finally {
+            install_gate.release()
+        }
     }
 
     private fun check_code_plugin(dir: File) {
@@ -263,7 +290,8 @@ object plugin_manager {
     private fun after_installed(manifest: plugin_manifest, source: plugin_install_source) {
         synchronized(mutation_lock) {
             set_source(manifest.id, source)
-            if (source == plugin_install_source.MARKET) {
+            val previously_installed = manifest.id in enabled_ids || manifest.id in disabled_ids
+            if (source == plugin_install_source.MARKET && !previously_installed) {
                 enabled_ids.add(manifest.id)
                 disabled_ids.remove(manifest.id)
                 save_enabled_state()
@@ -311,7 +339,7 @@ object plugin_manager {
 
     fun source_of(id: String): plugin_install_source {
         synchronized(mutation_lock) { sources[id] }?.let { return it }
-        return if (plugins.firstOrNull { it.id == id }?.builtin == true) {
+        return if (is_builtin_installation(id)) {
             plugin_install_source.BUILTIN
         } else {
             plugin_install_source.LOCAL
@@ -356,43 +384,63 @@ object plugin_manager {
         }
     }
 
-    /** 覆盖安装：保留旧目录里的 config.json（插件私有配置不能因升级丢失） */
+    /** 覆盖安装：保留旧目录里的 config.json（插件私有配置不能因升级丢失）；升级期间旧目录先改名备份，失败可回滚 */
     private fun move_plugin_into_place(plugins_root: File, source_dir: File, manifest: plugin_manifest) {
         val target = File(plugins_root, manifest.id)
         val config_text = File(target, CONFIG_FILE).takeIf { it.isFile }
             ?.let { runCatching { it.readText() }.getOrNull() }
-        if (target.exists()) target.deleteRecursively()
+        val backup = File(plugins_root, "${manifest.id}.bak-upgrading")
+        if (target.exists()) {
+            if (backup.exists()) backup.deleteRecursively()
+            if (!target.renameTo(backup)) {
+                target.deleteRecursively()
+            }
+        }
         if (!source_dir.renameTo(target)) {
             // 跨设备 rename 失败时复制
             source_dir.copyRecursively(target, overwrite = true)
             source_dir.deleteRecursively()
         }
+        if (!File(target, "manifest.json").isFile) {
+            if (backup.isDirectory) {
+                if (target.exists()) target.deleteRecursively()
+                backup.renameTo(target)
+            }
+            throw IllegalStateException("插件目录安装后缺失 manifest.json: ${target.path}")
+        }
+        backup.deleteRecursively()
+        mark_code_jar_read_only(target)
         config_text?.let { text ->
             runCatching { File(target, CONFIG_FILE).writeText(text) }
         }
     }
 
-    /** 卸载插件（删除目录） */
-    fun uninstall(id: String): Boolean = synchronized(mutation_lock) {
+    private fun mark_code_jar_read_only(target: File) {
+        runCatching { File(target, "code.jar").takeIf { it.isFile }?.setReadOnly() }
+    }
+
+    /** 卸载插件（目录删除在锁外做,避免阻塞并发的列表读取） */
+    fun uninstall(id: String): Boolean {
         val dir = ensure_dir()
         val target = File(dir, id)
         if (!target.isDirectory) return false
         val ok = runCatching { target.deleteRecursively() }.getOrDefault(false)
-        if (ok) {
+        if (!ok) return false
+        synchronized(mutation_lock) {
             disabled_ids.remove(id)
             enabled_ids.remove(id)
             save_enabled_state()
             plugin_host.withdraw(id)
             discover()
             notify_changed()
-            clear_broken(id)
+            broken_records.remove(id)
             sources.remove(id)
             released_records.remove(id)
             save_state()
-            plugin_host.disable_async(id, delete_data = true)
-            logger_manager.i(LOG_TAG, "插件已卸载: $id")
         }
-        ok
+        plugin_host.disable_async(id, delete_data = true)
+        logger_manager.i(LOG_TAG, "插件已卸载: $id")
+        return true
     }
 
     /** 插件目录（已安装才返回）；工具配置等插件私有数据存在目录内 config.json */
@@ -440,6 +488,7 @@ object plugin_manager {
                             runCatching { File(target, BUILTIN_MARKER).writeText(manifest.version) }
                             changed = true
                         }
+                        record_builtin_source(id)
                         return@runCatching
                     }
                     val config_text = File(target, CONFIG_FILE).takeIf { it.isFile }
@@ -450,6 +499,8 @@ object plugin_manager {
                         runCatching { File(target, CONFIG_FILE).writeText(text) }
                     }
                     runCatching { File(target, BUILTIN_MARKER).writeText(manifest.version) }
+                    mark_code_jar_read_only(target)
+                    record_builtin_source(id)
                     changed = true
                     logger_manager.i(LOG_TAG, "内置插件已释放: $id v${manifest.version}")
                 }.onFailure { error ->
@@ -475,6 +526,14 @@ object plugin_manager {
             discover()
             notify_changed()
         }
+    }
+
+    private fun record_builtin_source(id: String) {
+        synchronized(mutation_lock) {
+            if (sources[id] == plugin_install_source.BUILTIN) return
+            sources[id] = plugin_install_source.BUILTIN
+        }
+        save_state()
     }
 
     /** 递归复制 assets 子目录到文件系统 */
@@ -558,15 +617,12 @@ object plugin_manager {
 
     private fun save_enabled_state() {
         synchronized(mutation_lock) {
-            runCatching {
-                enabled_file().writeText(
-                    JSONObject()
-                        .put("enabled", JSONArray(enabled_ids))
-                        .put("disabled", JSONArray(disabled_ids))
-                        .toString()
-                )
-            }.onFailure {
-                logger_manager.e(LOG_TAG, "保存插件启用状态失败: ${it.message}", it)
+            val text = JSONObject()
+                .put("enabled", JSONArray(enabled_ids))
+                .put("disabled", JSONArray(disabled_ids))
+                .toString()
+            if (!atomic_write_string(enabled_file(), text)) {
+                logger_manager.e(LOG_TAG, "保存插件启用状态失败: ${enabled_file().path}")
             }
         }
     }

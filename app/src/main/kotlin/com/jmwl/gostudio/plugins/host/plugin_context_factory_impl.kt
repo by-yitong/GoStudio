@@ -90,11 +90,10 @@ internal class plugin_context_impl(
     override val toolchains: Toolchains = plugin_toolchains_service()
     override val ui: Ui = plugin_ui_service(plugin.id, context)
     override val storage: Storage = plugin_storage_service(plugin.dataDir)
-    override val settings: Settings = plugin_settings_service(
+    override val settings: Settings = plugin_settings_service.of_plugin(
         plugin.id,
-        plugin.dataDir,
-        plugin_host.configuration_defs_of(plugin.id)
-    )
+        plugin.dataDir
+    ) { plugin_host.configuration_defs_of(plugin.id) }
     override val output: Output = plugin_output_service(plugin.id, plugin_name)
     override val logger: PluginLogger = plugin_logger_impl(plugin.id)
     override val clipboard: Clipboard = plugin_clipboard_service(context)

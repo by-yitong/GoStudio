@@ -11,11 +11,62 @@ import com.jmwl.gostudio.pluginapi.Ui
 import com.jmwl.gostudio.runtime.build_exporter
 import com.jmwl.gostudio.ui.toast.app_toast
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal fun stage_file_for_plugin_share(file: File, update_dir: File): File? {
+    if (!file.isFile) return null
+    return runCatching {
+        update_dir.mkdirs()
+        val target = File(update_dir, file.name)
+        file.copyTo(target, overwrite = true)
+        target
+    }.getOrNull()
+}
 
 class plugin_ui_service(
     private val plugin_id: String,
     private val context: Context
 ) : Ui {
+
+    internal var update_dir_of: () -> File = { File(context.filesDir, "update") }
+    internal var can_request_installs: () -> Boolean = { runCatching {
+        context.packageManager.canRequestPackageInstalls()
+    }.getOrDefault(false) }
+    internal var launch_install: (File) -> Unit = { staged ->
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.file_provider", staged)
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                setDataAndType(uri, "application/vnd.android.package-archive")
+            }
+        )
+    }
+    internal var open_install_permission_settings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+    internal var launch_share: (File, String) -> Unit = { staged, mime ->
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.file_provider", staged)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
 
     override fun icon(name: String) = host_icon_registry.icon(name)
 
@@ -101,45 +152,18 @@ class plugin_ui_service(
     }
 
     override suspend fun installApk(file: File): Boolean {
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            runCatching {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
+        if (!can_request_installs()) {
+            open_install_permission_settings()
             return false
         }
-        return runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.file_provider", file)
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW).apply {
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    )
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                }
-            )
-            true
-        }.getOrDefault(false)
+        val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of()) }
+            ?: return false
+        return runCatching { launch_install(staged) }.isSuccess
     }
 
     override fun share(file: File, mimeType: String) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.file_provider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(
-                Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
+        val staged = stage_file_for_plugin_share(file, update_dir_of()) ?: return
+        runCatching { launch_share(staged, mimeType) }
     }
 
     private fun navigator_of(action: String, target: String): plugin_ui_navigator? {

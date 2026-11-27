@@ -48,7 +48,10 @@ internal fun json_value_of(element: JsonElement?): Any? = when {
     element == null || element.isJsonNull -> null
     !element.isJsonPrimitive -> element
     element.asJsonPrimitive.isBoolean -> element.asJsonPrimitive.asBoolean
-    element.asJsonPrimitive.isNumber -> element.asJsonPrimitive.asDouble
+    element.asJsonPrimitive.isNumber -> {
+        val number = element.asJsonPrimitive.asDouble
+        if (number % 1.0 == 0.0 && !number.isInfinite() && kotlin.math.abs(number) < 9.2E18) number.toLong() else number
+    }
     else -> element.asJsonPrimitive.asString
 }
 

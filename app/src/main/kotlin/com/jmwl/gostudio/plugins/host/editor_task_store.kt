@@ -128,7 +128,10 @@ object editor_task_store {
             publish_locked()
         }
         coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) remove(handle)
+            if (cause != null) {
+                remove(handle)
+                handle.force_finish()
+            }
         }
         return handle
     }

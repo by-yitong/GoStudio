@@ -39,6 +39,10 @@ data class web_view_input(val url: String, val title: String?)
 
 private val web_view_registered = AtomicBoolean(false)
 
+internal fun reset_builtin_web_view_registration() {
+    web_view_registered.set(false)
+}
+
 internal fun register_builtin_web_view() {
     if (!web_view_registered.compareAndSet(false, true)) return
     plugin_host.runtime.registry.add_builtin(builtin_owner) {

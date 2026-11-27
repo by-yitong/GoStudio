@@ -19,8 +19,13 @@ class host_test_plugin : GostudioPlugin {
             }
         }
         var handle: TaskHandle? = null
-        handle = context.tasks.start(TaskSpec(title = "夹具任务", project = null) { handle?.finish(true) })
+        handle = context.tasks.start(TaskSpec(title = "夹具任务", project = null) {
+            host_test_events.lifecycle.add("task_stop")
+            handle?.finish(true)
+        })
     }
 
-    override suspend fun onUnload() {}
+    override suspend fun onUnload() {
+        host_test_events.lifecycle.add("unload")
+    }
 }

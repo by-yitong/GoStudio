@@ -107,3 +107,84 @@ class editor_file_opener_test {
         assertThat(line_column_of("", 0)).isEqualTo(0 to 0)
     }
 }
+
+class editor_file_opener_queue_test {
+
+    private fun project(root: java.io.File): com.jmwl.gostudio.pluginapi.ProjectHandle =
+        com.jmwl.gostudio.pluginapi.ProjectHandle(root, "proj", null)
+
+    private fun with_inline_poster(block: () -> Unit) {
+        val default_poster = editor_file_opener.main_poster
+        editor_file_opener.main_poster = { it.run() }
+        try {
+            block()
+        } finally {
+            editor_file_opener.main_poster = default_poster
+        }
+    }
+
+    @Test
+    fun `编辑器不在前台时 openFile 排队,回前台后派发到现有编辑器`() = with_inline_poster {
+        val tmp = org.junit.rules.TemporaryFolder()
+        tmp.create()
+        try {
+            val received = mutableListOf<Pair<String, String?>>()
+            val registration = editor_file_opener.register { file, symbol -> received.add(file to symbol) }
+            try {
+                editor_file_opener.open(project(tmp.root), "src/main.go", "main")
+
+                assertThat(received).isEmpty()
+
+                editor_file_opener.dispatch_pending()
+
+                val expected = java.io.File(tmp.root, "src/main.go").absolutePath
+                assertThat(received).containsExactly(expected to "main")
+            } finally {
+                editor_file_opener.unregister(registration)
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `排队上限为 20 条,超出丢弃最旧`() = with_inline_poster {
+        val tmp = org.junit.rules.TemporaryFolder()
+        tmp.create()
+        try {
+            val received = mutableListOf<Pair<String, String?>>()
+            val registration = editor_file_opener.register { file, symbol -> received.add(file to symbol) }
+            try {
+                for (i in 0 until 25) {
+                    editor_file_opener.open(project(tmp.root), "f$i.go", null)
+                }
+                editor_file_opener.dispatch_pending()
+                assertThat(received.size).isEqualTo(20)
+                assertThat(received.first().first).isEqualTo(java.io.File(tmp.root, "f5.go").absolutePath)
+                assertThat(received.last().first).isEqualTo(java.io.File(tmp.root, "f24.go").absolutePath)
+            } finally {
+                editor_file_opener.unregister(registration)
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `最后一个编辑器销毁时丢弃排队请求`() = with_inline_poster {
+        val tmp = org.junit.rules.TemporaryFolder()
+        tmp.create()
+        try {
+            val received = mutableListOf<Pair<String, String?>>()
+            val registration = editor_file_opener.register { file, symbol -> received.add(file to symbol) }
+            editor_file_opener.open(project(tmp.root), "a.go", null)
+            editor_file_opener.unregister(registration)
+
+            editor_file_opener.dispatch_pending()
+
+            assertThat(received).isEmpty()
+        } finally {
+            tmp.delete()
+        }
+    }
+}
