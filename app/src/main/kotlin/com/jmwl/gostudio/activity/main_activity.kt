@@ -123,7 +123,6 @@ class main_activity : ComponentActivity() {
         surface_pending_creation_notice()
     }
 
-    /** 创建项目完成时 App 若在后台，提示与进入编辑器都会被系统拦下；回到前台后在这里补上 */
     private fun surface_pending_creation_notice() {
         val notice = pending_creation_notice ?: return
         pending_creation_notice = null
@@ -733,6 +732,5 @@ class main_activity : ComponentActivity() {
     }
 }
 
-/** 后台状态下 toast 与 startActivity 都会被系统拦掉，创建结果回前台再提示 */
 internal fun creation_notice_deferred(state: Lifecycle.State): Boolean =
     !state.isAtLeast(Lifecycle.State.STARTED)
