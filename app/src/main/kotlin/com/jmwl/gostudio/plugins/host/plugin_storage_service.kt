@@ -3,23 +3,8 @@ package com.jmwl.gostudio.plugins.host
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.jmwl.gostudio.pluginapi.Storage
+import com.jmwl.gostudio.project.atomic_write_string
 import java.io.File
-
-internal fun atomic_write_string(target: File, content: String): Boolean {
-    return runCatching {
-        target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
-        try {
-            temp.writeText(content)
-            if (temp.renameTo(target)) return true
-            if (!target.isFile) return false
-            if (!target.delete()) return false
-            temp.renameTo(target)
-        } finally {
-            if (temp.exists()) temp.delete()
-        }
-    }.getOrDefault(false)
-}
 
 private val any_map_type = object : TypeToken<LinkedHashMap<String, Any?>>() {}.type
 

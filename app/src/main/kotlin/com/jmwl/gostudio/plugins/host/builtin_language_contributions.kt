@@ -50,7 +50,6 @@ object builtin_language_contributions {
         register_go_lsp_factory()
     }
 
-    /** Go 的语言服务走内置工厂接现有 gopls_lsp_project;宿主侧 Go 专属功能经 [builtin_go_lsp] 取回。 */
     private fun register_go_lsp_factory() {
         language_lsp_manager.register_builtin_factory("go") { project_dir ->
             val settings = load_editor_settings(gostudio_application.instance)
@@ -78,12 +77,11 @@ object builtin_language_contributions {
                 }
             )
             builtin_go_lsp.register(project_dir, project)
-            gopls_lsp_project_handle(project) { builtin_go_lsp.remove(project_dir) }
+            gopls_lsp_project_handle(project) { builtin_go_lsp.remove_if_current(project_dir, project) }
         }
     }
 }
 
-/** 当前进程内各项目的 gopls 实例(由内置工厂创建;宿主侧错误面板/悬浮翻译/跳转定义从这里取) */
 object builtin_go_lsp {
 
     private val projects = ConcurrentHashMap<String, gopls_lsp_project>()
@@ -99,6 +97,10 @@ object builtin_go_lsp {
 
     fun remove(project_dir: File) {
         projects.remove(project_dir.absolutePath)
+    }
+
+    fun remove_if_current(project_dir: File, project: gopls_lsp_project) {
+        projects.remove(project_dir.absolutePath, project)
     }
 
     fun of(project_dir: File): gopls_lsp_project? = projects[project_dir.absolutePath]

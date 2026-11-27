@@ -5,10 +5,14 @@ import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
 import com.jmwl.gostudio.toolchain.toolchain_manager
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,7 +63,7 @@ object project_manager {
         template_id: String,
         field_values: Map<String, String> = emptyMap(),
         log: (String) -> Unit = {}
-    ): Result<File> = withContext(Dispatchers.IO) {
+    ): Result<project_creation_result> = withContext(Dispatchers.IO) {
         try {
             val project_name = name.trim()
 
@@ -95,42 +99,81 @@ object project_manager {
                 log = log
             )
 
-            val app_config = app_config_from_template_config(template.config, values, project_name)
-            write_project_config(
-                dir = project_dir,
-                name = project_name,
-                go_version = read_go_version_from_mod(project_dir),
-                template_id = template.id,
-                build = project_build_config(),
-                app = app_config
-            )
+            if (!render_result.generation_ok) {
+                project_dir.deleteRecursively()
+                return@withContext Result.failure(IllegalStateException(render_result.message ?: "生成项目文件失败"))
+            }
+
+            synchronized(project_config_lock) {
+                val config_file = project_config_file(project_dir)
+                val root = build_new_project_config_root(
+                    template = template,
+                    values = values,
+                    project_name = project_name,
+                    go_version = read_go_version_from_mod(project_dir)
+                )
+                if (!atomic_write_string(config_file, json.toJson(root) + "\n")) {
+                    throw IllegalStateException("项目配置写入失败")
+                }
+            }
             if (!render_result.after_create_ok) {
                 log(render_result.message ?: "项目初始化未完成")
             }
-            Result.success(project_dir)
+            Result.success(
+                project_creation_result(
+                    project_dir = project_dir,
+                    after_create_message = render_result.message.takeIf { !render_result.after_create_ok }
+                )
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    /** 模板 config 的点路径 → 项目配置（app 段）；未识别的路径忽略。 */
-    private fun app_config_from_template_config(
+    private fun apply_template_config(
+        root: JsonObject,
         config: Map<String, String>,
         values: Map<String, String>,
         project_name: String
-    ): project_app_config {
-        var app = project_app_config()
+    ) {
         for ((path, raw_value) in config) {
             val value = project_template_engine.render_text(raw_value, values)
             when (path) {
-                "app.app_name" -> app = app.copy(app_name = value.ifBlank { project_name })
-                "app.package_name" -> app = app.copy(package_name = value.ifBlank { "com.gs.$project_name" })
-                "app.version_name" -> app = app.copy(version_name = value)
-                "app.version_code" -> app = app.copy(version_code = value.toIntOrNull() ?: app.version_code)
-                "app.icon_path" -> app = app.copy(icon_path = value)
+                "app.app_name" -> json_element_set(root, path, JsonPrimitive(value.ifBlank { project_name }))
+                "app.package_name" -> json_element_set(root, path, JsonPrimitive(value.ifBlank { "com.gs.$project_name" }))
+                "app.version_name" -> json_element_set(root, path, JsonPrimitive(value))
+                "app.version_code" -> value.toIntOrNull()?.let { json_element_set(root, path, JsonPrimitive(it)) }
+                "app.icon_path" -> json_element_set(root, path, JsonPrimitive(value))
+                else -> json_element_set(root, path, JsonPrimitive(value))
             }
         }
-        return app
+    }
+
+    internal fun build_new_project_config_root(
+        template: project_template_def,
+        values: Map<String, String>,
+        project_name: String,
+        go_version: String
+    ): JsonObject {
+        val base = project_config(
+            name = project_name,
+            go_version = go_version,
+            template = template.id,
+            created = System.currentTimeMillis(),
+            build = project_build_config(),
+            app = project_app_config()
+        )
+        val root = json.toJsonTree(base).asJsonObject
+        apply_template_config(root, template.config, values, project_name)
+        return root
+    }
+
+    internal fun overwrite_ide_config(root: JsonObject, ide_config: project_ide_config) {
+        json_element_set(root, "go_version", json_element_of(ide_config.go_version))
+        json_element_set(root, "build", json.toJsonTree(normalize_project_build_config(ide_config.build)))
+        json_element_set(root, "app", json.toJsonTree(normalize_app_config(ide_config.app)))
     }
 
     suspend fun create_project_entry(
@@ -702,10 +745,8 @@ func main() {
             build = normalized_build,
             app = app
         )
-        project_config_file(dir).apply {
-            parentFile?.mkdirs()
-            writeText(json.toJson(config) + "\n")
-        }
+        val config_file = project_config_file(dir)
+        atomic_write_string(config_file, json.toJson(config) + "\n")
     }
 
     fun read_project_build_config(path: String): project_build_config {
@@ -742,26 +783,25 @@ func main() {
     fun save_project_ide_config(path: String, ide_config: project_ide_config): Result<Unit> {
         return runCatching {
             val project_dir = File(path)
-            // 有 go.mod 的项目维持原要求（Go 工具链必须已装）；纯前端等项目类型两个要求都不要
             if (File(project_dir, go_mod_file_name).isFile) {
                 require(toolchain_manager.is_go_installed()) { "Go 工具链未安装" }
             }
 
             val config_file = project_config_file(project_dir)
-            val config = json.fromJson(config_file.readText(), project_config::class.java)
-                ?: throw IllegalStateException("项目配置文件损坏")
-            val normalized_build = normalize_project_build_config(ide_config.build)
-            config_file.writeText(
-                json.toJson(
-                    config.copy(
-                        go_version = ide_config.go_version,
-                        build = normalized_build,
-                        app = ide_config.app
-                    )
-                ) + "\n"
-            )
+            synchronized(project_config_lock) {
+                if (!config_file.isFile) throw FileNotFoundException(config_file.absolutePath)
+                val root = parse_project_config_root(config_file)
+                    ?: throw IllegalStateException("项目配置文件损坏")
+                overwrite_ide_config(root, ide_config)
+                if (!atomic_write_string(config_file, json.toJson(root) + "\n")) {
+                    throw IllegalStateException("项目配置写入失败")
+                }
+            }
         }
     }
+
+    private fun normalize_app_config(app: project_app_config): project_app_config =
+        app.copy(version_code = app.version_code.coerceIn(1, 2_000_000_000))
 
     private fun normalize_project_build_config(build: project_build_config): project_build_config {
         val goos = build.goos.takeIf { it in supported_goos } ?: "linux"
@@ -844,9 +884,8 @@ func main() {
         )
     }
 
-    /** App 界面项目的图标文件（配置的 icon_path 落到项目目录），不存在则空串。 */
+    /** 项目的自定义图标文件（配置的 icon_path 落到项目目录），不存在则空串。 */
     private fun resolve_app_icon_path(project_dir: File, config: project_config): String {
-        if (config.template != "app-ui") return ""
         return config.app.icon_path
             .takeIf { it.isNotBlank() }
             ?.let { File(project_dir, it) }
@@ -1034,6 +1073,11 @@ data class project_info(
     val go_version: String,
     val template: String,
     val app_icon_path: String = ""
+)
+
+data class project_creation_result(
+    val project_dir: File,
+    val after_create_message: String? = null
 )
 
 data class project_build_config(

@@ -271,22 +271,16 @@ fun editor_top_bar(
     drawer_fraction: () -> Float = { 0f },
     on_build: () -> Unit,
     on_run: () -> Unit,
-    /** 项目类型既不是内置 go 又没声明 run 时为 false:不显示运行与构建按钮 */
     show_run_build: Boolean = true,
     build_running: Boolean,
     build_stopping: Boolean,
     on_toggle_read_only: () -> Unit = {},
     on_open_ai: () -> Unit = {},
-    /** 当前项目有插件任务在跑:运行按钮变停止,点击停掉该项目全部插件任务 */
     plugin_task_running: Boolean = false,
     on_stop_plugin_tasks: () -> Unit = {},
-    /** 注册表里 editor.toolbar 位置的命令(按当前文件条件过滤) */
     toolbar_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
-    /** 注册表里 project.actions 位置的命令(运行按钮旁的动作列表) */
     project_action_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
-    /** 注册表里 editor.more 位置的命令 */
     more_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
-    /** 工具列表(数据包 + 注册表),排在「更多」菜单尾部 */
     tools: List<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry> = emptyList(),
     on_run_command: (com.jmwl.gostudio.pluginruntime.command_def) -> Unit = {},
     on_open_tool: (com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry) -> Unit = {}

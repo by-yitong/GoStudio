@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.jmwl.gostudio.plugins.host.toolchain_status_store
+import com.jmwl.gostudio.project.project_creation_runner
+import com.jmwl.gostudio.project.project_creation_state
 import com.jmwl.gostudio.project.project_manager
 import com.jmwl.gostudio.project.recent_project_info
 import com.jmwl.gostudio.toolchain.git_manager
@@ -24,6 +26,7 @@ import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.app_theme_type
 import com.jmwl.gostudio.ui.theme.theme_manager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.net.Uri
@@ -42,6 +45,7 @@ class main_activity : ComponentActivity() {
     private var scale_value by mutableStateOf(1f)
     private var toolchain_tasks by mutableStateOf<List<toolchain_trigger>>(emptyList())
     private var custom_toolchain_dialog by mutableStateOf<toolchain_custom_install_request?>(null)
+    private var last_handled_creation_sequence = 0L
 
     // 其他应用（QQ 等）「用其他应用打开」传进来的 zip：启动后直接进入导入流程
     private var external_zip by mutableStateOf<Uri?>(null)
@@ -107,6 +111,7 @@ class main_activity : ComponentActivity() {
         }
 
         load_initial_data()
+        observe_project_creation()
     }
 
     override fun onResume() {
@@ -269,26 +274,41 @@ class main_activity : ComponentActivity() {
         template_id: String,
         field_values: Map<String, String>
     ) {
+        if (project_creation_runner.is_running) {
+            app_toast.show(this, "已有项目创建任务进行中", app_toast.LENGTH_SHORT)
+            return
+        }
+        project_creation_runner.start(project_name, template_id, field_values)
+    }
+
+    private fun observe_project_creation() {
         lifecycleScope.launch {
-            val create_log = StringBuilder()
-            val result = project_manager.create_project(
-                name = project_name,
-                template_id = template_id,
-                field_values = field_values,
-                log = { line -> create_log.appendLine(line) }
-            )
-            result.onSuccess { project_dir ->
-                project_manager.add_recent_project(project_dir.absolutePath)
-                reload_recent_projects()
-                val init_failure = create_log.lines().firstOrNull { it.startsWith("初始化命令执行失败") }
-                if (init_failure != null) {
-                    app_toast.show(this@main_activity, "项目已创建: ${project_dir.name}（${init_failure}）", app_toast.LENGTH_LONG)
-                } else {
-                    app_toast.show(this@main_activity, "项目已创建: ${project_dir.name}", app_toast.LENGTH_SHORT)
+            project_creation_runner.state.collect { state ->
+                when (val handled = state) {
+                    is project_creation_state.completed -> {
+                        if (handled.sequence <= last_handled_creation_sequence) return@collect
+                        last_handled_creation_sequence = handled.sequence
+                        project_creation_runner.consume(handled.sequence)
+                        runCatching {
+                            project_manager.add_recent_project(handled.project_dir.absolutePath)
+                        }
+                        reload_recent_projects()
+                        val suffix = handled.after_create_message?.let { "（$it）" } ?: ""
+                        app_toast.show(
+                            this@main_activity,
+                            "项目已创建: ${handled.project_dir.name}$suffix",
+                            if (suffix.isEmpty()) app_toast.LENGTH_SHORT else app_toast.LENGTH_LONG
+                        )
+                        open_editor(handled.project_dir.name, handled.project_dir.absolutePath)
+                    }
+                    is project_creation_state.failed -> {
+                        if (handled.sequence <= last_handled_creation_sequence) return@collect
+                        last_handled_creation_sequence = handled.sequence
+                        project_creation_runner.consume(handled.sequence)
+                        app_toast.show(this@main_activity, "创建失败: ${handled.reason}", app_toast.LENGTH_LONG)
+                    }
+                    else -> {}
                 }
-                open_editor(project_dir.name, project_dir.absolutePath)
-            }.onFailure { error ->
-                app_toast.show(this@main_activity, "创建失败: ${error.message}", app_toast.LENGTH_LONG)
             }
         }
     }

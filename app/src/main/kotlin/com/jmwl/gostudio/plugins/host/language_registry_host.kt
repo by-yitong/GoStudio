@@ -17,6 +17,7 @@ object language_registry_host {
     private val scope_names = ConcurrentHashMap<String, loaded_scope>()
     private val plugin_roots = ConcurrentHashMap<String, File>()
     private val file_resolver = plugin_dir_file_resolver(plugin_roots)
+    private val file_provider_installed = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
     private var subscription_started = false
 
@@ -24,11 +25,15 @@ object language_registry_host {
         runCatching { plugin_host.runtime.registry.languages.value }.getOrDefault(emptyList())
     }
 
+    internal var plugin_root_lookup: (owner: String) -> File? = { owner ->
+        runCatching {
+            com.jmwl.gostudio.plugins.plugin_manager.all().firstOrNull { it.id == owner }?.dir
+        }.getOrNull()
+    }
+
     fun install_all() {
         builtin_language_contributions.register()
-        runCatching {
-            FileProviderRegistry.getInstance().addFileProvider(file_resolver)
-        }
+        install_plugin_file_provider()
         reload_grammars(languages_provider())
         if (!subscription_started) {
             subscription_started = true
@@ -38,6 +43,14 @@ object language_registry_host {
                         reload_grammars(languages)
                     }
                 }
+            }
+        }
+    }
+
+    internal fun install_plugin_file_provider() {
+        if (file_provider_installed.compareAndSet(false, true)) {
+            runCatching {
+                FileProviderRegistry.getInstance().addFileProvider(file_resolver)
             }
         }
     }
@@ -72,13 +85,13 @@ object language_registry_host {
 
     private fun load_scope(language: language_def, fingerprint: String): String? {
         val grammar_path = language.grammar_path?.takeIf { it.isNotBlank() } ?: return null
+        register_plugin_root_if_needed(language)
         return runCatching {
             val grammar_text = FileProviderRegistry.getInstance()
                 .tryGetInputStream(grammar_path)
                 ?.use { stream -> stream.bufferedReader(Charsets.UTF_8).readText() }
                 ?: return null
             val scope = grammar_scope_of(grammar_text) ?: return null
-            register_plugin_root_if_needed(language)
             if (GrammarRegistry.getInstance().findGrammar(scope) != null) {
                 return scope
             }
@@ -96,16 +109,13 @@ object language_registry_host {
     private fun register_plugin_root_if_needed(language: language_def) {
         if (language.owner == builtin_owner) return
         if (plugin_roots.containsKey(language.owner)) return
-        val dir = runCatching {
-            com.jmwl.gostudio.plugins.plugin_manager.all().firstOrNull { it.id == language.owner }?.dir
-        }.getOrNull() ?: return
-        plugin_roots[language.owner] = dir
+        plugin_root_lookup(language.owner)?.let { plugin_roots[language.owner] = it }
     }
 
     private fun scope_key(language: language_def): String = "${language.owner}/${language.id}"
 }
 
-private class plugin_dir_file_resolver(
+internal class plugin_dir_file_resolver(
     private val roots: ConcurrentHashMap<String, File>
 ) : FileResolver {
 
@@ -120,7 +130,6 @@ private class plugin_dir_file_resolver(
     }
 }
 
-/** 语言匹配(设计 §7.2):先 fileNames 精确匹配,再 extensions 小写匹配;都不命中返回 null(按纯文本处理)。 */
 internal fun language_for_file(languages: List<language_def>, file_name: String): language_def? {
     val name = file_name.substringAfterLast('/').substringAfterLast('\\')
     if (name.isEmpty()) return null

@@ -171,4 +171,157 @@ class project_template_engine_test {
         val rendered = project_template_engine.render_text("a {{projectName}} b {{unknown}} c", mapOf("projectName" to "x"))
         assertThat(rendered).isEqualTo("a x b {{unknown}} c")
     }
+
+    @Test
+    fun `invalid field pattern is ignored instead of crashing`() {
+        val def = template(
+            fields = listOf(
+                form_field_def("name", "名称", "text", null, null, false, "[unclosed(", emptyList())
+            )
+        )
+        val errors = project_template_engine.validate_fields(def, mapOf("name" to "任意值"))
+        assertThat(errors).isEmpty()
+    }
+
+    @Test
+    fun `valid field pattern still rejects bad values`() {
+        val def = template(
+            fields = listOf(
+                form_field_def("name", "名称", "text", null, null, false, "[a-z]+", emptyList())
+            )
+        )
+        assertThat(project_template_engine.validate_fields(def, mapOf("name" to "BAD")))
+            .containsKey("name")
+        assertThat(project_template_engine.validate_fields(def, mapOf("name" to "good"))).isEmpty()
+    }
+
+    @Test
+    fun `non utf8 bytes without null are copied unchanged`() {
+        val source = tmp.newFolder("source")
+        val gbk_bytes = byteArrayOf(0xE9.toByte(), 0x41, 0xD6.toByte(), 0xD0.toByte(), 0x0A)
+        File(source, "legacy.txt").writeBytes(gbk_bytes)
+        val project = tmp.newFolder("project")
+
+        val result = runBlocking {
+            project_template_engine.create(
+                project_dir = project, def = template(directory = source),
+                values = mapOf("projectName" to "demo"), factory = null, log = {}
+            )
+        }
+
+        assertThat(result.created_files).isEqualTo(1)
+        assertThat(File(project, "legacy.txt").readBytes()).isEqualTo(gbk_bytes)
+    }
+
+    @Test
+    fun `utf8 multibyte content is still rendered`() {
+        val source = tmp.newFolder("source2")
+        File(source, "note.md").writeText("你好 {{projectName}}")
+        val project = tmp.newFolder("project2")
+
+        runBlocking {
+            project_template_engine.create(
+                project_dir = project, def = template(directory = source),
+                values = mapOf("projectName" to "站点"), factory = null, log = {}
+            )
+        }
+
+        assertThat(File(project, "note.md").readText()).isEqualTo("你好 站点")
+    }
+
+    @Test
+    fun `directory names with placeholders are rendered`() {
+        val source = tmp.newFolder("source3")
+        File(source, "{{projectName}}").mkdirs()
+        File(source, "{{projectName}}/main.go").writeText("package {{projectName}}")
+        File(source, "src/{{framework}}").mkdirs()
+        File(source, "src/{{framework}}/keep.txt").writeText("x")
+        val project = tmp.newFolder("project3")
+
+        val result = runBlocking {
+            project_template_engine.create(
+                project_dir = project, def = template(directory = source),
+                values = mapOf("projectName" to "my_app", "framework" to "vue"), factory = null, log = {}
+            )
+        }
+
+        assertThat(result.created_files).isEqualTo(2)
+        assertThat(File(project, "my_app/main.go").isFile).isTrue()
+        assertThat(File(project, "src/vue/keep.txt").isFile).isTrue()
+        assertThat(File(project, "{{projectName}}").exists()).isFalse()
+    }
+
+    @Test
+    fun `field values escaping the project directory are rejected`() {
+        val source = tmp.newFolder("source4")
+        File(source, "{{framework}}.txt").writeText("x")
+        val project = tmp.newFolder("project4")
+
+        val result = runBlocking {
+            project_template_engine.create(
+                project_dir = project, def = template(directory = source),
+                values = mapOf("framework" to "../../evil"), factory = null, log = {}
+            )
+        }
+
+        assertThat(result.generation_ok).isFalse()
+        assertThat(result.message).contains("越界")
+        assertThat(File(project.parentFile, "evil.txt").exists()).isFalse()
+        assertThat(File(project.parentFile.parentFile, "evil.txt").exists()).isFalse()
+    }
+
+    @Test
+    fun `symbolic links are not followed`() {
+        val source = tmp.newFolder("source5")
+        val outside = tmp.newFolder("outside5")
+        File(outside, "secret.txt").writeText("top secret")
+        val linked = File(source, "link")
+        java.nio.file.Files.createSymbolicLink(
+            linked.toPath(),
+            outside.toPath()
+        )
+        val project = tmp.newFolder("project5")
+
+        val result = runBlocking {
+            project_template_engine.create(
+                project_dir = project, def = template(directory = source),
+                values = emptyMap(), factory = null, log = {}
+            )
+        }
+
+        assertThat(result.created_files).isEqualTo(0)
+        assertThat(File(project, "link").exists()).isFalse()
+        assertThat(File(project, "link/secret.txt").exists()).isFalse()
+    }
+
+    @Test
+    fun `after_create command that hangs hits the timeout and fails`() {
+        val previous_timeout = project_template_engine.after_create_timeout_millis
+        project_template_engine.after_create_timeout_millis = 100
+        try {
+            val source = tmp.newFolder("source6")
+            File(source, "main.txt").writeText("hello")
+            val project = tmp.newFolder("project6")
+
+            val result = runBlocking {
+                project_template_engine.create(
+                    project_dir = project,
+                    def = template(directory = source, after_create = listOf("npm install")),
+                    values = emptyMap(),
+                    factory = null,
+                    log = {},
+                    run_command = { _, _, _ ->
+                        kotlinx.coroutines.delay(5_000)
+                        true
+                    }
+                )
+            }
+
+            assertThat(result.after_create_ok).isFalse()
+            assertThat(result.message).contains("npm install")
+            assertThat(File(project, "main.txt").isFile).isTrue()
+        } finally {
+            project_template_engine.after_create_timeout_millis = previous_timeout
+        }
+    }
 }

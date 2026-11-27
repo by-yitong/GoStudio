@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.Settings
 import com.jmwl.gostudio.pluginruntime.configuration_def
+import com.jmwl.gostudio.project.atomic_write_string
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.BufferOverflow

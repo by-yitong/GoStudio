@@ -18,12 +18,15 @@ class language_lsp_manager_test {
 
     private val previous_lookup = language_lsp_manager.language_lookup
     private val previous_guest_factory = language_lsp_manager.guest_project_factory
+    private val previous_guest_deps = language_lsp_manager.guest_project_deps
 
     @After
     fun tearDown() {
         language_lsp_manager.clear_for_test()
         language_lsp_manager.language_lookup = previous_lookup
         language_lsp_manager.guest_project_factory = previous_guest_factory
+        language_lsp_manager.guest_project_deps = previous_guest_deps
+        com.jmwl.gostudio.plugins.host.editor_project_holder.current = null
     }
 
     private class fake_handle : lsp_project_handle {
@@ -157,5 +160,76 @@ class language_lsp_manager_test {
         language_lsp_manager.language_lookup = { if (it.endsWith(".go")) go_language() else null }
         val file = File(tmp.root, "main.go")
         assertThat(language_lsp_manager.connect(file, null_editor())).isFalse()
+    }
+    @Test
+    fun `default guest factory builds a guest project for languages with lsp`() = runBlocking<Unit> {
+        language_lsp_manager.guest_project_deps = { _ ->
+            com.jmwl.gostudio.lsp.guest_lsp_assembly(
+                disabled_features = emptySet(),
+                environment = emptyMap()
+            )
+        }
+        val ts = language_def(
+            owner = "plug", id = "ts", name = "TypeScript", extensions = listOf(".ts"), file_names = emptyList(),
+            grammar_path = null, configuration_path = null, line_comment = "//", block_comment = null,
+            lsp = lsp_spec(
+                extensions = listOf(".ts", ".tsx"),
+                command_provider = { listOf("typescript-language-server", "--stdio") },
+                initialization_options = null,
+                requires_toolchain = "node-this-toolchain-is-not-installed"
+            )
+        )
+        language_lsp_manager.language_lookup = { name -> if (name.endsWith(".ts")) ts else null }
+        val file = File(tmp.newFolder("webproj"), "app.ts")
+
+        assertThat(language_lsp_manager.has_language_service(file.name)).isTrue()
+        val handle = language_lsp_manager.prepare(file)
+        assertThat(handle).isInstanceOf(guest_lsp_project::class.java)
+        assertThat(language_lsp_manager.connect(file, null_editor())).isFalse()
+    }
+
+    @Test
+    fun `files outside the project root are not attributed to it`() {
+        val root = tmp.newFolder("proj")
+        com.jmwl.gostudio.plugins.host.editor_project_holder.current =
+            com.jmwl.gostudio.pluginapi.ProjectHandle(root, "proj", null)
+
+        val inside = File(root, "src/app.ts")
+        val sibling = File(tmp.newFolder("proj_extra"), "app.ts")
+
+        assertThat(language_lsp_manager.project_dir_of(inside)).isEqualTo(root)
+        assertThat(language_lsp_manager.project_dir_of(sibling)).isEqualTo(sibling.parentFile)
+    }
+
+    @Test
+    fun `all extensions of one language share a single connection provider`() {
+        language_lsp_manager.guest_project_deps = { _ ->
+            com.jmwl.gostudio.lsp.guest_lsp_assembly(
+                disabled_features = emptySet(),
+                environment = emptyMap()
+            )
+        }
+        val ts = language_def(
+            owner = "plug", id = "ts", name = "TypeScript", extensions = listOf(".ts", ".tsx"), file_names = emptyList(),
+            grammar_path = null, configuration_path = null, line_comment = "//", block_comment = null,
+            lsp = lsp_spec(
+                extensions = listOf(".ts", ".tsx"),
+                command_provider = { listOf("typescript-language-server", "--stdio") },
+                initialization_options = null,
+                requires_toolchain = null
+            )
+        )
+        val project = guest_lsp_project(
+            project_dir = tmp.newFolder("shared"),
+            language_id = ts.id,
+            lsp = requireNotNull(ts.lsp),
+            disabled_features = emptySet(),
+            environment = emptyMap()
+        )
+
+        val first = project.shared_connection_provider("/tmp/a")
+        val second = project.shared_connection_provider("/tmp/a")
+        assertThat(first).isSameInstanceAs(second)
+        project.dispose()
     }
 }

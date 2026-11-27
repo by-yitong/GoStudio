@@ -38,17 +38,18 @@ object builtin_code_plugins {
     private fun release_one(context: Context, id: String, open_zip: () -> InputStream) {
         val installed_version = plugin_manager.all().firstOrNull { it.id == id }?.manifest?.version
         val record = plugin_manager.released_record_of(id)
+        val digest = stream_digest(open_zip)
+        if (record != null &&
+            installed_version == record.version &&
+            record.digest == digest &&
+            plugin_manager.host_version(context) == record.app_version_code
+        ) {
+            return
+        }
         val parent = staging_dir ?: context.cacheDir
         val staging = File(parent, "builtin-code-$id-${System.nanoTime()}.zip")
         try {
-            val digest = copy_with_digest(open_zip, staging)
-            if (record != null &&
-                installed_version == record.version &&
-                record.digest == digest &&
-                plugin_manager.host_version(context) == record.app_version_code
-            ) {
-                return
-            }
+            copy_stream(open_zip, staging)
             val manifest = manifest_text_of(staging)?.let { plugin_manifest.from_json(it) }
             if (manifest == null) {
                 logger_manager.w(LOG_TAG, "内置代码插件 $id 缺少有效的 manifest.json,跳过")
@@ -104,22 +105,27 @@ object builtin_code_plugins {
         return "${bytes.size}-${crc.value}"
     }
 
-    private fun copy_with_digest(open_zip: () -> InputStream, target: File): String {
+    private fun stream_digest(open_zip: () -> InputStream): String {
         val crc = CRC32()
         var length = 0L
         open_zip().use { input ->
-            target.outputStream().use { output ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    crc.update(buffer, 0, read)
-                    length += read
-                    output.write(buffer, 0, read)
-                }
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                crc.update(buffer, 0, read)
+                length += read
             }
         }
         return "$length-${crc.value}"
+    }
+
+    private fun copy_stream(open_zip: () -> InputStream, target: File) {
+        open_zip().use { input ->
+            target.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
     }
 
     internal fun compare_versions(left: String, right: String): Int {

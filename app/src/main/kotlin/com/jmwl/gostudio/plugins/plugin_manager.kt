@@ -8,7 +8,7 @@ import com.jmwl.gostudio.pluginruntime.plugin_manifest_parser
 import com.jmwl.gostudio.pluginruntime.plugin_manifest_validator
 import com.jmwl.gostudio.pluginruntime.plugin_source
 import com.jmwl.gostudio.pluginruntime.plugin_status
-import com.jmwl.gostudio.plugins.host.atomic_write_string
+import com.jmwl.gostudio.project.atomic_write_string
 import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.plugins.host.read_json_object
 import org.json.JSONArray

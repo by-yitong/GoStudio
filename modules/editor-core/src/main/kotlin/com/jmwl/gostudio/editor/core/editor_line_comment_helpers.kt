@@ -41,3 +41,21 @@ fun line_comment_indent_length(line_text: String): Int {
     val first_content = line_text.indexOfFirst { char -> char != ' ' && char != '\t' }
     return if (first_content == -1) line_text.length else first_content
 }
+
+data class editor_block_comment_range(val open_index: Int, val close_end_index: Int)
+
+fun block_comment_range_of(selected: String, open_token: String, close_token: String): editor_block_comment_range? {
+    if (open_token.isEmpty() || close_token.isEmpty()) return null
+    val open_at = selected.indexOf(open_token)
+    if (open_at < 0) return null
+    val close_at = selected.indexOf(close_token, open_at + open_token.length)
+    if (close_at < 0) return null
+    val close_end = close_at + close_token.length
+    val is_fully_commented = selected.substring(0, open_at).isBlank() &&
+        selected.substring(close_end).isBlank()
+    return if (is_fully_commented) {
+        editor_block_comment_range(open_index = open_at, close_end_index = close_end)
+    } else {
+        null
+    }
+}

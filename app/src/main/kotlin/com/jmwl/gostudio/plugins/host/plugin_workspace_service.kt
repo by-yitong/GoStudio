@@ -1,15 +1,17 @@
 package com.jmwl.gostudio.plugins.host
 
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonElement
-import com.google.gson.JsonNull
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
-import com.google.gson.JsonPrimitive
 import com.jmwl.gostudio.pluginapi.ProjectConfig
 import com.jmwl.gostudio.pluginapi.ProjectEntry
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.Workspace
+import com.jmwl.gostudio.project.atomic_write_string
+import com.jmwl.gostudio.project.json_element_at
+import com.jmwl.gostudio.project.json_element_of
+import com.jmwl.gostudio.project.json_element_set
+import com.jmwl.gostudio.project.json_value_of
+import com.jmwl.gostudio.project.parse_project_config_root
+import com.jmwl.gostudio.project.project_config_lock
 import java.io.File
 
 object editor_project_holder {
@@ -33,47 +35,6 @@ internal fun resolve_within_root(root: File, relative_path: String): File? {
     return canonical.takeIf {
         it.path == root_canonical.path || it.path.startsWith(root_canonical.path + File.separator)
     }
-}
-
-internal fun json_element_of(value: Any?): JsonElement = when (value) {
-    null -> JsonNull.INSTANCE
-    is Boolean -> JsonPrimitive(value)
-    is Number -> JsonPrimitive(value)
-    is String -> JsonPrimitive(value)
-    is JsonElement -> value
-    else -> JsonPrimitive(value.toString())
-}
-
-internal fun json_value_of(element: JsonElement?): Any? = when {
-    element == null || element.isJsonNull -> null
-    !element.isJsonPrimitive -> element
-    element.asJsonPrimitive.isBoolean -> element.asJsonPrimitive.asBoolean
-    element.asJsonPrimitive.isNumber -> element.asJsonPrimitive.asDouble
-    else -> element.asJsonPrimitive.asString
-}
-
-internal fun json_element_at(root: JsonObject, dotted_key: String): JsonElement? {
-    val segments = dotted_key.split('.').filter { it.isNotEmpty() }
-    if (segments.isEmpty()) return null
-    var current: JsonElement = root
-    for (index in 0 until segments.lastIndex) {
-        val next = (current as? JsonObject)?.get(segments[index]) ?: return null
-        current = next
-    }
-    return (current as? JsonObject)?.get(segments.last())
-}
-
-internal fun json_element_set(root: JsonObject, dotted_key: String, value: JsonElement) {
-    val segments = dotted_key.split('.').filter { it.isNotEmpty() }
-    require(segments.isNotEmpty()) { "配置键不能为空" }
-    var current = root
-    for (index in 0 until segments.lastIndex) {
-        val next = current.get(segments[index])
-        val child = if (next is JsonObject) next else JsonObject()
-        current.add(segments[index], child)
-        current = child
-    }
-    current.add(segments.last(), value)
 }
 
 class plugin_workspace_service(private val plugin_id: String) : Workspace {
@@ -124,14 +85,13 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
     private inner class plugin_project_config(private val project: ProjectHandle) : ProjectConfig {
 
         private val config_file = File(File(project.root, ".gostudio"), ".gostudio-project.json")
-        private val lock = Any()
 
-        override fun get(key: String): Any? = synchronized(lock) {
+        override fun get(key: String): Any? = synchronized(project_config_lock) {
             val root = parse_locked() ?: return null
             json_value_of(json_element_at(root, key))
         }
 
-        override fun set(key: String, value: Any?) = synchronized(lock) {
+        override fun set(key: String, value: Any?) = synchronized(project_config_lock) {
             val root = parse_locked()
                 ?: throw IllegalStateException("项目配置文件已损坏,拒绝写入: $config_file")
             json_element_set(root, key, json_element_of(value))
@@ -140,18 +100,15 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
             }
         }
 
-        override fun save(): Boolean = synchronized(lock) {
+        override fun save(): Boolean = synchronized(project_config_lock) {
             val root = parse_locked()
                 ?: throw IllegalStateException("项目配置文件已损坏,拒绝写入: $config_file")
             atomic_write_string(config_file, json.toJson(root))
         }
 
-        private fun parse_locked(): JsonObject? {
-            if (!config_file.isFile) return JsonObject()
-            return runCatching { JsonParser.parseString(config_file.readText()) }
-                .getOrNull()
-                ?.takeIf { it.isJsonObject }
-                ?.asJsonObject
+        private fun parse_locked(): com.google.gson.JsonObject? {
+            if (!config_file.isFile) return com.google.gson.JsonObject()
+            return parse_project_config_root(config_file)
         }
     }
 }

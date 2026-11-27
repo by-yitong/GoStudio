@@ -6,20 +6,46 @@ import io.github.rosemoe.sora.lsp.client.languageserver.LspFeature
 import io.github.rosemoe.sora.widget.CodeEditor
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object language_lsp_manager {
 
-    /** 当前文件的语言(默认问 language_registry_host,测试可替换) */
     internal var language_lookup: (file_name: String) -> language_def? = { file_name ->
         runCatching { com.jmwl.gostudio.plugins.host.language_registry_host.language_for(file_name) }.getOrNull()
     }
 
-    /** 非内置语言的通用装配(测试可注入假实现) */
-    internal var guest_project_factory: ((project_dir: File, language: language_def) -> lsp_project_handle)? =
-        null
+    internal var guest_project_deps: (project_dir: File) -> guest_lsp_assembly = { project_dir ->
+        guest_lsp_assembly(
+            disabled_features = guest_disabled_features_of(
+                com.jmwl.gostudio.editor.settings.load_editor_settings(
+                    com.jmwl.gostudio.gostudio_application.instance
+                )
+            ),
+            environment = com.jmwl.gostudio.toolchain.toolchain_manager.project_environment(
+                project_dir.absolutePath
+            ).environment
+        )
+    }
+
+    internal var guest_project_factory: (project_dir: File, language: language_def) -> lsp_project_handle =
+        { project_dir, language ->
+            val deps = guest_project_deps(project_dir)
+            guest_lsp_project(
+                project_dir = project_dir,
+                language_id = language.id,
+                lsp = requireNotNull(language.lsp),
+                disabled_features = deps.disabled_features,
+                environment = deps.environment
+            )
+        }
 
     private val builtin_factories = ConcurrentHashMap<String, (File) -> lsp_project_handle>()
     private val handles = ConcurrentHashMap<String, lsp_project_handle>()
+    private val dispose_scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun register_builtin_factory(language_id: String, factory: (project_dir: File) -> lsp_project_handle) {
         builtin_factories[language_id] = factory
@@ -27,7 +53,6 @@ object language_lsp_manager {
 
     internal fun has_builtin_factory(language_id: String): Boolean = builtin_factories.containsKey(language_id)
 
-    /** 这个文件的语言有没有可用的语言服务(内置工厂或清单 lsp 声明) */
     fun has_language_service(file_name: String): Boolean {
         val language = language_lookup(file_name) ?: return false
         return builtin_factories.containsKey(language.id) || language.lsp != null
@@ -57,10 +82,23 @@ object language_lsp_manager {
         handles[instance_key(language.id, project_dir_of(file))]?.close_file(file)
     }
 
-    fun dispose_project(project_dir: File) {
+    suspend fun dispose_project(project_dir: File) {
+        val removed = remove_handles_of(project_dir)
+        withContext(Dispatchers.IO) {
+            removed.forEach { handle -> runCatching { handle.dispose() } }
+        }
+    }
+
+    fun dispose_project_now(project_dir: File) {
+        remove_handles_of(project_dir).forEach { handle ->
+            dispose_scope.launch { runCatching { handle.dispose() } }
+        }
+    }
+
+    private fun remove_handles_of(project_dir: File): List<lsp_project_handle> {
         val suffix = instance_suffix(project_dir)
-        handles.keys.filter { it.endsWith(suffix) }.forEach { key ->
-            handles.remove(key)?.dispose()
+        return handles.keys.filter { it.endsWith(suffix) }.mapNotNull { key ->
+            handles.remove(key)
         }
     }
 
@@ -78,15 +116,16 @@ object language_lsp_manager {
             return runCatching { factory(project_dir) }.getOrNull()
         }
         val lsp = language.lsp ?: return null
-        val factory = guest_project_factory ?: return null
-        return runCatching { factory(project_dir, language) }.getOrNull()
+        return runCatching { guest_project_factory(project_dir, language) }.getOrNull()
     }
 
-    private fun project_dir_of(file: File): File {
+    internal fun project_dir_of(file: File): File {
         val holder_root = runCatching {
             com.jmwl.gostudio.plugins.host.editor_project_holder.current?.root
         }.getOrNull()
-        if (holder_root != null && file.absolutePath.startsWith(holder_root.absolutePath)) {
+        if (holder_root != null &&
+            file.absolutePath.startsWith(holder_root.absolutePath + File.separator)
+        ) {
             return holder_root
         }
         return file.parentFile ?: File("/")
@@ -99,7 +138,11 @@ object language_lsp_manager {
         "|${project_dir.absolutePath}"
 }
 
-/** gopls_lsp_project 的句柄包装:统一走 lsp_project_handle,宿主侧 Go 专属功能经 project 取回原实现 */
+data class guest_lsp_assembly(
+    val disabled_features: Set<LspFeature>,
+    val environment: Map<String, String>
+)
+
 class gopls_lsp_project_handle(
     val project: com.jmwl.gostudio.lsp.gopls.gopls_lsp_project,
     private val on_dispose: () -> Unit = {}
@@ -118,7 +161,6 @@ class gopls_lsp_project_handle(
     }
 }
 
-/** 编辑器设置 → 禁用的 LSP 功能(与 gopls 现在的算法相同,对所有语言服务一样生效) */
 fun guest_disabled_features_of(
     settings: com.jmwl.gostudio.editor.model.editor_settings_state
 ): Set<LspFeature> = buildSet {

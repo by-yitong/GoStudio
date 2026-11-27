@@ -25,7 +25,7 @@ fun is_readable_project_file(project_dir: File, file: File): Boolean {
     }.getOrDefault(false)
 }
 
-/** 是否为 Go 源文件（.go / .mod / .sum / .work），用于决定是否启动 gopls。 */
+/** 是否为 Go 源文件（.go / .mod / .sum / .work）。 */
 fun is_go_file(file_path: String?): Boolean {
     if (file_path.isNullOrBlank()) return false
     val name = File(file_path).name

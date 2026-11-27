@@ -14,7 +14,10 @@ import androidx.compose.animation.core.tween
 import androidx.navigation.NavBackStackEntry
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -457,11 +462,12 @@ fun main_navigation(
         }
 
         if (active_toolchain_trigger != null && !toolchain_dialog_visible) {
+            project_creation_floating_indicator()
             Button(
                 onClick = { toolchain_dialog_visible = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp)
+                    .padding(top = 64.dp, end = 16.dp, bottom = 16.dp)
                     .wrapContentSize(),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.card_bg)
             ) {
@@ -470,6 +476,8 @@ fun main_navigation(
                     Text(text = if (toolchain_tasks.size > 1) "后台任务 ${toolchain_tasks.size}" else "后台任务", color = colors.card_text_title)
                 }
             }
+        } else {
+            project_creation_floating_indicator()
         }
     }
 
@@ -562,6 +570,31 @@ fun main_navigation(
             on_minimize = { toolchain_dialog_visible = false },
             visible = toolchain_dialog_visible
         )
+    }
+}
+
+@Composable
+private fun BoxScope.project_creation_floating_indicator() {
+    val creation_state by com.jmwl.gostudio.project.project_creation_runner.state.collectAsState()
+    val running = creation_state as? com.jmwl.gostudio.project.project_creation_state.running ?: return
+    val colors = app_theme_provider.colors
+    Button(
+        onClick = {},
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(16.dp)
+            .wrapContentSize(),
+        colors = ButtonDefaults.buttonColors(containerColor = colors.card_bg)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = colors.card_text_title
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = "正在创建 ${running.project_name}", color = colors.card_text_title)
+        }
     }
 }
 

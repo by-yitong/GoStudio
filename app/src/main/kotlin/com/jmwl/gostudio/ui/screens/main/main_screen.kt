@@ -436,7 +436,6 @@ private fun project_card(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 头像（CA 加载项目图标）：项目自带 icon.png 优先，其次按项目类型的 icon 解析，解析不到用首字母占位
         val icon_bitmap = remember_project_icon_bitmap(project.icon_path)
         val kind_icon = remember(project.template, project.path) {
             val kind = com.jmwl.gostudio.project.project_kind_resolver.resolve(

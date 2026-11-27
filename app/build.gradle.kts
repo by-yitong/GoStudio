@@ -10,8 +10,11 @@ plugins {
 val prepareBuiltinPluginAssets = tasks.register("prepareBuiltinPluginAssets") {
     dependsOn(":plugins:app-ui:buildPluginZip")
     val outputDir = layout.buildDirectory.dir("generated/pluginsAssets/plugins-code")
+    val pluginDist = rootProject.projectDir.resolve("plugins/app-ui/build/plugin-dist")
+    inputs.dir(pluginDist)
+    outputs.dir(outputDir)
     doLast {
-        val dist = rootProject.projectDir.resolve("plugins/app-ui/build/plugin-dist")
+        val dist = pluginDist
         val zip = dist.listFiles()
             ?.filter { it.isFile && it.name.startsWith("com.gostudio.appui-") && it.name.endsWith(".zip") }
             ?.maxByOrNull { it.name }
