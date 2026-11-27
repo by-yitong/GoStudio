@@ -197,9 +197,14 @@ class extension_registry {
 
     fun add_builtin(owner: String, build: builtin_contribution_builder.() -> Unit) {
         val builder = builtin_contribution_builder(owner).apply(build)
-        val bucket = owner_bucket(owner, owner, is_builtin = true)
-        bucket.fill_from(builder)
         synchronized(lock) {
+            val previous = buckets[owner]?.takeIf { it.is_builtin }
+            val bucket = owner_bucket(owner, owner, is_builtin = true)
+            if (previous != null) {
+                bucket.merge_with(previous, builder)
+            } else {
+                bucket.fill_from(builder)
+            }
             buckets[owner] = bucket
             refresh()
         }
@@ -313,6 +318,37 @@ private class owner_bucket(val owner: String, val name: String, val is_builtin: 
         command_handlers += builder.command_handlers
         view_contents += builder.view_contents
         tool_handlers += builder.tool_handlers
+    }
+
+    /** 同 owner 再次登记:已有贡献保留,新贡献合并进来;同一种类里 id 相同的以新登记为准 */
+    fun merge_with(previous: owner_bucket, builder: builtin_contribution_builder) {
+        menus += previous.menus + builder.menus
+        commands += merge_by_id(previous.commands, builder.commands) { it.id }
+        command_handlers.putAll(previous.command_handlers)
+        command_handlers.putAll(builder.command_handlers)
+        views += merge_by_id(previous.views, builder.views) { it.id }
+        view_contents.putAll(previous.view_contents)
+        view_contents.putAll(builder.view_contents)
+        tools += merge_by_id(previous.tools, builder.tools) { it.id }
+        tool_handlers.putAll(previous.tool_handlers)
+        tool_handlers.putAll(builder.tool_handlers)
+        project_templates += merge_by_id(previous.project_templates, builder.project_templates) { it.id }
+        template_factories.putAll(previous.template_factories)
+        template_factories.putAll(builder.template_factories)
+        project_kinds += merge_by_id(previous.project_kinds, builder.project_kinds) { it.id }
+        languages += merge_by_id(previous.languages, builder.languages) { it.id }
+        toolchains += merge_by_id(previous.toolchains, builder.toolchains) { it.id }
+        configurations += merge_by_id(previous.configurations, builder.configurations) { it.key }
+        settings_pages += merge_by_id(previous.settings_pages, builder.settings_pages) { it.id }
+    }
+
+    private fun <T> merge_by_id(existing: List<T>, incoming: List<T>, id_of: (T) -> String): List<T> {
+        val result = existing.toMutableList()
+        for (item in incoming) {
+            val index = result.indexOfFirst { id_of(it) == id_of(item) }
+            if (index >= 0) result[index] = item else result += item
+        }
+        return result
     }
 }
 

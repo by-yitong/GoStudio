@@ -5,6 +5,7 @@ import android.content.Intent
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,8 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,9 +56,9 @@ import kotlinx.coroutines.delay
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-internal enum class editor_output_tab(val title: String) {
-    Output("构建输出"),
-    Log("IDE日志")
+internal enum class editor_output_tab(val title: String, val key: String) {
+    Output("构建输出", "output"),
+    Log("IDE日志", "log")
 }
 
 internal enum class editor_output_line_level {
@@ -66,19 +71,23 @@ internal enum class editor_output_line_level {
 
 internal data class editor_output_line(
     val text: String,
-    val level: editor_output_line_level = editor_output_line_level.NORMAL
+    val level: editor_output_line_level = editor_output_line_level.NORMAL,
+    val error: Boolean = false
 )
 
 private const val editor_output_max_lines = 1000
 private val editor_log_time_formatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
 internal class editor_output_panel_state {
-    var selected_tab by mutableStateOf(editor_output_tab.Output)
+    var selected_tab by mutableStateOf(editor_output_tab.Output.key)
     var task_running by mutableStateOf(false)
     var task_stopping by mutableStateOf(false)
     var output_revision by mutableStateOf(0)
     val output_lines = mutableStateListOf<editor_output_line>()
     val log_lines = mutableStateListOf<editor_output_line>()
+
+    /** 插件输出通道合并进「IDE日志」的行快照:插件停用后保留,直到清空面板 */
+    val plugin_lines = mutableStateListOf<editor_output_line>()
 
     fun append_output(text: String, level: editor_output_line_level = editor_output_line_level.NORMAL) {
         append_lines(output_lines, text, level)
@@ -89,6 +98,20 @@ internal class editor_output_panel_state {
         append_lines(log_lines, "[$time] $text", level)
     }
 
+    fun append_plugin_output(prefix: String, text: String, error: Boolean) {
+        append_lines(
+            plugin_lines,
+            "$prefix: $text",
+            if (error) editor_output_line_level.ERROR else editor_output_line_level.NORMAL,
+            error = error
+        )
+    }
+
+    fun clear_plugin_output() {
+        plugin_lines.clear()
+        output_revision++
+    }
+
     fun clear_output() {
         output_lines.clear()
         output_revision++
@@ -96,21 +119,24 @@ internal class editor_output_panel_state {
 
     fun clear_selected_tab() {
         when (selected_tab) {
-            editor_output_tab.Output -> {
+            editor_output_tab.Output.key -> {
                 output_lines.clear()
                 output_revision++
             }
-            editor_output_tab.Log -> {
+            editor_output_tab.Log.key -> {
                 log_lines.clear()
+                plugin_lines.clear()
                 output_revision++
             }
+            else -> {}
         }
     }
 
     fun selected_tab_text(): String {
         val lines = when (selected_tab) {
-            editor_output_tab.Output -> output_lines
-            editor_output_tab.Log -> log_lines
+            editor_output_tab.Output.key -> output_lines
+            editor_output_tab.Log.key -> log_lines + plugin_lines
+            else -> emptyList()
         }
         return lines.joinToString("\n") { line -> line.text }
     }
@@ -118,13 +144,14 @@ internal class editor_output_panel_state {
     private fun append_lines(
         target: MutableList<editor_output_line>,
         text: String,
-        level: editor_output_line_level
+        level: editor_output_line_level,
+        error: Boolean = level == editor_output_line_level.ERROR
     ) {
         text.lineSequence()
             .map { line -> line.trimEnd() }
             .filter { line -> line.isNotBlank() }
             .forEach { line ->
-                target.add(editor_output_line(line, level))
+                target.add(editor_output_line(line, level, error))
             }
         if (target.size > editor_output_max_lines) {
             target.subList(0, target.size - editor_output_max_lines).clear()
@@ -134,17 +161,27 @@ internal class editor_output_panel_state {
 }
 
 /**
- * 左侧抽屉「日志」工具面板：构建输出 / IDE 日志 两个子页签，
- * 右侧提供分享与清空入口。当前文件的 gopls 诊断已拆分到「错误」面板
- * （见 editor_errors_panel）。
+ * 左侧抽屉「日志」工具面板：构建输出 / IDE 日志 两个内置子页签,
+ * 注册表里容器为 editor.output 的插件视图追加为页签(每插件最多 2 个)。
+ * 「IDE 日志」里合并显示插件输出通道的行(带「插件名 / 通道名」前缀,错误行错误色)。
  */
 @Composable
 internal fun editor_log_panel(
     state: editor_output_panel_state,
+    plugin_views: List<com.jmwl.gostudio.pluginruntime.view_def>,
+    on_plugin_unavailable: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors
     val context = LocalContext.current
+
+    collect_plugin_output_lines(state)
+
+    val plugin_tab_selected = plugin_views.any {
+        plugin_view_tab_key(it.owner, it.id) == state.selected_tab
+    }
+    val is_builtin_tab = !plugin_tab_selected
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -160,11 +197,12 @@ internal fun editor_log_panel(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(9.dp))
-                    .background(colors.editor_button_bg),
+                    .background(colors.editor_button_bg)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 editor_output_tab.entries.forEach { tab ->
-                    val selected = state.selected_tab == tab
+                    val selected = state.selected_tab == tab.key
                     Text(
                         text = tab.title,
                         color = if (selected) colors.editor_tab_selected_text else colors.editor_hint,
@@ -175,70 +213,158 @@ internal fun editor_log_panel(
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (selected) colors.editor_tab_selected_bg else Color.Transparent)
                             .clickable {
-                                if (!selected) state.selected_tab = tab
+                                if (!selected) state.selected_tab = tab.key
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                plugin_views.forEach { view ->
+                    val key = plugin_view_tab_key(view.owner, view.id)
+                    val selected = state.selected_tab == key
+                    Text(
+                        text = view.title,
+                        color = if (selected) colors.editor_tab_selected_text else colors.editor_hint,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) colors.editor_tab_selected_bg else Color.Transparent)
+                            .clickable {
+                                if (!selected) state.selected_tab = key
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            share_editor_output_text(
-                                context = context,
-                                title = state.selected_tab.title,
-                                text = state.selected_tab_text()
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+            if (is_builtin_tab) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "分享当前内容",
-                        tint = colors.editor_hint,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable { state.clear_selected_tab() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "清理当前内容",
-                        tint = colors.editor_hint,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                share_editor_output_text(
+                                    context = context,
+                                    title = state.selected_tab,
+                                    text = state.selected_tab_text()
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "分享当前内容",
+                            tint = colors.editor_hint,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { state.clear_selected_tab() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "清理当前内容",
+                            tint = colors.editor_hint,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
         }
 
-        val lines = when (state.selected_tab) {
-            editor_output_tab.Output -> state.output_lines
-            editor_output_tab.Log -> state.log_lines
+        val selected_view = plugin_views.firstOrNull {
+            plugin_view_tab_key(it.owner, it.id) == state.selected_tab
         }
-        if (lines.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                editor_output_empty_state(tab = state.selected_tab)
-            }
-        } else {
-            editor_output_line_list(
-                lines = lines,
-                revision = state.output_revision,
+        if (selected_view != null) {
+            editor_plugin_view_content(
+                owner = selected_view.owner,
+                view_id = selected_view.id,
+                on_unavailable = on_plugin_unavailable,
                 modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val lines = when (state.selected_tab) {
+                editor_output_tab.Output.key -> state.output_lines
+                editor_output_tab.Log.key -> state.log_lines + state.plugin_lines
+                else -> emptyList()
+            }
+            if (lines.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    editor_output_empty_state(tab = state.selected_tab)
+                }
+            } else if (state.selected_tab == editor_output_tab.Log.key) {
+                editor_plugin_merged_line_list(
+                    lines = lines,
+                    revision = state.output_revision,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                editor_output_line_list(
+                    lines = lines,
+                    revision = state.output_revision,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+/** 把插件输出通道的行(增量)快照进面板:之后插件停用也不丢,直到清空 */
+@Composable
+private fun collect_plugin_output_lines(state: editor_output_panel_state) {
+    val channels by com.jmwl.gostudio.plugins.host.plugin_output_channels.channels.collectAsState()
+    val seen_counts = remember { mutableStateMapOf<String, Int>() }
+    LaunchedEffect(channels) {
+        for (channel in channels) {
+            val seen = seen_counts[channel.key] ?: -1
+            if (seen == channel.lines.size) continue
+            val fresh = if (seen < 0 || seen > channel.lines.size) channel.lines else channel.lines.drop(seen)
+            for (line in fresh) {
+                state.append_plugin_output("${channel.plugin_name} / ${channel.name}", line.text, line.error)
+            }
+            seen_counts[channel.key] = channel.lines.size
+        }
+    }
+}
+
+/** 「IDE 日志」合并视图:普通 CodeEditor 渲染不了逐行错误色,改用逐行文本 */
+@Composable
+private fun editor_plugin_merged_line_list(
+    lines: List<editor_output_line>,
+    revision: Int,
+    modifier: Modifier = Modifier
+) {
+    val colors = app_theme_provider.colors
+    val list_state = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(revision, lines.size) {
+        if (lines.isNotEmpty()) {
+            list_state.animateScrollToItem(lines.size - 1)
+        }
+    }
+    androidx.compose.foundation.lazy.LazyColumn(
+        state = list_state,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        items(lines) { line ->
+            Text(
+                text = line.text,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = if (line.error) colors.danger else colors.editor_text
             )
         }
     }
@@ -334,21 +460,21 @@ private fun editor_output_line_list(
 
 @Composable
 private fun editor_output_empty_state(
-    tab: editor_output_tab,
+    tab: String,
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors
     val title = when (tab) {
-        editor_output_tab.Output -> "暂无构建输出"
-        editor_output_tab.Log -> "暂无 IDE 日志"
+        editor_output_tab.Output.key -> "暂无构建输出"
+        else -> "暂无 IDE 日志"
     }
     val subtitle = when (tab) {
-        editor_output_tab.Output -> "点击编译后，构建输出会显示在这里"
-        editor_output_tab.Log -> "项目识别与 IDE 状态会显示在这里"
+        editor_output_tab.Output.key -> "点击编译后，构建输出会显示在这里"
+        else -> "项目识别、IDE 状态与插件输出会显示在这里"
     }
     val icon = when (tab) {
-        editor_output_tab.Output -> Icons.Default.Terminal
-        editor_output_tab.Log -> Icons.AutoMirrored.Filled.ListAlt
+        editor_output_tab.Output.key -> Icons.Default.Terminal
+        else -> Icons.AutoMirrored.Filled.ListAlt
     }
     Column(
         modifier = modifier.padding(horizontal = 32.dp),

@@ -399,6 +399,16 @@ object plugin_manager {
     fun dir_of(id: String): File? = File(ensure_dir(), id).takeIf { it.isDirectory }
 
     /**
+     * 工具弹窗的上次输入/选项状态文件（plugins/tool-state/<插件id>__<工具id>.json）。
+     * 独立于插件目录的 config.json，避免工具弹窗覆盖插件存储。
+     */
+    fun tool_dialog_state_file(plugin_id: String, tool_id: String): File {
+        val dir = File(ensure_dir(), "tool-state")
+        dir.mkdirs()
+        return File(dir, "${plugin_id}__${tool_id}.json")
+    }
+
+    /**
      * 释放随 APK 发布的内置插件（assets/plugins/<id>/）到插件目录：
      * - 版本升级时整目录覆盖，config.json（用户配置）保留
      * - 每个内置插件目录写入 .builtin 标记；带标记但 assets 已不再发布的内置插件自动清理

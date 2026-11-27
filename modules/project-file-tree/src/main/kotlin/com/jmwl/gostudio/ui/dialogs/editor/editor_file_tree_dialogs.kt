@@ -36,6 +36,13 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.editor.model.editor_file_node
 import com.jmwl.gostudio.project_file_tree.project_file_tree_colors
 
+/** 文件树长按菜单的追加动作(由宿主从插件注册表填入) */
+data class file_tree_extra_action(
+    val title: String,
+    val icon: ImageVector,
+    val on_click: () -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun editor_file_tree_action_sheet(
@@ -43,7 +50,8 @@ fun editor_file_tree_action_sheet(
     colors: project_file_tree_colors,
     on_dismiss: () -> Unit,
     on_rename: () -> Unit,
-    on_delete: () -> Unit
+    on_delete: () -> Unit,
+    extra_actions: List<file_tree_extra_action> = emptyList()
 ) {
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
@@ -90,6 +98,19 @@ fun editor_file_tree_action_sheet(
                 colors = colors,
                 on_click = on_delete
             )
+            extra_actions.forEach { action ->
+                file_tree_action_item(
+                    icon = action.icon,
+                    title = action.title,
+                    subtitle = "",
+                    tint = colors.editor_icon,
+                    colors = colors,
+                    on_click = {
+                        on_dismiss()
+                        action.on_click()
+                    }
+                )
+            }
         }
     }
 }

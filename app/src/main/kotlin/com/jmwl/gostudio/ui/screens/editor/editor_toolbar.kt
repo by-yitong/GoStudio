@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jmwl.gostudio.plugins.plugin_tool_def
+import com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 /**
@@ -33,9 +33,9 @@ fun editor_toolbar(
     on_format: () -> Unit,
     on_toggle_call_args: () -> Unit,
     on_toggle_search: () -> Unit,
-    /** 插件工具（如 json2code）：以工具名直接入口到工具弹窗 */
-    tools: List<plugin_tool_def> = emptyList(),
-    on_open_tool: (plugin_tool_def) -> Unit = {},
+    /** 插件工具（数据包 + 注册表）：以工具名直接入口到工具弹窗 */
+    tools: List<editor_tool_entry> = emptyList(),
+    on_open_tool: (editor_tool_entry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors

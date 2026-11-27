@@ -134,6 +134,66 @@ class extension_registry_test {
         assertThat(registry.builtin_command_handler("builtin/go.fmt")).isNull()
     }
 
+    @Test
+    fun `再次登记合并不同种类的贡献`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            view("web", "网页预览", "Public", "screen") { }
+        }
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+        }
+        assertThat(registry.views.value.map { it.id }).containsExactly("web")
+        assertThat(registry.commands.value.map { it.id }).containsExactly("go.build")
+        assertThat(registry.builtin_view_content("builtin/web")).isNotNull()
+        assertThat(registry.builtin_command_handler("builtin/go.build")).isNotNull()
+    }
+
+    @Test
+    fun `同种类同 id 再次登记以后者为准`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            command("go.build", "旧标题", "Build") { }
+            tool("go.fmt", "格式化", "Build", "旧描述") { _, _ -> "old" }
+        }
+        registry.add_builtin("builtin") {
+            command("go.build", "新标题", "Build") { }
+            tool("go.fmt", "格式化", "Build", "新描述") { _, _ -> "new" }
+        }
+        assertThat(registry.commands.value.single { it.id == "go.build" }.title).isEqualTo("新标题")
+        assertThat(registry.tools.value.single { it.id == "go.fmt" }.description).isEqualTo("新描述")
+        assertThat(registry.commands.value.map { it.id }).containsExactly("go.build")
+    }
+
+    @Test
+    fun `remove_builtin 后再登记是干净的`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+            view("web", "网页预览", "Public", "screen") { }
+        }
+        registry.remove_builtin("builtin")
+        registry.add_builtin("builtin") {
+            command("go.test", "测试", "BugReport") { }
+        }
+        assertThat(registry.commands.value.map { it.id }).containsExactly("go.test")
+        assertThat(registry.views.value).isEmpty()
+        assertThat(registry.builtin_command_handler("builtin/go.build")).isNull()
+        assertThat(registry.builtin_view_content("builtin/web")).isNull()
+    }
+
+    @Test
+    fun `合并后新 id 追加在原有贡献之后`() {
+        val registry = extension_registry()
+        registry.add_builtin("builtin") {
+            command("go.build", "构建", "Build") { }
+        }
+        registry.add_builtin("builtin") {
+            command("go.test", "测试", "BugReport") { }
+        }
+        assertThat(registry.commands.value.map { it.id }).containsExactly("go.build", "go.test").inOrder()
+    }
+
     private fun registry_with_menus(): extension_registry {
         val registry = extension_registry()
         registry.add_builtin("builtin") {

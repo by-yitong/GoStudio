@@ -51,7 +51,13 @@ import com.jmwl.gostudio.runtime.so_build_support
 import com.jmwl.gostudio.toolchain.proot_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
+import com.jmwl.gostudio.pluginapi.ProjectHandle
+import com.jmwl.gostudio.plugins.host.editor_action_dispatcher
 import com.jmwl.gostudio.plugins.host.editor_file_opener
+import com.jmwl.gostudio.plugins.host.editor_plugin_events
+import com.jmwl.gostudio.plugins.host.editor_project_holder
+import com.jmwl.gostudio.plugins.host.editor_project_kind_of
+import com.jmwl.gostudio.plugins.host.editor_task_store
 import com.jmwl.gostudio.plugins.host.line_column_of
 import com.jmwl.gostudio.plugins.host.locate_symbol
 import com.jmwl.gostudio.project.detected_project
@@ -153,11 +159,11 @@ class editor_activity : ComponentActivity() {
     private var ai_open_trigger by mutableStateOf(0)
     private var sidebar_log_open_trigger by mutableStateOf(0)
     private var sidebar_log_close_trigger by mutableStateOf(0)
-    /** 是否为 App 界面项目（决定「生成控件声明」入口是否显示） */
-    private val is_app_ui_project: Boolean by lazy {
-        ::project_dir.isInitialized &&
-            project_manager.read_project_template(project_dir.absolutePath) == "app-ui"
-    }
+    /** 内置命令「项目配置」/「Markdown 预览」经派发器打开编辑器内的全屏页/切换模式 */
+    private var project_config_open_trigger by mutableStateOf(0)
+    private var markdown_preview_toggle_trigger by mutableStateOf(0)
+    /** 菜单上下文的项目类型:项目配置里的 template,内置 go(Task 7 换正式解析器) */
+    private var editor_menu_project_kind: String = "go"
     /** AI 文件变更通知器（工具改文件后刷新编辑器） */
     private var ai_file_change_notifier: com.jmwl.gostudio.ai.ai_file_change_notifier? = null
     /** AI 设置页覆盖层开关 */
@@ -254,6 +260,17 @@ class editor_activity : ComponentActivity() {
         state.project_exists = project_dir.exists() && project_dir.isDirectory
         detected_project_info = project_detector.detect_project(project_dir.absolutePath)
         append_detected_project_log()
+        editor_menu_project_kind = editor_project_kind_of(project_dir)
+        editor_action_dispatcher.attach { key, args ->
+            withContext(Dispatchers.Main) { run_editor_command(key, args) }
+        }
+        val project_handle = ProjectHandle(
+            root = project_dir,
+            name = state.project_name,
+            kind = editor_menu_project_kind
+        )
+        editor_project_holder.current = project_handle
+        editor_plugin_events.project_opened(project_handle)
         state.editor_settings = load_editor_settings(this)
         tab_lifecycle = create_tab_lifecycle()
         editor = create_code_editor()
@@ -298,6 +315,11 @@ class editor_activity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        editor_action_dispatcher.detach()
+        editor_project_holder.current?.let { handle ->
+            editor_plugin_events.project_closed(handle)
+            editor_project_holder.current = null
+        }
         editor_file_opener.unregister(file_opener_registration)
         editor_recovery_job?.cancel()
         flush_editor_recovery_drafts()
@@ -370,6 +392,9 @@ class editor_activity : ComponentActivity() {
             open_editors().forEach { tab_editor -> tab_editor.isEditable = !state.read_only }
         }
 
+        val plugin_tasks by editor_task_store.active.collectAsState()
+        val plugin_task_running = plugin_tasks.any { it.project_root == project_dir.absolutePath }
+
         // 代码结构符号：打开文件时刷新（编辑中由 handle_editor_content_changed 防抖触发）
         LaunchedEffect(state.current_file_path) {
             refresh_structure_symbols()
@@ -427,9 +452,6 @@ class editor_activity : ComponentActivity() {
             on_close_all_tabs = { request_close_all_tabs() },
             on_build = { handle_build_button_click() },
             on_run = { run_go_project() },
-            on_test = { run_go_tests() },
-            on_pack = { pack_app_ui_project() },
-            on_tidy = { run_go_mod_tidy() },
             on_save = { request_save_file() },
             on_format = { format_current_file() },
             on_toggle_call_args = { toggle_call_args_multiline() },
@@ -475,9 +497,11 @@ class editor_activity : ComponentActivity() {
             ai_open_trigger = ai_open_trigger,
             sidebar_log_open_trigger = sidebar_log_open_trigger,
             sidebar_log_close_trigger = sidebar_log_close_trigger,
-            on_open_designer = ::open_layout_designer,
-            is_app_ui_project = is_app_ui_project,
-            on_generate_widget_bindings = ::generate_widget_bindings,
+            plugin_task_running = plugin_task_running,
+            on_stop_plugin_tasks = { stop_plugin_tasks() },
+            menu_project_kind = editor_menu_project_kind,
+            project_config_open_trigger = project_config_open_trigger,
+            markdown_preview_toggle_trigger = markdown_preview_toggle_trigger,
             ai_settings_visible = show_ai_settings || ai_settings_exiting
         )
 
@@ -1061,7 +1085,12 @@ class editor_activity : ComponentActivity() {
     private fun handle_external_file_changes(changed_files: Set<String>, tree_dirs: Set<String>) {
         if (!state.project_exists) return
         if (tree_dirs.isNotEmpty()) refresh_file_tree_dirs(tree_dirs)
-        if (changed_files.isNotEmpty()) refresh_files_after_external_change(changed_files)
+        if (changed_files.isNotEmpty()) {
+            refresh_files_after_external_change(changed_files)
+            editor_project_holder.current?.let { handle ->
+                editor_plugin_events.files_changed(handle, changed_files.toList())
+            }
+        }
     }
 
     /**
@@ -1420,6 +1449,29 @@ class editor_activity : ComponentActivity() {
         }
     }
 
+    /** 内置命令的宿主实现:把命令全名分派到编辑器现有函数(已在主线程上执行) */
+    private fun run_editor_command(key: String, args: com.jmwl.gostudio.pluginapi.CommandArgs) {
+        when (key) {
+            "builtin/build" -> handle_build_button_click()
+            "builtin/test" -> run_go_tests()
+            "builtin/tidy" -> run_go_mod_tidy()
+            "builtin/pack" -> pack_app_ui_project()
+            "builtin/generate-widget-bindings" -> generate_widget_bindings()
+            "builtin/open-project-config" -> project_config_open_trigger++
+            "builtin/toggle-markdown-preview" -> markdown_preview_toggle_trigger++
+            "builtin/open-designer" -> open_layout_designer()
+            else -> logger_manager.w("editor_plugin", "未知的内置命令: $key")
+        }
+    }
+
+    private fun stop_plugin_tasks() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                editor_task_store.stop_all_of_project(project_dir.absolutePath)
+            }
+        }
+    }
+
     private fun handle_build_button_click() {
         if (output_panel_state.task_running) {
             if (!output_panel_state.task_stopping) {
@@ -1458,7 +1510,7 @@ class editor_activity : ComponentActivity() {
             return
         }
         go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output
+            output_panel_state.selected_tab = editor_output_tab.Output.key
             output_panel_state.clear_output()
             output_panel_state.task_running = true
             output_panel_state.task_stopping = false
@@ -1571,7 +1623,7 @@ class editor_activity : ComponentActivity() {
             return
         }
         go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output
+            output_panel_state.selected_tab = editor_output_tab.Output.key
             output_panel_state.clear_output()
             output_panel_state.task_running = true
             output_panel_state.task_stopping = false
@@ -1842,7 +1894,7 @@ class editor_activity : ComponentActivity() {
             return
         }
         go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output
+            output_panel_state.selected_tab = editor_output_tab.Output.key
             output_panel_state.clear_output()
             output_panel_state.task_running = true
             output_panel_state.task_stopping = false
@@ -1950,7 +2002,7 @@ class editor_activity : ComponentActivity() {
         }
 
         go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output
+            output_panel_state.selected_tab = editor_output_tab.Output.key
             output_panel_state.clear_output()
             output_panel_state.task_running = true
             output_panel_state.task_stopping = false
@@ -2010,7 +2062,7 @@ class editor_activity : ComponentActivity() {
         }
 
         go_build_job = lifecycleScope.launch {
-            output_panel_state.selected_tab = editor_output_tab.Output
+            output_panel_state.selected_tab = editor_output_tab.Output.key
             output_panel_state.clear_output()
             output_panel_state.task_running = true
             output_panel_state.task_stopping = false
@@ -2261,6 +2313,7 @@ class editor_activity : ComponentActivity() {
         reorder_tabs_keep_active()
         attach_editor_tab(find_tab_index(tab.file_path), capture_current = false)
         persist_editor_session()
+        editor_project_holder.current?.let { editor_plugin_events.file_opened(it, tab.file_path) }
         return tab
     }
 
@@ -2453,6 +2506,7 @@ class editor_activity : ComponentActivity() {
                 app_toast.show(this, "已保存", app_toast.LENGTH_SHORT)
             }
             on_project_file_saved(file_path)
+            editor_project_holder.current?.let { editor_plugin_events.file_saved(it, file_path) }
         }.onFailure { error ->
             app_toast.show(this, "保存失败: ${error.message}", app_toast.LENGTH_LONG)
         }
@@ -2489,6 +2543,7 @@ class editor_activity : ComponentActivity() {
 
         val closing_tab = state.open_tabs[index]
         val closing_file_path = closing_tab.file_path
+        editor_project_holder.current?.let { editor_plugin_events.file_closed(it, closing_file_path) }
         val closing_active_tab = closing_file_path == active_path
         if (state.open_tabs.size == 1) {
             state.open_tabs.removeAt(index)
@@ -2517,7 +2572,10 @@ class editor_activity : ComponentActivity() {
         val removed_tabs = state.open_tabs.filter { tab -> tab !in remaining_tabs }
         state.open_tabs.clear()
         state.open_tabs.addAll(remaining_tabs)
-        removed_tabs.forEach { tab -> release_tab_editor(tab) }
+        removed_tabs.forEach { tab ->
+            editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            release_tab_editor(tab)
+        }
         reorder_tabs_keep_active()
         val next_index = find_tab_index(keep_file_path).takeIf { it >= 0 } ?: 0
         attach_editor_tab(next_index, capture_current = false)
@@ -2530,7 +2588,10 @@ class editor_activity : ComponentActivity() {
         val removed_tabs = state.open_tabs.filter { tab -> tab !in pinned_tabs }
         state.open_tabs.clear()
         state.open_tabs.addAll(pinned_tabs)
-        removed_tabs.forEach { tab -> release_tab_editor(tab) }
+        removed_tabs.forEach { tab ->
+            editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            release_tab_editor(tab)
+        }
 
         if (state.open_tabs.isEmpty()) {
             reset_editor_state()

@@ -259,20 +259,8 @@ fun editor_tabs_bar(
 }
 
 /**
- * 工具图标白名单：tool.json 只声明名字，宿主解析成 Material 图标（不加载任意资源）。
- */
-fun plugin_tool_icon(name: String): ImageVector = when (name.lowercase()) {
-    "dataobject" -> Icons.Default.DataObject
-    "code" -> Icons.Default.Code
-    "build" -> Icons.Default.Build
-    "extension" -> Icons.Default.Extension
-    "translate" -> Icons.Default.Translate
-    else -> Icons.Default.Construction
-}
-
-/**
- * 工作区顶栏：抽屉切换 · 项目名 · 直接运行 · AI · 更多菜单。
- * 构建/测试等次级任务收纳在更多菜单；菜单视觉对齐 CodeAssist 的圆角浮层。
+ * 工作区顶栏：抽屉切换 · 项目名 · 运行/停止 · 项目动作 · AI · 只读 · 更多菜单。
+ * 菜单项与条件按钮一律来自注册表(builtin + 插件),点击经 run_menu_command 派发。
  */
 @Composable
 fun editor_top_bar(
@@ -283,29 +271,28 @@ fun editor_top_bar(
     drawer_fraction: () -> Float = { 0f },
     on_build: () -> Unit,
     on_run: () -> Unit,
-    is_xml_file: Boolean = false,
-    is_markdown_file: Boolean = false,
-    markdown_preview_enabled: Boolean = false,
-    on_toggle_markdown_mode: () -> Unit = {},
-    on_open_designer: () -> Unit = {},
-    /** App 界面项目打开 xml 布局时，「更多」菜单显示「生成控件声明」 */
-    is_app_ui_project: Boolean = false,
-    on_generate_widget_bindings: () -> Unit = {},
-    on_test: () -> Unit = {},
-    on_pack: () -> Unit = {},
-    on_tidy: () -> Unit = {},
     build_running: Boolean,
     build_stopping: Boolean,
     on_toggle_read_only: () -> Unit = {},
     on_open_ai: () -> Unit = {},
-    /** 已启用的插件工具：每个在「更多」菜单独立一项 */
-    tools: List<com.jmwl.gostudio.plugins.plugin_tool_def> = emptyList(),
-    on_open_tool: (com.jmwl.gostudio.plugins.plugin_tool_def) -> Unit = {},
-    on_open_project_config: () -> Unit = {}
+    /** 当前项目有插件任务在跑:运行按钮变停止,点击停掉该项目全部插件任务 */
+    plugin_task_running: Boolean = false,
+    on_stop_plugin_tasks: () -> Unit = {},
+    /** 注册表里 editor.toolbar 位置的命令(按当前文件条件过滤) */
+    toolbar_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
+    /** 注册表里 project.actions 位置的命令(运行按钮旁的动作列表) */
+    project_action_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
+    /** 注册表里 editor.more 位置的命令 */
+    more_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
+    /** 工具列表(数据包 + 注册表),排在「更多」菜单尾部 */
+    tools: List<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry> = emptyList(),
+    on_run_command: (com.jmwl.gostudio.pluginruntime.command_def) -> Unit = {},
+    on_open_tool: (com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry) -> Unit = {}
 ) {
     val colors = app_theme_provider.colors
     val accent = MaterialTheme.colorScheme.primary
     var more_menu_open by remember { mutableStateOf(false) }
+    var actions_menu_open by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -336,24 +323,29 @@ fun editor_top_bar(
                     .padding(horizontal = 6.dp)
             )
 
-            if (is_markdown_file) {
+            toolbar_commands.forEach { command ->
                 editor_top_bar_icon_button(
-                    icon = if (markdown_preview_enabled) Icons.Default.Edit else Icons.Default.Visibility,
-                    content_description = if (markdown_preview_enabled) "编辑 Markdown" else "预览 Markdown",
-                    tint = if (markdown_preview_enabled) colors.editor_toolbar_icon else accent,
-                    on_click = on_toggle_markdown_mode
+                    icon = editor_command_icon(command),
+                    content_description = command.title,
+                    tint = colors.editor_toolbar_icon,
+                    on_click = { on_run_command(command) }
                 )
             }
 
-            if (build_running) {
-                editor_top_bar_icon_button(
+            when {
+                build_running -> editor_top_bar_icon_button(
                     icon = Icons.Default.Stop,
                     content_description = if (build_stopping) "正在停止" else "停止",
                     tint = colors.danger,
                     on_click = on_build
                 )
-            } else {
-                editor_top_bar_icon_button(
+                plugin_task_running -> editor_top_bar_icon_button(
+                    icon = Icons.Default.Stop,
+                    content_description = "停止插件任务",
+                    tint = colors.danger,
+                    on_click = on_stop_plugin_tasks
+                )
+                else -> editor_top_bar_icon_button(
                     icon = Icons.Default.PlayArrow,
                     content_description = "运行",
                     tint = accent,
@@ -361,13 +353,29 @@ fun editor_top_bar(
                 )
             }
 
-            if (is_xml_file) {
-                editor_top_bar_icon_button(
-                    icon = Icons.Default.DesignServices,
-                    content_description = "可视化编辑",
-                    tint = colors.editor_toolbar_icon,
-                    on_click = on_open_designer
-                )
+            if (project_action_commands.isNotEmpty()) {
+                Box {
+                    editor_top_bar_icon_button(
+                        icon = Icons.Default.ArrowDropDown,
+                        content_description = "项目动作",
+                        tint = colors.editor_toolbar_icon,
+                        on_click = { actions_menu_open = true }
+                    )
+                    editor_dropdown_menu(
+                        expanded = actions_menu_open,
+                        on_dismiss_request = { actions_menu_open = false }
+                    ) {
+                        project_action_commands.forEach { command ->
+                            editor_menu_item(
+                                icon = editor_command_icon(command),
+                                label = command.title
+                            ) {
+                                actions_menu_open = false
+                                on_run_command(command)
+                            }
+                        }
+                    }
+                }
             }
 
             editor_top_bar_icon_button(
@@ -396,58 +404,21 @@ fun editor_top_bar(
                     expanded = more_menu_open,
                     on_dismiss_request = { more_menu_open = false }
                 ) {
-                    if (!build_running) {
+                    more_commands.forEach { command ->
                         editor_menu_item(
-                            icon = Icons.Default.Build,
-                            label = "构建 (go build)"
+                            icon = editor_command_icon(command),
+                            label = command.title
                         ) {
                             more_menu_open = false
-                            on_build()
+                            on_run_command(command)
                         }
-                        editor_menu_item(
-                            icon = Icons.Default.Science,
-                            label = "测试 (go test ./...)"
-                        ) {
-                            more_menu_open = false
-                            on_test()
-                        }
-                        editor_menu_item(
-                            icon = Icons.Default.CleaningServices,
-                            label = "tidy"
-                        ) {
-                            more_menu_open = false
-                            on_tidy()
-                        }
-                        editor_menu_item(
-                            icon = Icons.Default.Archive,
-                            label = "打包 APK"
-                        ) {
-                            more_menu_open = false
-                            on_pack()
-                        }
+                    }
+                    if (more_commands.isNotEmpty() && tools.isNotEmpty()) {
                         editor_menu_divider()
                     }
-                    if (is_xml_file && is_app_ui_project) {
-                        editor_menu_item(
-                            icon = Icons.Default.Code,
-                            label = "生成控件声明"
-                        ) {
-                            more_menu_open = false
-                            on_generate_widget_bindings()
-                        }
-                        editor_menu_divider()
-                    }
-                    editor_menu_item(
-                        icon = Icons.Default.Settings,
-                        label = "项目配置"
-                    ) {
-                        more_menu_open = false
-                        on_open_project_config()
-                    }
-                    // 插件工具：每个已启用的工具独立一项，直接打开各自弹窗
                     tools.forEach { tool ->
                         editor_menu_item(
-                            icon = plugin_tool_icon(tool.icon),
+                            icon = editor_plugin_item_icon(tool.icon),
                             label = tool.name
                         ) {
                             more_menu_open = false

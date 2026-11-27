@@ -72,6 +72,7 @@ fun file_tree_panel(
     on_directory_click: (String) -> Unit,
     on_file_click: (String) -> Unit,
     on_file_position_click: (String, Int, Int) -> Unit,
+    extra_actions_provider: (String) -> List<com.jmwl.gostudio.ui.dialogs.editor.file_tree_extra_action> = { emptyList() },
     colors: project_file_tree_colors,
     modifier: Modifier = Modifier
 ) {
@@ -207,6 +208,7 @@ fun file_tree_panel(
             editor_file_tree_action_sheet(
                 node = node,
                 colors = colors,
+                extra_actions = extra_actions_provider(node.path),
                 on_dismiss = { action_node = null },
                 on_rename = {
                     editing_path = node.path

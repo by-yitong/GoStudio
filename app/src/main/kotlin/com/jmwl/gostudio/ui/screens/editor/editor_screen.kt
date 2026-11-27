@@ -42,10 +42,10 @@ import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_entry_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_file_template
-import com.jmwl.gostudio.ui.dialogs.editor.editor_tool_dialog
+import com.jmwl.gostudio.ui.dialogs.editor.to_editor_tool_entry
+import com.jmwl.gostudio.plugins.host.run_menu_command
 import com.jmwl.gostudio.plugins.enabled_tools
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.plugins.plugin_tool_def
 import com.jmwl.gostudio.tools.tool_engine
 import kotlinx.coroutines.launch
 import io.github.rosemoe.sora.event.EventReceiver
@@ -105,9 +105,15 @@ internal fun editor_screen(
     on_close_all_tabs: () -> Unit,
     on_build: () -> Unit,
     on_run: () -> Unit,
-    on_test: () -> Unit = {},
-    on_pack: () -> Unit = {},
-    on_tidy: () -> Unit = {},
+    /** 当前项目有插件任务在跑:运行按钮显示停止 */
+    plugin_task_running: Boolean = false,
+    on_stop_plugin_tasks: () -> Unit = {},
+    /** 菜单上下文的项目类型(当前项目配置里的 template,内置 go) */
+    menu_project_kind: String? = null,
+    /** 外部想打开项目配置页时 +1 */
+    project_config_open_trigger: Int = 0,
+    /** 外部想切换 Markdown 预览时 +1 */
+    markdown_preview_toggle_trigger: Int = 0,
     on_save: () -> Unit,
     on_format: () -> Unit,
     /** 浮动条「展开/折叠参数」：把光标所在调用的参数展开为 Go 多行风格/折叠回单行 */
@@ -160,20 +166,15 @@ internal fun editor_screen(
     sidebar_log_open_trigger: Int = 0,
     /** 递增触发器：App 编译完成并进入运行界面后切走编译日志 */
     sidebar_log_close_trigger: Int = 0,
-    on_open_designer: () -> Unit = {},
-    /** App 界面项目（app-ui 模板）才显示「生成控件声明」入口 */
-    is_app_ui_project: Boolean = false,
-    on_generate_widget_bindings: () -> Unit = {},
     /** AI 设置覆盖层打开或正在退出时，禁用 AI 页自身返回处理 */
     ai_settings_visible: Boolean = false
 ) {
     val colors = app_theme_provider.colors
     var drawer_open by remember { mutableStateOf(false) }
     var drawer_width by remember { mutableStateOf(300.dp) }
-    var selected_tool by remember { mutableStateOf(editor_sidebar_tool.FILE) }
+    var selected_tool by remember { mutableStateOf(editor_sidebar_keys.FILE) }
+    val coroutine_scope = rememberCoroutineScope()
     var search_visible by remember { mutableStateOf(false) }
-    // 任意 xml 布局文件都可进可视化设计器（设计器默认编辑 layout.xml）。
-    val is_xml_file = selected_tab_path?.endsWith(".xml") == true
     val is_markdown_file = selected_tab_path?.lowercase()?.let {
         it.endsWith(".md") || it.endsWith(".markdown")
     } == true
@@ -194,22 +195,87 @@ internal fun editor_screen(
     // 全屏 Git 页（提交历史/分支），由 Git 面板顶栏入口打开
     var show_git_page by remember { mutableStateOf(false) }
     var git_page_initial_tab by remember { mutableStateOf(git_page_tab.HISTORY) }
-    // 插件工具：每个已启用的工具在「更多」菜单独立一项（内置插件默认启用）
-    var plugin_tools by remember { mutableStateOf(plugin_manager.enabled_tools(tool_engine.supported_kinds)) }
-    var active_tool by remember { mutableStateOf<plugin_tool_def?>(null) }
+
+    val menu_context = com.jmwl.gostudio.pluginruntime.menu_context(
+        project_kind = menu_project_kind,
+        file = selected_tab_path
+    )
+    val more_commands = editor_menu_commands("editor.more", menu_context)
+    val toolbar_commands = editor_menu_commands("editor.toolbar", menu_context)
+    val project_action_commands = editor_menu_commands(
+        "project.actions",
+        com.jmwl.gostudio.pluginruntime.menu_context(project_kind = menu_project_kind, file = null)
+    )
+
+    // 注册表里容器为 editor.panel 的插件页签(每插件最多 2 个,超出按 page 处理)
+    val registry_views = editor_plugin_registry_views()
+    val plugin_panels = remember(registry_views) {
+        editor_limited_views(registry_views, "editor.panel")
+    }
+
+    // 插件页签打开时插件被停用/卸载 → 回到文件页签
+    fun close_plugin_panel() {
+        selected_tool = editor_sidebar_keys.FILE
+    }
+
+    fun run_menu_command_from_ui(def: com.jmwl.gostudio.pluginruntime.command_def, file: String?) {
+        coroutine_scope.launch {
+            run_menu_command(
+                def,
+                com.jmwl.gostudio.pluginapi.CommandArgs(
+                    project = com.jmwl.gostudio.plugins.host.editor_project_holder.current,
+                    file = file,
+                    params = emptyMap()
+                )
+            )
+        }
+    }
+
+    // 工具列表 = 数据包工具 + 注册表工具,都排在「更多」菜单
+    var data_tools by remember { mutableStateOf(plugin_manager.enabled_tools(tool_engine.supported_kinds)) }
     DisposableEffect(Unit) {
-        val listener = { plugin_tools = plugin_manager.enabled_tools(tool_engine.supported_kinds) }
+        val listener = {
+            data_tools = plugin_manager.enabled_tools(tool_engine.supported_kinds)
+            Unit
+        }
         plugin_manager.add_listener(listener)
         onDispose { plugin_manager.remove_listener(listener) }
     }
+    val registry_tools = editor_plugin_registry_tools()
+    val tool_entries = data_tools.map { it.to_editor_tool_entry() } +
+        registry_tools.map { it.to_editor_tool_entry() }
+    var active_tool by remember { mutableStateOf<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry?>(null) }
+
+    // 文件树长按菜单的插件追加动作(file = 被长按的文件)
+    val file_tree_extra_actions = remember(menu_project_kind) {
+        { path: String ->
+            com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
+                .menu("fileTree.context", com.jmwl.gostudio.pluginruntime.menu_context(menu_project_kind, path))
+                .map { def ->
+                    com.jmwl.gostudio.ui.dialogs.editor.file_tree_extra_action(
+                        title = def.title,
+                        icon = editor_command_icon(def),
+                        on_click = { run_menu_command_from_ui(def, path) }
+                    )
+                }
+        }
+    }
+
     // 外部触发打开 AI 页面（编辑器选区 AI 动作）
     LaunchedEffect(ai_open_trigger) {
         if (ai_open_trigger > 0) show_ai_page = true
     }
+    // 外部触发打开项目配置页（内置命令「项目配置」）
+    LaunchedEffect(project_config_open_trigger) {
+        if (project_config_open_trigger > 0) show_project_config = true
+    }
+    // 外部触发切换 Markdown 预览（内置命令「Markdown 预览」）
+    LaunchedEffect(markdown_preview_toggle_trigger) {
+        if (markdown_preview_toggle_trigger > 0) markdown_preview_enabled = !markdown_preview_enabled
+    }
     var editor_focused by remember { mutableStateOf(false) }
     val terminal_state = remember_editor_terminal_state()
     val drawer_progress = remember { Animatable(0f) }
-    val coroutine_scope = rememberCoroutineScope()
     var drawer_edge_dragging by remember { mutableStateOf(false) }
     var ai_edge_swipe_distance by remember { mutableStateOf(0f) }
     val safe_project_name = project_name.ifBlank { "项目" }
@@ -247,13 +313,13 @@ internal fun editor_screen(
 
     LaunchedEffect(sidebar_log_open_trigger) {
         if (sidebar_log_open_trigger > 0) {
-            selected_tool = editor_sidebar_tool.LOG
+            selected_tool = editor_sidebar_keys.LOG
             drawer_open = true
         }
     }
     LaunchedEffect(sidebar_log_close_trigger) {
         if (sidebar_log_close_trigger > 0) {
-            selected_tool = editor_sidebar_tool.FILE
+            selected_tool = editor_sidebar_keys.FILE
             drawer_open = false
         }
     }
@@ -333,25 +399,18 @@ internal fun editor_screen(
                             drawer_fraction = { drawer_progress.value },
                             on_build = on_build,
                             on_run = on_run,
-                            is_xml_file = is_xml_file,
-                            is_markdown_file = is_markdown_file,
-                            markdown_preview_enabled = markdown_preview_enabled,
-                            on_toggle_markdown_mode = {
-                                markdown_preview_enabled = !markdown_preview_enabled
-                            },
-                            on_open_designer = on_open_designer,
-                            is_app_ui_project = is_app_ui_project,
-                            on_generate_widget_bindings = on_generate_widget_bindings,
-                            on_test = on_test,
-                            on_pack = on_pack,
-                            on_tidy = on_tidy,
                             build_running = output_panel_state.task_running,
                             build_stopping = output_panel_state.task_stopping,
                             on_toggle_read_only = on_toggle_read_only,
                             on_open_ai = { show_ai_page = true },
-                            tools = plugin_tools,
-                            on_open_tool = { active_tool = it },
-                            on_open_project_config = { show_project_config = true }
+                            plugin_task_running = plugin_task_running,
+                            on_stop_plugin_tasks = on_stop_plugin_tasks,
+                            toolbar_commands = toolbar_commands,
+                            project_action_commands = project_action_commands,
+                            more_commands = more_commands,
+                            tools = tool_entries,
+                            on_run_command = { command -> run_menu_command_from_ui(command, selected_tab_path) },
+                            on_open_tool = { active_tool = it }
                         )
                     }
                     // 顶栏正下方的编辑工具栏：收编原右上角浮动条（热区过小且遮挡代码）
@@ -369,7 +428,7 @@ internal fun editor_screen(
                             on_format = on_format,
                             on_toggle_call_args = on_toggle_call_args,
                             on_toggle_search = { search_visible = !search_visible },
-                            tools = plugin_tools,
+                            tools = tool_entries,
                             on_open_tool = { active_tool = it }
                         )
                     }
@@ -554,6 +613,9 @@ internal fun editor_screen(
                 drawer_width = drawer_width,
                 drawer_offset_px = sidebar_offset_px,
                 selected_tool = selected_tool,
+                plugin_panels = plugin_panels,
+                on_plugin_panel_unavailable = { close_plugin_panel() },
+                file_tree_extra_actions = file_tree_extra_actions,
                 output_panel_state = output_panel_state,
                 terminal_state = terminal_state,
                 terminal_cwd = terminal_cwd,
@@ -574,32 +636,32 @@ internal fun editor_screen(
                 on_diagnostic_click = on_diagnostic_click,
                 on_ai_fix_diagnostics = on_ai_fix_diagnostics,
                 on_tool_selected = { selected_tool = it },
-            on_new_file = { parent_path ->
-                create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FILE, parent_path)
-            },
-            on_new_folder = { parent_path ->
-                create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FOLDER, parent_path)
-            },
-            on_refresh = on_refresh_files,
-            on_rename_node = on_rename_file_tree_node,
-            on_delete_node = on_delete_file_tree_node,
-            on_directory_click = on_directory_click,
-            on_file_click = { path ->
-                drawer_open = false
-                on_file_click(path)
-            },
-            on_file_position_click = { path, line, column ->
-                drawer_open = false
-                on_file_position_click(path, line, column)
-            },
-            on_open_git_page = { tab ->
-                git_page_initial_tab = tab
-                show_git_page = true
-            },
-            on_drag = { drag_amount ->
-                drawer_width = (drawer_width.value + drag_amount.x).coerceIn(300f, 480f).dp
-            }
-        )
+                on_new_file = { parent_path ->
+                    create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FILE, parent_path)
+                },
+                on_new_folder = { parent_path ->
+                    create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FOLDER, parent_path)
+                },
+                on_refresh = on_refresh_files,
+                on_rename_node = on_rename_file_tree_node,
+                on_delete_node = on_delete_file_tree_node,
+                on_directory_click = on_directory_click,
+                on_file_click = { path ->
+                    drawer_open = false
+                    on_file_click(path)
+                },
+                on_file_position_click = { path, line, column ->
+                    drawer_open = false
+                    on_file_position_click(path, line, column)
+                },
+                on_open_git_page = { tab ->
+                    git_page_initial_tab = tab
+                    show_git_page = true
+                },
+                on_drag = { drag_amount ->
+                    drawer_width = (drawer_width.value + drag_amount.x).coerceIn(300f, 480f).dp
+                }
+            )
         }
 
         if (drawer_open) {
@@ -630,8 +692,8 @@ internal fun editor_screen(
         }
 
         active_tool?.let { tool ->
-            editor_tool_dialog(
-                tool_def = tool,
+            com.jmwl.gostudio.ui.dialogs.editor.editor_tool_dialog(
+                tool = tool,
                 on_dismiss = { active_tool = null }
             )
         }

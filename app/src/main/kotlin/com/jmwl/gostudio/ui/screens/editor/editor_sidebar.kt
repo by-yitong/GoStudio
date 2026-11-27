@@ -5,7 +5,6 @@ import com.jmwl.gostudio.editor.model.editor_file_node
 import com.jmwl.gostudio.project.project_ide_config
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -37,23 +36,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.pluginruntime.view_def
 import com.jmwl.gostudio.project_file_tree.project_file_tree_colors
+import com.jmwl.gostudio.ui.dialogs.editor.file_tree_extra_action
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 
-/** 左侧抽屉的工具页签。七个工具统一放在顶部，可横向滑动发现。 */
-internal enum class editor_sidebar_tool {
-    FILE,
-    SEARCH,
-    STRUCTURE,
-    ERROR,
-    GIT,
-    LOG,
-    TERMINAL
+internal object editor_sidebar_keys {
+    const val FILE = "file"
+    const val SEARCH = "search"
+    const val STRUCTURE = "structure"
+    const val ERROR = "error"
+    const val GIT = "git"
+    const val LOG = "log"
+    const val TERMINAL = "terminal"
 }
 
 private data class editor_tool_item(
-    val tool: editor_sidebar_tool,
+    val key: String,
     val icon: ImageVector,
     val label: String
 )
@@ -62,7 +62,10 @@ private data class editor_tool_item(
 internal fun editor_sidebar(
     drawer_width: Dp,
     drawer_offset_px: Int,
-    selected_tool: editor_sidebar_tool,
+    selected_tool: String,
+    plugin_panels: List<view_def>,
+    on_plugin_panel_unavailable: () -> Unit,
+    file_tree_extra_actions: (String) -> List<file_tree_extra_action>,
     output_panel_state: editor_output_panel_state,
     terminal_state: editor_terminal_state,
     terminal_cwd: String,
@@ -80,7 +83,7 @@ internal fun editor_sidebar(
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit,
     /** 错误面板「AI 修复」：把当前文件全部诊断发给 AI 修复 */
     on_ai_fix_diagnostics: () -> Unit,
-    on_tool_selected: (editor_sidebar_tool) -> Unit,
+    on_tool_selected: (String) -> Unit,
     on_new_file: (String) -> Unit,
     on_new_folder: (String) -> Unit,
     on_refresh: (String) -> Unit,
@@ -94,16 +97,23 @@ internal fun editor_sidebar(
 ) {
 
     val colors = app_theme_provider.colors
-    // 顶部工具：Git 后面还有日志/终端，窄屏时左右滑动即可发现
-    val tools = remember {
+    // 顶部工具:内置页签在前,插件 editor.panel 页签追加在「终端」之后,窄屏左右滑动发现
+    val builtin_tools = remember {
         listOf(
-            editor_tool_item(editor_sidebar_tool.FILE, Icons.Default.Folder, "文件"),
-            editor_tool_item(editor_sidebar_tool.SEARCH, Icons.Default.Search, "搜索"),
-            editor_tool_item(editor_sidebar_tool.STRUCTURE, Icons.Default.AccountTree, "结构"),
-            editor_tool_item(editor_sidebar_tool.ERROR, Icons.Default.ErrorOutline, "错误"),
-            editor_tool_item(editor_sidebar_tool.GIT, Icons.Default.CallSplit, "Git"),
-            editor_tool_item(editor_sidebar_tool.LOG, Icons.AutoMirrored.Filled.ListAlt, "日志"),
-            editor_tool_item(editor_sidebar_tool.TERMINAL, Icons.Default.Terminal, "终端")
+            editor_tool_item(editor_sidebar_keys.FILE, Icons.Default.Folder, "文件"),
+            editor_tool_item(editor_sidebar_keys.SEARCH, Icons.Default.Search, "搜索"),
+            editor_tool_item(editor_sidebar_keys.STRUCTURE, Icons.Default.AccountTree, "结构"),
+            editor_tool_item(editor_sidebar_keys.ERROR, Icons.Default.ErrorOutline, "错误"),
+            editor_tool_item(editor_sidebar_keys.GIT, Icons.Default.CallSplit, "Git"),
+            editor_tool_item(editor_sidebar_keys.LOG, Icons.AutoMirrored.Filled.ListAlt, "日志"),
+            editor_tool_item(editor_sidebar_keys.TERMINAL, Icons.Default.Terminal, "终端")
+        )
+    }
+    val tools = builtin_tools + plugin_panels.map { panel ->
+        editor_tool_item(
+            plugin_view_tab_key(panel.owner, panel.id),
+            editor_plugin_item_icon(panel.icon),
+            panel.title
         )
     }
 
@@ -125,7 +135,7 @@ internal fun editor_sidebar(
                     on_select = on_tool_selected
                 )
 
-                // 面板内容：淡入淡出切换（key 用稳定枚举，避免重组重启动画）
+                // 面板内容：淡入淡出切换（key 用稳定字符串,避免重组重启动画）
                 AnimatedContent(
                     targetState = selected_tool,
                     transitionSpec = { fadeIn(tween(motion.BASE)) togetherWith fadeOut(tween(motion.FAST)) },
@@ -134,12 +144,13 @@ internal fun editor_sidebar(
                 ) { tool ->
                     Box(Modifier.fillMaxSize()) {
                         when (tool) {
-                            editor_sidebar_tool.FILE -> file_tree_panel(
+                            editor_sidebar_keys.FILE -> file_tree_panel(
                                 nodes = file_nodes,
                                 project_root_path = project_root_path,
                                 expanded_paths = expanded_paths,
                                 loading = file_tree_loading,
                                 project_exists = project_exists,
+                                extra_actions_provider = file_tree_extra_actions,
                                 on_new_file = on_new_file,
                                 on_new_folder = on_new_folder,
                                 on_refresh = on_refresh,
@@ -160,7 +171,7 @@ internal fun editor_sidebar(
                                 ),
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.SEARCH -> editor_search_project_panel(
+                            editor_sidebar_keys.SEARCH -> editor_search_project_panel(
                                 project_root_path = project_root_path,
                                 on_search = on_project_search,
                                 on_open_hit = { hit ->
@@ -168,35 +179,52 @@ internal fun editor_sidebar(
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.STRUCTURE -> editor_structure_panel(
+                            editor_sidebar_keys.STRUCTURE -> editor_structure_panel(
                                 file_name = structure_file_name,
                                 symbols = structure_symbols,
                                 on_navigate = on_structure_navigate,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.ERROR -> editor_errors_panel(
+                            editor_sidebar_keys.ERROR -> editor_errors_panel(
                                 file_name = structure_file_name,
                                 diagnostics = file_diagnostics,
                                 on_diagnostic_click = on_diagnostic_click,
                                 on_ai_fix_all = on_ai_fix_diagnostics,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.GIT -> editor_git_panel(
+                            editor_sidebar_keys.GIT -> editor_git_panel(
                                 project_root_path = project_root_path,
                                 on_open_file = on_file_click,
                                 on_open_git_page = on_open_git_page,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.LOG -> editor_log_panel(
+                            editor_sidebar_keys.LOG -> editor_log_panel(
                                 state = output_panel_state,
+                                plugin_views = editor_limited_views(editor_plugin_registry_views(), "editor.output"),
+                                on_plugin_unavailable = on_plugin_panel_unavailable,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            editor_sidebar_tool.TERMINAL -> editor_terminal_panel(
+                            editor_sidebar_keys.TERMINAL -> editor_terminal_panel(
                                 state = terminal_state,
                                 cwd = terminal_cwd,
                                 extra_environment = terminal_extra_environment,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            else -> {
+                                val panel = plugin_panels.firstOrNull {
+                                    plugin_view_tab_key(it.owner, it.id) == tool
+                                }
+                                if (panel == null) {
+                                    LaunchedEffect(tool) { on_plugin_panel_unavailable() }
+                                } else {
+                                    editor_plugin_view_content(
+                                        owner = panel.owner,
+                                        view_id = panel.id,
+                                        on_unavailable = on_plugin_panel_unavailable,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -225,18 +253,24 @@ internal fun editor_sidebar(
     }
 }
 
+@Composable
+internal fun editor_plugin_registry_views(): List<view_def> {
+    val views by com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.views.collectAsState()
+    return views
+}
+
 /** 抽屉顶部工具分段切换器：固定宽度标签 + 横向滚动，后置工具可通过滑动发现。 */
 @Composable
 private fun editor_sidebar_segmented_switcher(
     tools: List<editor_tool_item>,
-    selected: editor_sidebar_tool,
-    on_select: (editor_sidebar_tool) -> Unit
+    selected: String,
+    on_select: (String) -> Unit
 ) {
     val scroll_state = rememberScrollState()
     val density = LocalDensity.current
 
     LaunchedEffect(selected) {
-        val index = tools.indexOfFirst { it.tool == selected }.coerceAtLeast(0)
+        val index = tools.indexOfFirst { it.key == selected }.coerceAtLeast(0)
         val item_width = with(density) { 78.dp.toPx() }
         val target = index * item_width
         scroll_state.animateScrollTo(target.toInt())
@@ -252,7 +286,7 @@ private fun editor_sidebar_segmented_switcher(
             .horizontalScroll(scroll_state)
     ) {
         tools.forEach { tool ->
-            val active = tool.tool == selected
+            val active = tool.key == selected
             val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             Row(
                 modifier = Modifier
@@ -267,7 +301,7 @@ private fun editor_sidebar_segmented_switcher(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) { on_select(tool.tool) },
+                    ) { on_select(tool.key) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
