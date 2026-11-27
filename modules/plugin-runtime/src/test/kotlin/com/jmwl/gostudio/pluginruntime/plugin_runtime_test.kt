@@ -152,6 +152,28 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `unload 对 BROKEN 条目保留出错状态、sync 不复活`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(broken_source()))
+            assertThat(harness.runtime.invoke(BROKEN_ID, "hello", command_args()).isFailure).isTrue()
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+
+            harness.runtime.unload(BROKEN_ID)
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.runtime.states.value.single().error).isNotNull()
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.runtime.is_loaded(BROKEN_ID)).isFalse()
+
+            harness.runtime.sync(listOf(broken_source()))
+
+            assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.BROKEN)
+            assertThat(harness.runtime.registry.commands.value).isEmpty()
+            assertThat(harness.sink.broken).hasSize(1)
+        }
+    }
+
+    @Test
     fun `onUnload 抛异常时卸载仍然完成`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(unload_boom_source()))

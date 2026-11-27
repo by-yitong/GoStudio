@@ -19,6 +19,7 @@ internal fun reset_plugin_manager(plugins_dir: File) {
     set_plugin_manager_field("plugins", emptyList<plugin_instance>())
     set_plugin_manager_field("sources", HashMap<String, plugin_install_source>())
     set_plugin_manager_field("broken_records", HashMap<String, plugin_broken_record>())
+    set_plugin_manager_field("released_records", HashMap<String, plugin_released_record>())
     plugin_manager.discover()
 }
 

@@ -65,6 +65,8 @@ enum class plugin_install_source { BUILTIN, MARKET, LOCAL }
 
 data class plugin_broken_record(val reason: String, val at: Long, val version: String)
 
+data class plugin_released_record(val version: String, val app_version_code: Int)
+
 /** 扫描到的插件实例：manifest + 目录 + 状态标记 */
 data class plugin_instance(
     val manifest: plugin_manifest,

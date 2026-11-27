@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -56,7 +57,26 @@ class builtin_code_plugins_test {
         assertThat(installed.enabled).isTrue()
         assertThat(installed.manifest.version).isEqualTo("1.0.0")
         assertThat(plugin_manager.source_of(builtin_id)).isEqualTo(plugin_install_source.BUILTIN)
+        assertThat(plugin_manager.released_record_of(builtin_id))
+            .isEqualTo(plugin_released_record("1.0.0", 999_999))
         assertThat(plugin_manager.enabled_code_plugins().map { it.id }).containsExactly(builtin_id)
+    }
+
+    @Test
+    fun `init 收尾块在注入的执行器线程上执行`() {
+        val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "release-test") }
+            .asCoroutineDispatcher()
+        val thread_name = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        try {
+            plugin_host.release_dispatcher = dispatcher
+            plugin_host.init_tail_probe = { thread_name.set(Thread.currentThread().name) }
+            plugin_host.install_runtime(plugins_dir, data_dir, tmp.newFolder("cache"), ContextWrapper(null))
+
+            await_until { thread_name.get()?.startsWith("release-test") == true }
+        } finally {
+            dispatcher.close()
+        }
+        assertThat(thread_name.get()).isNotEqualTo(Thread.currentThread().name)
     }
 
     @Test
@@ -66,6 +86,7 @@ class builtin_code_plugins_test {
 
         runBlocking { plugin_host.join_teardowns() }
 
+        await_until { plugin_host.runtime.registry.commands.value.map { it.key } == listOf("$builtin_id/pack") }
         await_until { plugin_host.status_of(builtin_id) == plugin_status.READY }
         assertThat(plugin_host.runtime.registry.commands.value.map { it.key })
             .containsExactly("$builtin_id/pack")
@@ -91,12 +112,15 @@ class builtin_code_plugins_test {
         val data_file = File(File(data_dir, builtin_id), "storage.json")
         data_file.parentFile?.mkdirs()
         data_file.writeText("{}")
+        set_plugin_manager_field("host_version_code", 1_000_000)
 
         release(builtin_id, "2.0.0")
 
         assertThat(plugin_manager.all().single().manifest.version).isEqualTo("2.0.0")
         assertThat(data_file.isFile).isTrue()
         assertThat(plugin_manager.all().single().enabled).isTrue()
+        assertThat(plugin_manager.released_record_of(builtin_id))
+            .isEqualTo(plugin_released_record("2.0.0", 1_000_000))
     }
 
     @Test
@@ -104,10 +128,25 @@ class builtin_code_plugins_test {
         release(builtin_id, "1.0.0")
         plugin_manager.set_enabled(builtin_id, false)
         assertThat(plugin_manager.all().single().enabled).isFalse()
+        set_plugin_manager_field("host_version_code", 1_000_000)
 
         release(builtin_id, "2.0.0")
 
         assertThat(plugin_manager.all().single().enabled).isTrue()
+    }
+
+    @Test
+    fun `同版本同 App 启动不读 zip`() {
+        release(builtin_id, "1.0.0")
+        var opens = 0
+
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf(builtin_id to { opens += 1; ByteArrayInputStream(release_zip(builtin_id, "1.0.0")) })
+        )
+
+        assertThat(opens).isEqualTo(0)
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("1.0.0")
     }
 
     @Test

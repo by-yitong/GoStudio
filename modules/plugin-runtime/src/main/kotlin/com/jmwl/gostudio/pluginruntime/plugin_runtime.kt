@@ -329,9 +329,11 @@ class plugin_runtime(
         val entry = synchronized(lock) { entries[plugin_id] } ?: return
         val (instance, dispatcher) = capture_and_clear(entry)
         synchronized(lock) {
-            entry.status = plugin_status.DISABLED
-            entry.error = null
-            entry.error_at = null
+            if (entry.status != plugin_status.BROKEN) {
+                entry.status = plugin_status.DISABLED
+                entry.error = null
+                entry.error_at = null
+            }
             refresh_states_locked()
         }
         registry.remove(entry.id)

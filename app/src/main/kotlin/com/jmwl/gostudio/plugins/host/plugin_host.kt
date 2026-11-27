@@ -51,12 +51,13 @@ object plugin_host {
 
     internal var code_loader_factory: () -> plugin_code_loader = { dex_plugin_code_loader() }
     internal var release_dispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var init_tail_probe: () -> Unit = {}
 
     val runtime: plugin_runtime
         get() = runtime_ref ?: throw IllegalStateException("plugin_host 未初始化")
 
     val scope: CoroutineScope
-        get() = scope_ref ?: CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope_ref = it }
+        get() = scope_ref ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun init(context: Context) {
         if (runtime_ref != null) return
@@ -71,7 +72,7 @@ object plugin_host {
 
     internal fun install_runtime(plugins_dir: File, data_dir: File, cache_dir: File, app_context: Context) {
         if (runtime_ref != null) return
-        val host_scope = scope
+        val host_scope = scope_ref ?: CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope_ref = it }
         data_root = data_dir
         toolchain_contributions.set_provider { toolchain_defs() }
         val created = plugin_runtime(
@@ -86,9 +87,11 @@ object plugin_host {
         (app_context as? Application)?.let { foreground_activity_tracker.register(it) }
         sync()
         host_scope.launch(release_dispatcher) {
+            init_tail_probe()
             runCatching { builtin_code_plugins.release(app_context) }
                 .onFailure { logger_manager.e(LOG_TAG, "内置代码插件释放失败: ${it.message}", it) }
-            sync()
+            join_teardowns()
+            sync_now()
             refresh_toolchains()
             publish_app_started()
         }
@@ -185,8 +188,12 @@ object plugin_host {
     }
 
     internal suspend fun join_teardowns() {
-        for (job in teardown_jobs.toList()) {
-            job.join()
+        while (true) {
+            val pending = teardown_jobs.toList()
+            if (pending.isEmpty()) return
+            for (job in pending) {
+                job.join()
+            }
         }
     }
 
@@ -279,6 +286,7 @@ object plugin_host {
             logged_toolchain_conflicts.clear()
             code_loader_factory = { dex_plugin_code_loader() }
             release_dispatcher = Dispatchers.IO
+            init_tail_probe = {}
             plugin_event_bus.dispatcher = {}
             toolchain_contributions.reset()
         }

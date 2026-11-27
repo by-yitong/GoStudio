@@ -392,6 +392,10 @@ class plugin_manager_v2_test {
         runBlocking { plugin_host.reload_all() }
 
         await_until {
+            plugin_host.runtime.registry.commands.value.map { it.owner }.toSet() ==
+                setOf(fixture_id, "com.gostudio.test.second")
+        }
+        await_until {
             plugin_host.runtime.states.value.map { it.status }.all { it == plugin_status.READY } &&
                 plugin_host.runtime.states.value.size == 2
         }
@@ -414,6 +418,7 @@ class plugin_manager_v2_test {
         runBlocking { plugin_host.reload(fixture_id) }
 
         await_until { editor_task_store.active.value.isEmpty() }
+        await_until { plugin_host.runtime.registry.commands.value.map { it.key } == listOf("$fixture_id/hello") }
         await_until { plugin_host.runtime.states.value.single().status == plugin_status.READY }
         assertThat(plugin_host.runtime.registry.commands.value).isNotEmpty()
     }

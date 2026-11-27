@@ -58,6 +58,7 @@ object plugin_manager {
     private var host_version_code: Int = 0
     private var sources: HashMap<String, plugin_install_source> = HashMap()
     private var broken_records: HashMap<String, plugin_broken_record> = HashMap()
+    private var released_records: HashMap<String, plugin_released_record> = HashMap()
     private val mutation_lock = Any()
 
     /** 变更代数：安装/卸载/开关都会 +1；消费方（如 AI skill 索引）据此判断要不要重扫 */
@@ -96,7 +97,7 @@ object plugin_manager {
     }.getOrDefault(0)
 
     /** 当前宿主 versionCode（install 等带 context 的入口用，顺带缓存） */
-    private fun host_version(context: Context): Int {
+    internal fun host_version(context: Context): Int {
         if (host_version_code <= 0) host_version_code = read_host_version(context)
         return host_version_code
     }
@@ -336,6 +337,16 @@ object plugin_manager {
     fun broken_of(id: String): plugin_broken_record? =
         synchronized(mutation_lock) { broken_records[id] }
 
+    fun released_record_of(id: String): plugin_released_record? =
+        synchronized(mutation_lock) { released_records[id] }
+
+    fun set_released_record(id: String, version: String, app_version_code: Int) {
+        synchronized(mutation_lock) {
+            released_records[id] = plugin_released_record(version, app_version_code)
+        }
+        save_state()
+    }
+
     /** 版本门控：插件要求的最低宿主版本高于当前版本时拒绝 */
     private fun check_version_compatible(manifest: plugin_manifest, current_version: Int) {
         if (manifest.min_app_version > current_version) {
@@ -375,7 +386,8 @@ object plugin_manager {
             discover()
             notify_changed()
             clear_broken(id)
-            synchronized(mutation_lock) { sources.remove(id) }
+            sources.remove(id)
+            released_records.remove(id)
             save_state()
             plugin_host.disable_async(id, delete_data = true)
             logger_manager.i(LOG_TAG, "插件已卸载: $id")
@@ -556,6 +568,7 @@ object plugin_manager {
         synchronized(mutation_lock) {
             sources.clear()
             broken_records.clear()
+            released_records.clear()
             for ((id, value) in root.orEmpty()) {
                 if (value !is Map<*, *>) continue
                 (value["source"] as? String)?.let { raw ->
@@ -566,6 +579,11 @@ object plugin_manager {
                     val at = (broken["at"] as? Number)?.toLong() ?: return@let
                     val version = broken["version"] as? String ?: ""
                     broken_records[id] = plugin_broken_record(reason, at, version)
+                }
+                (value["released"] as? Map<*, *>)?.let { released ->
+                    val version = released["version"] as? String ?: return@let
+                    val app_code = (released["app_code"] as? Number)?.toInt() ?: return@let
+                    released_records[id] = plugin_released_record(version, app_code)
                 }
             }
         }
@@ -590,6 +608,7 @@ object plugin_manager {
             val ids = LinkedHashSet<String>()
             ids.addAll(sources.keys)
             ids.addAll(broken_records.keys)
+            ids.addAll(released_records.keys)
             for (id in ids) {
                 val entry = JSONObject()
                 sources[id]?.let { entry.put("source", source_name_of(it)) }
@@ -600,6 +619,14 @@ object plugin_manager {
                             .put("reason", record.reason)
                             .put("at", record.at)
                             .put("version", record.version)
+                    )
+                }
+                released_records[id]?.let { record ->
+                    entry.put(
+                        "released",
+                        JSONObject()
+                            .put("version", record.version)
+                            .put("app_code", record.app_version_code)
                     )
                 }
                 root.put(id, entry)
