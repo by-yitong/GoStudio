@@ -91,7 +91,10 @@ private val route_levels = mapOf(
     "editor_symbol_settings" to 3,
     "learn_track" to 2,
     "learn_lesson" to 3,
-    "plugin_page/{token}" to 2
+    "plugin_page/{token}" to 2,
+    "plugin_detail/{id}" to 2,
+    "plugin_log/{id}" to 3,
+    "plugin_market_detail/{id}" to 3
 )
 
 private fun route_level(route: String?): Int = route_levels[route] ?: 1
@@ -327,10 +330,48 @@ fun main_navigation(
             composable("plugins") {
                 plugins_screen(
                     on_back = { nav_controller.popBackStack() },
-                    on_browse = { nav_controller.navigate("plugin_market") }
+                    on_browse = { nav_controller.navigate("plugin_market") },
+                    on_open_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") },
+                    on_open_log = { plugin_id -> nav_controller.navigate("plugin_log/$plugin_id") }
                 )
             }
-            composable("plugin_market") { plugin_market_screen(on_back = { nav_controller.popBackStack() }) }
+            composable("plugin_market") {
+                plugin_market_screen(
+                    on_back = { nav_controller.popBackStack() },
+                    on_open_detail = { entry_id -> nav_controller.navigate("plugin_market_detail/$entry_id") }
+                )
+            }
+            composable(
+                route = "plugin_detail/{id}",
+                arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
+            ) { entry ->
+                val plugin_id = entry.arguments?.getString("id").orEmpty()
+                plugin_detail_screen(
+                    plugin_id = plugin_id,
+                    on_back = { nav_controller.popBackStack() },
+                    on_open_log = { nav_controller.navigate("plugin_log/$plugin_id") }
+                )
+            }
+            composable(
+                route = "plugin_log/{id}",
+                arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
+            ) { entry ->
+                val plugin_id = entry.arguments?.getString("id").orEmpty()
+                plugin_log_screen(
+                    plugin_id = plugin_id,
+                    on_back = { nav_controller.popBackStack() }
+                )
+            }
+            composable(
+                route = "plugin_market_detail/{id}",
+                arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
+            ) { entry ->
+                val entry_id = entry.arguments?.getString("id").orEmpty()
+                plugin_market_detail_screen(
+                    entry_id = entry_id,
+                    on_back = { nav_controller.popBackStack() }
+                )
+            }
             composable("settings") {
                 main_settings_screen(
                     on_back = { nav_controller.popBackStack() },

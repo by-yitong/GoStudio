@@ -17,7 +17,9 @@ data class marketplace_entry(
     val min_app_version: Int,
     val download_url: String,
     val sha256: String,
-    val size: Long
+    val size: Long,
+    val kind: String = "data",
+    val api: Int = 0
 )
 
 /**
@@ -62,7 +64,9 @@ object plugin_marketplace {
                         min_app_version = item.optInt("min_app_version", 0),
                         download_url = url,
                         sha256 = item.optString("sha256"),
-                        size = item.optLong("size", 0)
+                        size = item.optLong("size", 0),
+                        kind = item.optString("kind", "data").ifBlank { "data" },
+                        api = item.optInt("api", 0)
                     )
                 }
             }
@@ -87,7 +91,7 @@ object plugin_marketplace {
                         throw IllegalStateException("校验失败：文件可能被篡改")
                     }
                     bytes.inputStream().use { stream ->
-                        plugin_manager.install(context, stream).getOrThrow()
+                        plugin_manager.install(context, stream, plugin_install_source.MARKET).getOrThrow()
                     }
                 }
             }

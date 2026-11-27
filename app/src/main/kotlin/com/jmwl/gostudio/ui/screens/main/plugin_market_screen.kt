@@ -1,6 +1,7 @@
 package com.jmwl.gostudio.ui.screens.main
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,7 @@ private enum class entry_state { INSTALLED, UPDATABLE, NOT_INSTALLED }
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun plugin_market_screen(on_back: () -> Unit) {
+fun plugin_market_screen(on_back: () -> Unit, on_open_detail: (String) -> Unit = {}) {
     val colors = app_theme_provider.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,7 +99,7 @@ fun plugin_market_screen(on_back: () -> Unit) {
             plugin_marketplace.install(context, entry).fold(
                 onSuccess = { manifest ->
                     installed_versions = plugin_manager.all().associate { it.id to it.manifest.version }
-                    snackbar.showSnackbar("已安装 ${manifest.name} v${manifest.version}")
+                    snackbar.showSnackbar("已安装 ${manifest.name},已启用")
                 },
                 onFailure = { e ->
                     snackbar.showSnackbar("安装失败：${e.message ?: "未知错误"}")
@@ -155,7 +156,8 @@ fun plugin_market_screen(on_back: () -> Unit) {
                         entry = entry,
                         state = state_of(entry),
                         installing = installing_id == entry.id,
-                        on_install = { install(entry) }
+                        on_install = { install(entry) },
+                        on_open_detail = { on_open_detail(entry.id) }
                     )
                 }
                 Spacer(Modifier.height(16.dp))
@@ -169,7 +171,8 @@ private fun market_entry_card(
     entry: marketplace_entry,
     state: entry_state,
     installing: Boolean,
-    on_install: () -> Unit
+    on_install: () -> Unit,
+    on_open_detail: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Column(
@@ -179,7 +182,13 @@ private fun market_entry_card(
             .background(colors.card_bg)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { on_open_detail() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 Modifier
                     .size(34.dp)
@@ -256,7 +265,7 @@ private fun market_entry_card(
 }
 
 @Composable
-private fun market_error_state(message: String, on_retry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun market_error_state(message: String, on_retry: () -> Unit, modifier: Modifier = Modifier) {
     val colors = app_theme_provider.colors
     Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {

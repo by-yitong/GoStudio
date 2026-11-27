@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,19 +20,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,7 +42,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,50 +55,72 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
+import com.jmwl.gostudio.plugins.host.plugin_card_model
+import com.jmwl.gostudio.plugins.host.plugin_card_models
+import com.jmwl.gostudio.plugins.host.plugin_card_state
+import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.plugins.plugin_instance
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.plugins.tool_defs
-import com.jmwl.gostudio.tools.tool_engine
+import com.jmwl.gostudio.ui.dialogs.main.plugin_more_menu
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 插件管理页。
- *
- * 数据包插件（不执行代码）：一个含 manifest.json 的目录，
- * 通过 ZIP 导入安装。当前支持 skills 能力目录。
+ * 插件列表页:六种状态卡片(启用/停用/出错停用/不兼容/内置/本地导入)、
+ * 顶栏只留「浏览市场」+ 溢出按钮(开发者入口),详情进独立子页面。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
+fun plugins_screen(
+    on_back: () -> Unit,
+    on_browse: () -> Unit,
+    on_open_detail: (String) -> Unit = {},
+    on_open_log: (String) -> Unit = {}
+) {
     val colors = app_theme_provider.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var plugins by remember { mutableStateOf(plugin_manager.all()) }
+    var generation_tick by remember { mutableStateOf(0) }
+    var states_tick by remember { mutableStateOf(0) }
     var pending_delete by remember { mutableStateOf<plugin_instance?>(null) }
-    var detail_plugin by remember { mutableStateOf<plugin_instance?>(null) }
+    var more_menu_open by remember { mutableStateOf(false) }
 
-    // 插件列表变更时刷新（安装/卸载/开关），离开页面注销
     DisposableEffect(Unit) {
-        val listener = { plugins = plugin_manager.all() }
+        val listener = {
+            generation_tick++
+            Unit
+        }
         plugin_manager.add_listener(listener)
         onDispose { plugin_manager.remove_listener(listener) }
     }
+    val runtime_states by plugin_host.runtime.states.collectAsState()
+    LaunchedEffect(runtime_states) { states_tick++ }
+
+    val cards by produceState(emptyList(), generation_tick, states_tick) {
+        value = withContext(Dispatchers.IO) { plugin_card_models.all() }
+    }
+    val instances = remember(generation_tick) { plugin_manager.all() }
 
     fun refresh() {
-        plugins = plugin_manager.all()
+        generation_tick++
     }
 
-    // SAF 选择 ZIP 安装
+    fun toggle_enabled(id: String, enabled: Boolean) {
+        scope.launch {
+            withContext(Dispatchers.IO) { plugin_manager.set_enabled(id, enabled) }
+            refresh()
+        }
+    }
+
+    // SAF 选择 ZIP 安装(本地导入,默认停用)
     val zip_picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -113,16 +135,17 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
             }
             result.fold(
                 onSuccess = { manifest ->
-                    snackbar.showSnackbar("已安装 ${manifest.name} v${manifest.version}")
+                    snackbar.showSnackbar("已安装 ${manifest.name}(默认停用),在详情里确认后启用")
+                    refresh()
                 },
                 onFailure = { error ->
-                    snackbar.showSnackbar("安装失败：${error.message ?: "未知错误"}")
+                    snackbar.showSnackbar("安装失败:${error.message ?: "未知错误"}")
                 }
             )
         }
     }
 
-    // 开发模式：SAF 选插件目录直接安装（免去先打成 zip）
+    // 开发模式:SAF 选插件目录直接安装(免去先打成 zip)
     val dir_picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -144,10 +167,11 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
             }
             result.fold(
                 onSuccess = { manifest ->
-                    snackbar.showSnackbar("已安装 ${manifest.name} v${manifest.version}（默认停用，可在详情审查后启用）")
+                    snackbar.showSnackbar("已安装 ${manifest.name}(默认停用),在详情里确认后启用")
+                    refresh()
                 },
                 onFailure = { error ->
-                    snackbar.showSnackbar("安装失败：${error.message ?: "未知错误"}")
+                    snackbar.showSnackbar("安装失败:${error.message ?: "未知错误"}")
                 }
             )
         }
@@ -169,25 +193,21 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
                 },
                 actions = {
                     TextButton(onClick = on_browse) {
-                        Text("浏览", color = colors.title_highlight, fontSize = 14.sp)
-                    }
-                    IconButton(onClick = { dir_picker.launch(null) }) {
                         Icon(
-                            Icons.Default.FolderOpen,
-                            contentDescription = "从文件夹导入（开发模式）",
-                            tint = colors.title_highlight,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    TextButton(onClick = { zip_picker.launch(arrayOf("application/zip", "application/octet-stream")) }) {
-                        Icon(
-                            Icons.Default.InstallMobile,
+                            Icons.Default.Storefront,
                             contentDescription = null,
                             tint = colors.title_highlight,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("安装", color = colors.title_highlight, fontSize = 14.sp)
+                        Text("浏览市场", color = colors.title_highlight, fontSize = 14.sp)
+                    }
+                    IconButton(onClick = { more_menu_open = true }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = colors.top_button_icon
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -195,8 +215,11 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
         },
         containerColor = Color.Transparent
     ) { padding ->
-        if (plugins.isEmpty()) {
-            plugins_empty_state(Modifier.padding(padding))
+        if (cards.isEmpty()) {
+            plugins_empty_state(
+                modifier = Modifier.padding(padding),
+                on_browse = on_browse
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -207,34 +230,35 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Spacer(Modifier.height(4.dp))
-                // 内置插件（随 APK 发布）排前面单独分组，其余为用户安装的
-                val builtin_plugins = plugins.filter { it.builtin }
-                val installed_plugins = plugins.filter { !it.builtin }
-                if (builtin_plugins.isNotEmpty()) {
+                val builtin_cards = cards.filter { it.builtin }
+                val installed_cards = cards.filter { !it.builtin }
+                if (builtin_cards.isNotEmpty()) {
                     plugin_section_header("内置插件")
-                    builtin_plugins.forEach { plugin ->
-                        plugin_card(
-                            plugin = plugin,
-                            on_toggle = { enabled ->
-                                plugin_manager.set_enabled(plugin.id, enabled)
-                                refresh()
+                    builtin_cards.forEach { card ->
+                        plugin_list_card(
+                            card = card,
+                            instance = instances.firstOrNull { it.id == card.id },
+                            on_toggle = { enabled -> toggle_enabled(card.id, enabled) },
+                            on_reenable = { toggle_enabled(card.id, true) },
+                            on_delete = {
+                                instances.firstOrNull { it.id == card.id }?.let { pending_delete = it }
                             },
-                            on_delete = { pending_delete = plugin },
-                            on_open_detail = { detail_plugin = plugin }
+                            on_open_detail = { on_open_detail(card.id) }
                         )
                     }
                 }
-                if (installed_plugins.isNotEmpty()) {
+                if (installed_cards.isNotEmpty()) {
                     plugin_section_header("已安装插件")
-                    installed_plugins.forEach { plugin ->
-                        plugin_card(
-                            plugin = plugin,
-                            on_toggle = { enabled ->
-                                plugin_manager.set_enabled(plugin.id, enabled)
-                                refresh()
+                    installed_cards.forEach { card ->
+                        plugin_list_card(
+                            card = card,
+                            instance = instances.firstOrNull { it.id == card.id },
+                            on_toggle = { enabled -> toggle_enabled(card.id, enabled) },
+                            on_reenable = { toggle_enabled(card.id, true) },
+                            on_delete = {
+                                instances.firstOrNull { it.id == card.id }?.let { pending_delete = it }
                             },
-                            on_delete = { pending_delete = plugin },
-                            on_open_detail = { detail_plugin = plugin }
+                            on_open_detail = { on_open_detail(card.id) }
                         )
                     }
                 }
@@ -243,11 +267,20 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
         }
     }
 
-    // 插件详情/审查（点卡片信息区打开）
-    detail_plugin?.let { plugin ->
-        plugin_detail_dialog(
-            plugin = plugin,
-            on_dismiss = { detail_plugin = null }
+    if (more_menu_open) {
+        plugin_more_menu(
+            on_dismiss = { more_menu_open = false },
+            on_import_zip = { zip_picker.launch(arrayOf("application/zip", "application/octet-stream")) },
+            on_import_folder = { dir_picker.launch(null) },
+            on_view_log = { plugin_id -> on_open_log(plugin_id) },
+            on_reload_all = {
+                scope.launch {
+                    snackbar.showSnackbar("正在重新加载全部插件…")
+                    withContext(Dispatchers.IO) { plugin_host.reload_all() }
+                    snackbar.showSnackbar("已重新加载全部插件")
+                    refresh()
+                }
+            }
         )
     }
 
@@ -259,8 +292,9 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
             text = { Text("确定卸载「${plugin.manifest.name}」？插件目录将被删除。") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (plugin_manager.uninstall(plugin.id)) {
-                        scope.launch { snackbar.showSnackbar("已卸载 ${plugin.manifest.name}") }
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { plugin_manager.uninstall(plugin.id) }
+                        if (ok) snackbar.showSnackbar("已卸载 ${plugin.manifest.name}")
                     }
                     pending_delete = null
                     refresh()
@@ -286,14 +320,18 @@ private fun plugin_section_header(title: String) {
 }
 
 @Composable
-private fun plugin_card(
-    plugin: plugin_instance,
+private fun plugin_list_card(
+    card: plugin_card_model,
+    instance: plugin_instance?,
     on_toggle: (Boolean) -> Unit,
+    on_reenable: () -> Unit,
     on_delete: () -> Unit,
     on_open_detail: () -> Unit
 ) {
     val colors = app_theme_provider.colors
-    val caps = plugin.capabilities()
+    val chips = remember(card.id, card.contributions) {
+        card.contributions.keys + (instance?.capabilities().orEmpty().filter { it !in card.contributions.keys })
+    }
 
     Column(
         modifier = Modifier
@@ -306,7 +344,7 @@ private fun plugin_card(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 点信息区进详情（审查 skills/工具声明后再决定是否启用）
+            // 点信息区进详情(审查声明后再决定是否启用)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -331,25 +369,20 @@ private fun plugin_card(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        plugin.manifest.name,
+                        card.name,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.card_text_title
                     )
                     Text(
-                        "v${plugin.manifest.version}" +
-                            (if (plugin.manifest.author.isNotBlank()) " · ${plugin.manifest.author}" else "") +
-                            (if (plugin.builtin) " · 内置" else ""),
+                        buildString {
+                            append("v${card.version}")
+                            if (card.author.isNotBlank()) append(" · ${card.author}")
+                            append(" · ${card.source_label}")
+                        },
                         fontSize = 11.sp,
                         color = colors.card_text_subtitle
                     )
-                    if (!plugin.compatible) {
-                        Text(
-                            "需要更新 App 后使用",
-                            fontSize = 11.sp,
-                            color = colors.danger
-                        )
-                    }
                 }
                 Icon(
                     Icons.Default.ChevronRight,
@@ -359,9 +392,9 @@ private fun plugin_card(
                 )
             }
             Switch(
-                checked = plugin.enabled,
+                checked = card.enabled,
                 onCheckedChange = on_toggle,
-                enabled = plugin.compatible,
+                enabled = card.state != plugin_card_state.INCOMPATIBLE,
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = colors.title_highlight,
                     checkedThumbColor = Color.White
@@ -369,50 +402,104 @@ private fun plugin_card(
             )
         }
 
-        if (plugin.manifest.description.isNotBlank()) {
+        when (card.state) {
+            plugin_card_state.BROKEN -> plugin_card_status_row(
+                icon = { Icon(Icons.Default.ErrorOutline, null, tint = colors.danger, modifier = Modifier.size(14.dp)) },
+                text = "运行出错,已自动停用",
+                color = colors.danger,
+                action_label = "重新启用",
+                on_action = on_reenable
+            )
+            plugin_card_state.INCOMPATIBLE -> plugin_card_status_row(
+                icon = null,
+                text = "需要更新 App 后使用",
+                color = colors.danger,
+                action_label = null,
+                on_action = null
+            )
+            else -> {}
+        }
+
+        if (card.description.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                plugin.manifest.description,
+                card.description,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = colors.card_text_subtitle
             )
         }
 
-        if (caps.isNotEmpty()) {
+        if (chips.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                caps.forEach { cap ->
+                chips.take(5).forEach { chip ->
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(colors.card_icon_bg.copy(alpha = 0.12f))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text(cap, fontSize = 10.sp, color = colors.card_text_subtitle)
+                        Text(chip, fontSize = 10.sp, color = colors.card_text_subtitle)
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            IconButton(onClick = on_delete) {
-                Icon(
-                    Icons.Default.DeleteOutline,
-                    contentDescription = "卸载",
-                    tint = colors.card_text_subtitle.copy(alpha = 0.7f),
-                    modifier = Modifier.size(18.dp)
-                )
+        if (!card.builtin) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(onClick = on_delete) {
+                    Icon(
+                        Icons.Default.DeleteOutline,
+                        contentDescription = "卸载",
+                        tint = colors.card_text_subtitle.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun plugins_empty_state(modifier: Modifier = Modifier) {
+private fun plugin_card_status_row(
+    icon: (@Composable () -> Unit)?,
+    text: String,
+    color: Color,
+    action_label: String?,
+    on_action: (() -> Unit)?
+) {
+    val colors = app_theme_provider.colors
+    Spacer(Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            icon()
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text, fontSize = 12.sp, color = color, modifier = Modifier.weight(1f))
+        if (action_label != null && on_action != null) {
+            Text(
+                action_label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.title_highlight,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { on_action() }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun plugins_empty_state(modifier: Modifier = Modifier, on_browse: () -> Unit) {
     val colors = app_theme_provider.colors
     Box(
         modifier = modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -427,217 +514,21 @@ private fun plugins_empty_state(modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.height(12.dp))
             Text("暂无插件", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.subtitle)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "点击右上角「安装」导入插件 ZIP。\n\n插件是一个含 manifest.json 的目录，\n可包含 skills/ 等 capability 目录。",
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                color = colors.card_text_subtitle,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.material3.Button(onClick = on_browse) {
+                Icon(
+                    Icons.Default.Storefront,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("浏览插件市场", fontSize = 14.sp)
+            }
         }
     }
 }
 
-/** 插件 skill 摘要（详情审查用） */
-private data class plugin_skill_summary(
-    val name: String,
-    val description: String,
-    val content: String
-)
-
-/** 读取插件 skills/ 下每个 SKILL.md 的 frontmatter 摘要 + 全文（供审查） */
-private fun read_plugin_skills(plugin: plugin_instance): List<plugin_skill_summary> {
-    val skills_dir = java.io.File(plugin.dir, "skills")
-    if (!skills_dir.isDirectory) return emptyList()
-    return skills_dir.listFiles()
-        ?.filter { it.isDirectory }
-        .orEmpty()
-        .mapNotNull { sub ->
-            val md = java.io.File(sub, "SKILL.md")
-            if (!md.isFile) return@mapNotNull null
-            runCatching {
-                val text = md.readText()
-                var name = sub.name.lowercase()
-                var description = ""
-                if (text.startsWith("---")) {
-                    val end = text.indexOf("\n---", 3)
-                    if (end > 0) {
-                        for (line in text.substring(3, end).lines()) {
-                            val idx = line.indexOf(':')
-                            if (idx <= 0) continue
-                            val key = line.substring(0, idx).trim()
-                            val value = line.substring(idx + 1).trim().trim('"').trim('\'')
-                            if (key == "name" && value.isNotBlank()) name = value.lowercase()
-                            if (key == "description") description = value
-                        }
-                    }
-                }
-                plugin_skill_summary(name, description, text)
-            }.getOrNull()
-        }
-}
-
-/**
- * 插件详情/审查弹窗：manifest 信息 + 工具声明（含宿主支持状态）+ skills 列表（可看全文）。
- * 第三方插件装完默认停用，用户在这里审查后再回列表打开开关。
- */
-@Composable
-private fun plugin_detail_dialog(
-    plugin: plugin_instance,
-    on_dismiss: () -> Unit
-) {
-    val colors = app_theme_provider.colors
-    val tools = remember(plugin.id) { plugin.tool_defs() }
-    val skills = remember(plugin.id) { read_plugin_skills(plugin) }
-    var viewing_skill by remember { mutableStateOf<plugin_skill_summary?>(null) }
-
-    AlertDialog(
-        onDismissRequest = on_dismiss,
-        containerColor = colors.dialog_bg,
-        shape = RoundedCornerShape(14.dp),
-        title = {
-            Text(
-                plugin.manifest.name,
-                color = colors.dialog_text,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 430.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "v${plugin.manifest.version}" +
-                        (if (plugin.manifest.author.isNotBlank()) " · ${plugin.manifest.author}" else "") +
-                        " · " + (if (plugin.builtin) "内置插件" else "第三方插件"),
-                    fontSize = 11.sp,
-                    color = colors.dialog_hint
-                )
-                if (plugin.manifest.description.isNotBlank()) {
-                    Text(plugin.manifest.description, fontSize = 12.sp, color = colors.dialog_text, lineHeight = 17.sp)
-                }
-                if (!plugin.compatible) {
-                    Text(
-                        "当前 App 版本过低，需要版本号 ≥ ${plugin.manifest.min_app_version} 才能使用该插件",
-                        fontSize = 12.sp,
-                        color = colors.danger
-                    )
-                }
-
-                if (tools.isNotEmpty()) {
-                    Text("工具", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.dialog_hint)
-                    tools.forEach { tool ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.dialog_input_bg)
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(tool.name, fontSize = 13.sp, color = colors.dialog_text)
-                                val supported = tool.kind in tool_engine.supported_kinds
-                                Text(
-                                    if (supported) "可用" else "当前版本不支持",
-                                    fontSize = 10.sp,
-                                    color = if (supported) colors.dialog_clone_bg else colors.dialog_hint
-                                )
-                            }
-                            if (tool.description.isNotBlank()) {
-                                Text(tool.description, fontSize = 11.sp, color = colors.dialog_hint)
-                            }
-                        }
-                    }
-                }
-
-                if (skills.isNotEmpty()) {
-                    Text("AI 技能（${skills.size}）", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.dialog_hint)
-                    skills.forEach { skill ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.dialog_input_bg)
-                                .clickable { viewing_skill = skill }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(skill.name, fontSize = 13.sp, color = colors.dialog_text)
-                                if (skill.description.isNotBlank()) {
-                                    Text(skill.description, fontSize = 11.sp, color = colors.dialog_hint)
-                                }
-                            }
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = "查看全文",
-                                tint = colors.dialog_hint,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (tools.isEmpty() && skills.isEmpty()) {
-                    Text("该插件没有声明任何能力。", fontSize = 12.sp, color = colors.dialog_hint)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = on_dismiss) {
-                Text("关闭", color = colors.dialog_hint)
-            }
-        }
-    )
-
-    // skill 全文审查（会注入 AI system prompt 的内容，用户应能看到原文）
-    viewing_skill?.let { skill ->
-        AlertDialog(
-            onDismissRequest = { viewing_skill = null },
-            containerColor = colors.dialog_bg,
-            shape = RoundedCornerShape(14.dp),
-            title = {
-                Text(
-                    skill.name,
-                    color = colors.dialog_text,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 460.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        skill.content,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.dialog_text
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewing_skill = null }) {
-                    Text("关闭", color = colors.dialog_hint)
-                }
-            }
-        )
-    }
-}
-
-/** 递归拷贝 SAF 文档树到本地目录（开发模式的插件目录导入） */
+/** 递归拷贝 SAF 文档树到本地目录(开发模式的插件目录导入) */
 private fun copy_document_tree(
     context: android.content.Context,
     source: DocumentFile,
