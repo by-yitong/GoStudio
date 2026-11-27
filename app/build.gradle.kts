@@ -30,6 +30,9 @@ afterEvaluate {
     tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
         dependsOn(prepareBuiltinPluginAssets)
     }
+    tasks.matching { it.name == "preBuild" }.configureEach {
+        dependsOn(prepareBuiltinPluginAssets)
+    }
 }
 
 android {
