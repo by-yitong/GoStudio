@@ -41,7 +41,7 @@
 1. **声明在前,代码在后**:凡是用户没点之前就要看得见的东西(菜单项、模板卡片、页签、语言、工具链卡片、设置项),一律写在清单里;点了之后才需要插件代码。
 2. **注册表是唯一事实来源**:每个界面只从对应注册表取数据,不各自扫描、不写死。
 3. **注册表可观察**:全部是 `StateFlow`,插件启停后界面立即变化,不需要重启。
-4. **内置功能走同一套注册表**:Go 语言、Go 工具链、6 个内置项目模板、「更多」菜单里的内置命令,都以 `builtin` 身份登记;界面代码里不再有针对它们的特判。
+4. **内置功能走同一套注册表**:Go 语言、Go 工具链、5 个可见内置项目模板(代码里另有 3 个隐藏模板,供 `projectKinds.template` 引用)、「更多」菜单里的内置命令,都以 `builtin` 身份登记;界面代码里不再有针对它们的特判。
 
 ## 3. 插件包与清单
 
@@ -76,12 +76,12 @@
 
 ```jsonc
 {
-  "id": "com.example.demo",            // 必填。点分小写,与目录名一致
+  "id": "com.example.demo",            // 必填。点分、字母开头、每段可用数字/下划线/连字符(推荐小写),不能叫 builtin,与目录名一致
   "name": "示例插件",                   // 必填
   "version": "1.0.0",                  // 必填。语义化版本
   "description": "一句话描述",
   "author": "作者",
-  "category": "plugin",                // builtin = 内置(随 App 发布);其余一律按第三方处理
+  "category": "plugin",                // builtin = 随 App 发布;是否按内置对待由安装来源决定,此值只用于展示
   "min_app_version": 0,                // 可选,沿用:要求的最小宿主 versionCode
 
   "api": 1,                            // 代码必填。需要的插件接口等级,见 §10.1
@@ -101,7 +101,7 @@
   ],
   "tools": [
     {
-      "id": "word-count", "name": "字数统计", "icon": "Notes", "description": "统计字符数",
+      "id": "word-count", "name": "字数统计", "icon": "TextFields", "description": "统计字符数",
       "fields": [
         { "id": "countSpaces", "title": "统计空格", "type": "boolean", "default": false }
       ],
@@ -110,7 +110,7 @@
   ],
   "projectTemplates": [
     {
-      "id": "demo-site", "title": "Demo 站点", "icon": "Web", "description": "一句话描述",
+      "id": "demo-site", "title": "Demo 站点", "icon": "Link", "description": "一句话描述",
       "directory": "assets/site-template",
       "fields": [
         { "id": "framework", "title": "框架", "type": "select", "default": "react",
@@ -123,7 +123,7 @@
   ],
   "projectKinds": [
     {
-      "id": "demo-site", "title": "Demo 站点", "template": "demo-site", "icon": "Web",
+      "id": "demo-site", "title": "Demo 站点", "template": "demo-site", "icon": "Link",
       "markers": ["demo.config.json"],
       "actions": { "run": "run", "build": "build", "preview": "preview", "pack": "pack", "design": "design" }
     }
@@ -197,6 +197,8 @@
 
 超出的 `editor.panel` / `editor.output` 视图按 `page` 处理。同一个 `view.id` 也可不声明在清单里、只在代码里注册,供本插件自己用 `ui.openPage` 等打开。
 
+**`sheet` / `page` / `screen` 不会自动出现在任何界面上**(自动陈列的只有 `editor.panel` 与 `editor.output` 两种页签):要靠插件自己的代码打开——命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到 `settingsPages`、或用 `ui.showFloating` 显示成悬浮窗。
+
 **tools**:`fields` 的取值经工具弹窗传给处理函数的 `options`(键 = 字段 id,值为字符串;开关转 `"true"`/`"false"`)。`timeoutMs` 默认 60000。
 
 **表单字段**(`tools[].fields` 与 `projectTemplates[].fields` 同一结构):
@@ -205,7 +207,7 @@
 - `select`:`options` 必填,取 `value`;界面按 `label` 显示
 
 **projectTemplates**:`directory` 是插件目录下的相对路径,创建项目时整目录拷贝到新项目根;文件名和文本文件内容里的占位符会被替换。内置模板由宿主代码直接提供生成函数,不走目录。占位符:`{{projectName}}`(项目名)、`{{<字段id>}}`(用户填的值)。
-- `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符。
+- `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符;**任意点路径都会写进项目配置**(`app.*` 对应配置里的 `app` 段,其他前缀写到独立的段),之后保存 IDE 配置不会丢掉插件写进去的键。
 - `app` 段这类插件专属配置没有编辑界面;需要让用户改的,做成 `scope = project` 的设置项。
 
 **afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链。执行期间显示进度,失败时项目保留、提示原因。
@@ -239,8 +241,10 @@
 2. `api` 不大于宿主的 `PluginApi.LEVEL`(否则「需要更新 App」)。
 3. `menus[].command` 必须能在本插件 `commands` 里找到;`projectKinds[].actions.*` 同理;`settingsPages[].view` 必须能在 `views` 里找到。
 4. `projectKinds[].template` 若非空,必须能在全部已登记模板里找到。
-5. `id` 与目录名一致、`version` 为语义化版本(沿用现有规则)。
-6. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`;`projectKinds[].actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`toolchains[].env` 的值不是字符串。
+5. `id` 与目录名一致、符合格式(点分、字母开头、每段可用数字/下划线/连字符)且不叫 `builtin`;`version` 为语义化版本(沿用现有规则)。
+6. 同一插件内各类 `id`(commands / views / tools / projectTemplates / projectKinds / languages / toolchains / settingsPages)不得互相重复。
+7. `timeoutMs` 与 `api` 写了就必须大于 0;表单字段的 `pattern` 必须是合法正则。
+8. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`、菜单 `location`、设置 `scope` / `type`、工具链 `category` 等枚举;`projectKinds[].actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`toolchains[].env` 的值不是字符串。
 
 ## 4. 公开接口(plugin-api,等级 1)
 
@@ -446,7 +450,7 @@ interface FloatingHandle {
 | `processes.run` | 一次性命令:等结束,返回完整输出。执行期间持续收集两路输出(输出很多也不会卡住)。`timeoutMillis` > 0 时超时即终止并 `timedOut = true`,输出是超时前已收到的部分。`workingDir` 是宿主上的绝对路径(例如 `project.root.absolutePath`);也接受以 `/home/` 开头的容器内路径。 |
 | `processes.start` | 长驻命令:按行读取标准输出/标准错误两个独立通道;`stdin = true` 时可写。`stop()` 只终止这一个进程及其子进程,**不影响任何别的进程**。每路通道的缓冲是有限的(256 行):插件不及时读取时,输出线程会等待,进程写满管道后也随之暂停——这是有意的背压,防止内存无限增长。只关心退出结果的场景用 `run()`;长驻进程要持续读取两路输出,或者改用 `tasks.start`(输出自动进入输出面板)。`stop()` 的做法:每个会话启动时带一个唯一的环境变量 `GOSTUDIO_SESSION_ID`(proot 和它启动的全部进程都有);停止时先对所有带这个标记的进程发终止信号(proot 收到后会带走它启动的全部进程),500 毫秒后仍存活再强杀,最后再按标记强制结束可能残留的本会话进程。宿主自己的构建与安装命令、插件进程、插件语言服务进程都用这一套办法停止;gopls 沿用现有做法(关闭输入流,让它自行退出)。全仓不再有按进程名杀进程的做法。
 - 进程启动途中调用方被取消:进程一旦起来就必须有人负责停掉,不能留下无人持有的进程。
-- 超时按「进程退出」计时,输出要等两路都读完才算完整;进程退出后仍有大量输出没读完时,可能返回 `timedOut = true` 但输出是完整的。 |
+- 超时只对「等进程退出」计时:进程按时退出后,剩余输出会继续读完再返回(`timedOut = false`,输出完整);只有进程一直不退出才会 `timedOut = true`,此时输出是终止前已收到的部分。 |
 | `processes.guestPath` | 把宿主上的文件路径换算成容器内的路径(供插件把它拼进命令文本);不在容器可见范围内的路径返回 null。 |
 | 进程的公共行为 | 宿主启动任何容器进程之前都先刷新容器内的 DNS 配置(沿用现有 `sandbox_dns`);环境变量 = 全部已安装工具链的环境 + 调用方给的 `env`(后者覆盖同名键)。 |
 | `tasks.start` | 在编辑器里登记一个「任务」:运行按钮变成停止、输出进入输出面板;用户点停止时宿主先调用 `stop`,10 秒后仍未 `finish` 则强制结束。插件停用时宿主对它的全部任务执行同样的流程。`stop` 回调在该插件自己的作用域上执行,与插件的其他回调串行(记下的是 `Tasks.start` 被调用时的调度器,不依赖那次调用所在的协程是否还在运行);插件的作用域已经取消时直接强制结束。 |
@@ -459,9 +463,9 @@ interface FloatingHandle {
 | `ui.openWeb` | 用宿主内置的网页预览界面打开网址(主要用于本地开发服务器)。 |
 | `ui.openFile` | 在编辑器里打开文件;`symbol` 非空时跳到该名字的函数/声明处。 |
 | `ui.showFloating` | 把本插件登记的视图显示成系统悬浮窗;没有悬浮窗权限时由宿主引导授权,拿不到权限则返回已关闭的句柄。 |
-| `ui.saveToDownloads / installApk / share` | 导出到「下载」、安装 APK、系统分享。 |
+| `ui.saveToDownloads / installApk / share` | 导出到「下载」、安装 APK、系统分享。`installApk` 与 `share` 会先把文件复制到宿主可对外共享的目录再交给系统,原文件不动。 |
 | `storage` | 插件私有键值存储,内存缓存、原子落盘到 `plugin-data/<id>/storage.json`。 |
-| `settings` | 声明式设置的取值(未设置时返回清单里的 `default`);`changes` 在取值变化时发射;`scope = project` 的键必须经 `forProject` 读写。 |
+| `settings` | 声明式设置的取值(未设置时返回清单里的 `default`);读写带内存缓存;`changes` 在取值变化时发射,通知对所有拿到 `Settings` 的地方都生效(含经 `forProject` 得到的视图);`scope = project` 的键必须经 `forProject` 读写。 |
 | `output.channel` | 命名输出通道。每个通道在编辑器输出区按「插件名 / 通道名」区分显示,并进入该插件的日志页。用 `error` 写入的行带错误标记(显示为错误色)。 |
 | `logger` | 写入宿主日志文件与该插件的日志页,标签 `plugin/<id>`。 |
 | `clipboard` | 剪贴板读写。 |
@@ -708,6 +712,7 @@ class builtin_contribution_builder {
 - 运行按钮:项目类型声明了 `run` 就执行它;否则(内置类型 `go`)保持现有行为。类型既不是 `go`、又没有声明 `run` 时,不显示运行按钮和构建按钮。
 - 运行按钮旁的动作列表:该类型的 `build` / `preview` / `pack` / `design` + `project.actions` 菜单贡献;一个都没有时不显示入口。
 - 有任务在跑时运行按钮变成停止;点击停止 = 对当前项目的全部活动任务执行「先停、10 秒后强制结束」。内置类型 `go` 现有的构建/停止行为不变。
+- 构建进行中,「更多」菜单里的内置「构建 / 测试 / tidy」命令不出现(避免重复触发);构建结束立即恢复。
 
 ### 7.2 语言
 
@@ -744,6 +749,7 @@ class builtin_contribution_builder {
 - 插件界面一律用标准的 `MaterialTheme.colorScheme` 取颜色,不依赖宿主的私有色板(强调色与宿主一致)。
 - 宿主的每种容器(底部弹层、整页、全屏界面、悬浮窗)都把插件内容包在宿主的根主题里,保证 `MaterialTheme.colorScheme` 反映用户当前的明暗与强调色。
 - 全屏容器 `plugin_screen_activity`:继承 `AppCompatActivity`,清单属性与被替换的两个界面一致——`android:exported="false"`、`android:windowSoftInputMode="adjustResize"`、`android:theme="@style/Theme.GoStudio.MaterialSharedAxis"`、`android:configChanges="orientation|screenSize|keyboardHidden"`。这样插件里的原生控件(Material 按钮等)能正常渲染。
+- 全屏容器顶栏的返回箭头先交给视图里的返回处理(插件可用 `androidx.activity.compose.BackHandler` 登记),没有登记才走默认的关闭。
 
 ## 8. App 侧目录与模块
 
@@ -898,7 +904,7 @@ com.android.apksig.**(已有规则)
 
 ## 13. 开发者工作流
 
-1. 下载模板 `examples/plugins-kotlin/template/`(自带 `libs/plugin-api.jar` 与锁定版本的依赖清单)。
+1. 下载模板 `examples/plugins-kotlin/template/`(`libs/plugin-api.jar` 由 `:modules:plugin-api:exportSdk` 生成、不入库;依赖版本锁定在模板自带的 `gradle/libs.versions.toml` 里)。
 2. 写清单与代码,`./gradlew buildPlugin` 产出 `<id>-<版本>.zip`(构建时校验:清单合法、入口类在 dex 里且实现 `GostudioPlugin`、没有把保留清单里的库打进 dex)。
 3. 本地验证:App 插件页 → 开发者入口 → 从 ZIP / 文件夹导入 → 启用。
 4. 发布:fork gostudio-plugins → 放 zip、在 `index.json` 加条目 → PR → 审核合并。

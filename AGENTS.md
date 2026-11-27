@@ -12,14 +12,17 @@ GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:testDebugUnitTest
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:exportSdk
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew -p examples/plugins-kotlin/template buildPlugin
+GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew -p examples/plugins-kotlin/demo-everything buildPlugin
 bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt
 ```
 
-构建插件包:先跑 `:modules:plugin-api:exportSdk` 生成 `examples/plugins-kotlin/template/libs/plugin-api.jar`,再到模板工程跑 `buildPlugin`,顺序不能反(`libs/plugin-api.jar` 不入库,删掉后按此步骤重新生成)。
+构建纪律:所有 `./gradlew` 命令一律加 `--no-daemon`(机器内存紧张,不起守护进程);整批构建结束后跑 `./gradlew --stop`,再用 `pgrep -fa gradle` 确认没有残留守护进程。
+
+构建插件包:先跑 `:modules:plugin-api:exportSdk` 生成 `examples/plugins-kotlin/template/libs/plugin-api.jar`,再到模板工程(或示例工程)跑 `buildPlugin`,顺序不能反(`libs/plugin-api.jar` 不入库,删掉后按此步骤重新生成;demo-everything 的构建缺 jar 时会自动从 `template/libs/` 复制)。
 
 同一个工作目录里同一时间只跑一个 Gradle 构建。不得使用安卓模拟器;需要真机验证时交给用户。
 
-## 目录结构
+## 目录结构(插件相关,节选;app/ 与 modules/ 下还有本表没列的目录)
 
 ```
 app/                         宿主(App 本体)

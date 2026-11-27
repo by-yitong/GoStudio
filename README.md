@@ -23,7 +23,7 @@ QQ 群：1095682100，欢迎加入交流反馈。
 - 输出面板显示构建和工具链日志
 - 项目配置支持 Go 版本、构建目标、构建参数和并行任务数
 - 新建项目自动生成默认 go.mod 模板
-- 插件系统：通过 ZIP 导入数据包插件（manifest + 能力目录），当前支持 AI 技能扩展
+- 插件系统：支持数据包插件（AI 技能等声明式内容）与 Kotlin 插件（菜单命令、界面、项目模板、语言与工具链、设置项等，能力见 `docs/plugins/`）
 
 ### 项目结构
 
@@ -77,9 +77,9 @@ GoStudio 的插件分两类：
 
 安装方式二选一：
 - **插件市场**：「插件」页 →「浏览」→ 一键安装（索引来自官方仓库 [gostudio-plugins](https://github.com/by-yitong/gostudio-plugins)）
-- **本地 ZIP**：把目录打成 ZIP（`manifest.json` 可在 ZIP 根或唯一子目录内），在「插件」页点击「安装」导入
+- **本地 ZIP**：把目录打成 ZIP（`manifest.json` 可在 ZIP 根或唯一子目录内），在「插件」页右上溢出菜单选「从 ZIP 导入」
 
-插件默认启用，可随时禁用或卸载。
+市场安装的插件装完即启用；本地 ZIP 导入的默认停用，在详情页确认后手动启用；内置插件（随 App 发布）默认启用、可停用但不可卸载。
 
 Kotlin 插件开发：[`docs/plugins/README.md`](docs/plugins/README.md) 是文档总入口（快速开始、清单字段参考、各扩展区域写法、服务参考、线程与出错规则、兼容性、发布流程、真机验收清单）；工程起点是模板 [`examples/plugins-kotlin/template/`](examples/plugins-kotlin/template/)，覆盖全部插槽的官方示例是 [`examples/plugins-kotlin/demo-everything/`](examples/plugins-kotlin/demo-everything/)；数据包插件示例见 `examples/plugins/`。
 

@@ -62,6 +62,8 @@ class DemoPlugin : GostudioPlugin {
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 | `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 
+**注意:自动出现在界面上的只有 `editor.panel` 与 `editor.output` 两种页签**。`sheet` / `page` / `screen` 都要由你的代码打开:命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到设置页、或用 `ui.showFloating` 显示成悬浮窗。所以给这三类容器留个命令入口,用户才点得到。
+
 清单:
 
 ```jsonc
@@ -103,6 +105,7 @@ context.commands.register("open-dashboard") { args ->
 
 - 视图内容(`@Composable`)在**主线程**执行,按普通 Compose 规则写。
 - **弹层和悬浮窗的内容超出时,由插件自己加滚动**(宿主只限制最大高度,不帮你包滚动)。给内容套 `LazyColumn` 或 `Modifier.verticalScroll(rememberScrollState())`。
+- 全屏(`screen`)容器里可以用 `androidx.activity.compose.BackHandler` 拦截返回:顶栏的返回箭头会先交给视图里登记的返回处理,没有才关闭页面(`androidx.activity` 是宿主自带的库,写 `compileOnly`)。
 - 界面配色用 `MaterialTheme.colorScheme`,会自动跟随 App 的深浅色和强调色;不要自造弹窗——确认框、输入框、选择列表用 `ui.confirm` / `ui.prompt` / `ui.choose`(见 [services.md](services.md))。
 - `scope.setTitle("标题")` 和 `scope.close(result)` 可以从任意线程调用。
 - 插件被停用 / 出错 / 卸载时,它打开中的界面会被宿主立即关闭。
@@ -162,7 +165,7 @@ context.tools.register("word-count") { input, options ->
 
 1. 整个目录拷贝到新项目根;
 2. 文件名和文本文件内容里的 `{{projectName}}`、`{{<字段id>}}` 被替换成真实值;
-3. `config` 里的键值写进项目配置(值同样支持占位符);
+3. `config` 里的键值写进项目配置(值同样支持占位符):键是点路径,都会写进去——`app.*` 对应配置里的 `app` 段,`demo.framework` 这类自造前缀写到独立的段;之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键;
 4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链),执行期间显示进度;失败时项目保留并提示原因。
 
 注意:想让用户以后能改 `config` 写进去的值(如应用名),同时声明一个 `scope = "project"` 的设置项,不要只依赖配置文件。
@@ -312,7 +315,7 @@ context.settings.forProject(project).set("serverPort", 9090)
 |---|---|---|
 | `plugin` | 插件详情页的设置区 | 插件数据目录 |
 | `editor` | 「编辑器设置」页的插件分组 | 插件数据目录 |
-| `project` | (按项目读写,代码里经 `settings.forProject`) | 项目目录内(`<项目>/.gostudio/plugins/<插件id>/settings.json`),随项目走 |
+| `project` | 编辑器「项目配置」面板的「插件」分组(只显示**当前项目类型所属插件**的设置项);代码里经 `settings.forProject` 读写 | 项目目录内(`<项目>/.gostudio/plugins/<插件id>/settings.json`),随项目走 |
 
 要点:`scope = "project"` 的键必须经 `settings.forProject(project)` 读写,直接 `settings.get` 会报错。改动即保存,重启后仍在。
 

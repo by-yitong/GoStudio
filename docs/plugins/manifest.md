@@ -7,6 +7,7 @@
 - 清单是一个 JSON 对象,放在插件包根目录(打包时在模板工程的 `plugin/manifest.json`)。
 - **没列出的键一律忽略**(向前兼容),写错了不会报错也不会生效。
 - 顶层目录名必须等于 `id`。
+- **`id` 全插件唯一**:`commands` / `views` / `tools` / `projectTemplates` / `projectKinds` / `languages` / `toolchains` / `settingsPages` 各类之间的 `id` 也不得互相重复(安装时校验)。
 - 标「代码」的字段只有代码插件(声明了 `entry`)才有意义。
 
 ## 一个完整例子
@@ -42,12 +43,12 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `id` | 字符串 | 是 | 插件唯一标识,点分小写(如 `com.example.demo`),必须与包内顶层目录名一致 |
+| `id` | 字符串 | 是 | 插件唯一标识:点分、至少两段,每段字母开头、后面跟字母/数字/下划线/连字符(如 `com.example.demo`,推荐全小写),不能叫 `builtin`(宿主内置贡献的保留名),必须与包内顶层目录名一致 |
 | `name` | 字符串 | 是 | 显示名 |
 | `version` | 字符串 | 是 | 语义化版本,必须是 `x.y.z` 三段数字(如 `1.2.0`) |
 | `description` | 字符串 | 否 | 一句话描述,显示在列表和详情页 |
 | `author` | 字符串 | 否 | 作者名 |
-| `category` | 字符串 | 否 | `builtin` = 内置插件(随 App 发布);其他值或不写,都按第三方处理 |
+| `category` | 字符串 | 否 | `builtin` 表示随 App 发布的内置插件。实际是否按内置对待(默认启用、不可卸载)由**安装来源**决定(随 App 发布的才算内置),这个值本身只用于展示;其他值或不写都按第三方处理 |
 | `min_app_version` | 数字 | 否 | 要求的最小宿主 versionCode,宿主太旧时显示「需要更新 App」 |
 | `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 1(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用 |
 | `entry` | 字符串 | **代码必填** | 入口类全名,这个类必须实现 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。不写 `entry` 就是老的数据包插件,行为完全不变 |
@@ -124,7 +125,7 @@
 | `icon` | 字符串 | 否 | 图标名 |
 | `description` | 字符串 | 否 | 描述 |
 | `fields` | 数组 | 否 | 参数表单,结构见下面「表单字段」 |
-| `timeoutMs` | 数字 | 否 | 处理超时,默认 60000(1 分钟),超时按失败显示 |
+| `timeoutMs` | 数字 | 否 | 处理超时,默认 60000(1 分钟),超时按失败显示。写了就必须大于 0 |
 
 工具的实现:`context.tools.register(id) { input, options -> … }`。表单字段的值经 `options` 传进来(键 = 字段 `id`,值是字符串;开关是 `"true"` / `"false"`)。
 
@@ -138,8 +139,8 @@
 | `default` | — | 否 | 默认值 |
 | `placeholder` | 字符串 | 否 | 输入框占位文字 |
 | `required` | 布尔 | 否 | `text` 类型:为 true 且留空时不能提交 |
-| `pattern` | 字符串 | 否 | `text` 类型:正则,输入不匹配则不能提交 |
-| `options` | 数组 | `select` 必填 | 每项 `{ "value": "…", "label": "…" }`,取 `value`,界面显示 `label` |
+| `pattern` | 字符串 | 否 | `text` 类型:正则,输入不匹配则不能提交。必须是合法正则(安装时校验) |
+| `options` | 数组 | `select` 必填 | 每项 `{ "value": "…", "label": "…" }`,取 `value`,界面显示 `label`;`label` 可省略,缺省用 `value` |
 
 ## projectTemplates(项目模板)
 
@@ -153,7 +154,7 @@
 | `description` | 字符串 | 否 | 一句话描述 |
 | `fields` | 数组 | 否 | 创建时让用户填的表单,结构同上面「表单字段」 |
 | `directory` | 字符串 | 否 | 模板文件目录,插件目录下的相对路径。创建项目时整个目录拷贝到新项目根 |
-| `config` | 对象 | 否 | 创建项目时写进项目配置的键值;键是点路径(如 `app.app_name`),值支持占位符。**当前宿主只把 `app.*` 这几个键写进项目配置文件**(`app.app_name` / `app.package_name` / `app.version_name` / `app.version_code` / `app.icon_path`),其他键暂为预留、不会写入 |
+| `config` | 对象 | 否 | 创建项目时写进项目配置的键值;键是点路径(如 `app.app_name`),值支持占位符。任意点路径都会写进项目配置(`app.*` 对应配置里的 `app` 段,`demo.framework` 这类自造前缀写到独立的段);之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键 |
 | `afterCreate` | 字符串数组 | 否 | 项目创建后,在项目根目录依次执行的容器内 shell 命令(环境包含已安装的全部工具链)。执行期间显示进度;失败时项目保留、提示原因 |
 
 **占位符**:模板目录里的文件名和文本文件内容会被替换——`{{projectName}}` 换成项目名,`{{<字段id>}}` 换成用户填的值。
@@ -228,13 +229,15 @@
 
 ```jsonc
 { "file": "/usr/local/node/bin/node" }          // 文件存在即已安装,版本取 version 字段
-{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }  // 在容器内执行,第一个捕获组作为版本
+{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }  // 在容器内执行(最多 10 秒),第一个捕获组作为版本
 ```
+
+边界行为:`file` 与 `command` 同时写时以 `file` 为准;两个都没写时视为未安装。`outputPattern` 的第一个捕获组作为已安装版本,没有捕获组时取整个匹配;正则编译失败或匹配不到时按「探测不到」处理。
 
 `install` / `uninstall` 配方(`type` 决定):
 
 ```jsonc
-// archive:下载并解开一个压缩包
+// archive:下载并解开一个压缩包(stripComponents 去掉几层目录,省略时默认 0)
 { "type": "archive", "url": "https://…", "mirrors": ["https://镜像…"],
   "sha256": "校验和", "stripComponents": 1, "target": "/usr/local/node" }
 // archive 也可用插件自带文件:不写 url,写 "asset": "assets/node.tar.gz"(插件目录相对路径)
@@ -283,7 +286,9 @@
 2. `api` 不大于宿主的接口等级(否则提示「需要更新 App」)。
 3. `menus[].command`、`projectKinds[].actions.*` 必须能在本插件 `commands` 里找到;`settingsPages[].view` 必须能在 `views` 里找到。
 4. `projectKinds[].template` 非空时,必须在全部已登记模板里能找到。
-5. `id` 与目录名一致;`version` 是 `x.y.z` 语义化版本。
-6. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`;`actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`env` 的值不是字符串。
+5. `id` 与目录名一致、符合格式且不叫 `builtin`;`version` 是 `x.y.z` 语义化版本。
+6. 同一插件内各类 `id`(commands / views / tools / projectTemplates / projectKinds / languages / toolchains / settingsPages)不得互相重复。
+7. `timeoutMs` 与 `api` 写了就必须大于 0;表单字段的 `pattern` 必须是合法正则。
+8. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`、菜单 `location`、设置 `scope` / `type`、工具链 `category` 等枚举;`actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`env` 的值不是字符串。
 
-其中必填字段与引用关系(上面 1 的 `api` / `entry`、3)在构建阶段(`./gradlew buildPlugin`)就会先校验一遍,不用等到装进 App 才发现;模板存在性、取值识别、`id` 与目录名一致、语义化版本在安装时校验。
+其中必填字段、引用关系、`id` 格式与去重、`timeoutMs` / `api` / `pattern`、枚举取值(上面 1 的 `api` / `entry`、3、5–8)在构建阶段(`./gradlew buildPlugin`)就会先校验一遍,不用等到装进 App 才发现;模板存在性、`id` 与目录名一致在安装时校验。
