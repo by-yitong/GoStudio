@@ -1,0 +1,16 @@
+{
+  "id": "com.gostudio.smoke",
+  "name": "GoStudio 冒烟插件",
+  "version": "0.1.0",
+  "description": "验证插件加载与进程链路的最小插件",
+  "author": "GoStudio",
+  "api": 1,
+  "entry": "com.gostudio.smoke.SmokePlugin",
+  "loadAtStartup": true,
+  "commands": [
+    { "id": "smoke", "title": "冒烟命令" }
+  ],
+  "views": [
+    { "id": "smoke", "title": "冒烟视图", "container": "sheet" }
+  ]
+}

@@ -42,3 +42,15 @@ dependencies {
     testImplementation(libs.androidx.ui)
     testImplementation(libs.androidx.ui.graphics)
 }
+
+afterEvaluate {
+    val bundleApiJar = tasks.named("bundleLibCompileToJarRelease")
+    tasks.register<Copy>("exportSdk") {
+        group = "build"
+        description = "把插件接口 jar 复制为插件开发模板的 libs/plugin-api.jar"
+        dependsOn(bundleApiJar)
+        from(bundleApiJar)
+        into(rootProject.layout.projectDirectory.dir("examples/plugins-kotlin/template/libs"))
+        rename { "plugin-api.jar" }
+    }
+}

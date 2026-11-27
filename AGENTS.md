@@ -10,8 +10,12 @@ GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :app:asse
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :app:testDebugUnitTest
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-runtime:testDebugUnitTest
 GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:testDebugUnitTest
+GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew :modules:plugin-api:exportSdk
+cd examples/plugins-kotlin/template && GRADLE_USER_HOME=/home/admins/projects/GoStudio/.gradle-home ./gradlew buildPlugin
 bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt
 ```
+
+构建插件包:先跑 `:modules:plugin-api:exportSdk` 生成 `examples/plugins-kotlin/template/libs/plugin-api.jar`,再到模板工程跑 `buildPlugin`,顺序不能反(`libs/plugin-api.jar` 不入库,删掉后按此步骤重新生成)。
 
 同一个工作目录里同一时间只跑一个 Gradle 构建。不得使用安卓模拟器;需要真机验证时交给用户。
 
