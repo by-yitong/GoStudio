@@ -207,10 +207,10 @@
 - `select`:`options` 必填,取 `value`;界面按 `label` 显示
 
 **projectTemplates**:`directory` 是插件目录下的相对路径,创建项目时整目录拷贝到新项目根;文件名和文本文件内容里的占位符会被替换。内置模板由宿主代码直接提供生成函数,不走目录。占位符:`{{projectName}}`(项目名)、`{{<字段id>}}`(用户填的值)。
-- `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符;**任意点路径都会写进项目配置**(`app.*` 对应配置里的 `app` 段,其他前缀写到独立的段),之后保存 IDE 配置不会丢掉插件写进去的键。
+- `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符;**任意点路径都会写进项目配置**(`app.*` 对应配置里的 `app` 段,其他前缀写到独立的段;`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`),之后保存 IDE 配置不会丢掉插件写进去的键。
 - `app` 段这类插件专属配置没有编辑界面;需要让用户改的,做成 `scope = project` 的设置项。
 
-**afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链。执行期间显示进度,失败时项目保留、提示原因。
+**afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链;每条命令最多 10 分钟,超时按失败处理。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标;失败时删除半成品目录、不写项目配置、不进入项目,并提示原因。
 
 **projectKinds**:项目的类型判定顺序——① 项目配置里的 `template` 等于某个类型的 `template`;② 项目根同时存在某类型的全部 `markers`;③ 都不命中则为内置类型 `go`。`actions` 的键只能是 `run` / `build` / `preview` / `pack` / `design`,值是本插件 `commands` 里的 `id`;未声明的动作不出现。
 
@@ -473,7 +473,7 @@ interface FloatingHandle {
 ### 4.2 线程规则
 
 1. `onLoad` / `onUnload` / 命令处理 / 工具处理 / 事件处理都在 `scope` 里执行(后台单线程),可以挂起,不得阻塞等待。`onLoad` 最多 30 秒,事件处理最多 30 秒,工具处理最多 `timeoutMs`,`onUnload` 最多 5 秒;超时按出错处理。
-2. 视图内容(`@Composable`)在主线程执行。
+2. 视图内容(`@Composable`)在主线程执行。例外:插件视图内可以使用宿主提供的、**随视图销毁自动取消的 IO 作用域**做文件读写等耗时操作;作用域由宿主持有、视图销毁即取消,不算「自建线程 / 常驻静态状态」。
 3. 除 `storage`、`settings`、`output`、`logger`、`toast` 这几个明确设计为可从任意线程调用的同步接口外,其余一律是挂起函数或返回不可变数据。
 
 ## 5. 宿主内部:运行时模块(plugin-runtime)
@@ -693,6 +693,8 @@ class builtin_contribution_builder {
 | 市场 | 启用 | 装完即可用 |
 | 本地导入(ZIP / 文件夹) | 停用 | 用户看过详情后手动启用 |
 
+内置代码插件只有**首次释放**才默认启用;之后随 App 升级(版本升高或 zip 摘要变化)覆盖新版本时,保持用户当前的启用 / 停用状态——用户手动停用过的内置插件,升级后仍是停用的。
+
 ## 7. 扩展区域与宿主接线点
 
 | 区域 | 界面从哪取数 | 触发什么 | 现有接线位置(master) |
@@ -712,7 +714,7 @@ class builtin_contribution_builder {
 - 运行按钮:项目类型声明了 `run` 就执行它;否则(内置类型 `go`)保持现有行为。类型既不是 `go`、又没有声明 `run` 时,不显示运行按钮和构建按钮。
 - 运行按钮旁的动作列表:该类型的 `build` / `preview` / `pack` / `design` + `project.actions` 菜单贡献;一个都没有时不显示入口。
 - 有任务在跑时运行按钮变成停止;点击停止 = 对当前项目的全部活动任务执行「先停、10 秒后强制结束」。内置类型 `go` 现有的构建/停止行为不变。
-- 构建进行中,「更多」菜单里的内置「构建 / 测试 / tidy」命令不出现(避免重复触发);构建结束立即恢复。
+- 内置的「构建 / 测试 / tidy」命令只在项目类型为 `go` 时出现在「更多」菜单里;构建进行中不出现(避免重复触发),构建结束立即恢复。运行按钮旁的动作列表对同一命令去重,重复的只出现一次。
 
 ### 7.2 语言
 
@@ -749,7 +751,7 @@ class builtin_contribution_builder {
 - 插件界面一律用标准的 `MaterialTheme.colorScheme` 取颜色,不依赖宿主的私有色板(强调色与宿主一致)。
 - 宿主的每种容器(底部弹层、整页、全屏界面、悬浮窗)都把插件内容包在宿主的根主题里,保证 `MaterialTheme.colorScheme` 反映用户当前的明暗与强调色。
 - 全屏容器 `plugin_screen_activity`:继承 `AppCompatActivity`,清单属性与被替换的两个界面一致——`android:exported="false"`、`android:windowSoftInputMode="adjustResize"`、`android:theme="@style/Theme.GoStudio.MaterialSharedAxis"`、`android:configChanges="orientation|screenSize|keyboardHidden"`。这样插件里的原生控件(Material 按钮等)能正常渲染。
-- 全屏容器顶栏的返回箭头先交给视图里的返回处理(插件可用 `androidx.activity.compose.BackHandler` 登记),没有登记才走默认的关闭。
+- 全屏容器顶栏的返回箭头先交给视图里的返回处理(插件可用 `androidx.activity.compose.BackHandler` 登记),没有登记才走默认的关闭。视图标题为空字符串时不显示顶栏(全屏沉浸),返回完全靠系统返回手势 / 按键与视图里的返回处理;标题非空时显示带标题与返回箭头的顶栏。
 
 ## 8. App 侧目录与模块
 

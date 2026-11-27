@@ -220,7 +220,7 @@ data class ProjectEntry(val name: String, val relativePath: String, val isDirect
 
 - 文件读写**限制在项目根目录内**:传项目内的相对路径,`..` 逃逸会被拒绝。
 - `workspace.projectFile(project, "cache.json")` 返回 `<项目>/.gostudio/plugins/<你的插件id>/cache.json`——插件专属、可读写,适合放跟项目相关的临时数据。
-- `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘。
+- `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘;用户在 IDE 里保存项目配置不会丢掉你写进去的键。
 
 ## toolchains:查询与安装工具链
 
