@@ -248,7 +248,7 @@ class plugin_runtime_test {
         runtime_test { harness ->
             harness.runtime.sync(listOf(startup_source(load_at_startup = false)))
 
-            withContext(Dispatchers.IO) { Thread.sleep(100) }
+            await_scope_turns(harness)
 
             assertThat(harness.runtime.is_loaded(STARTUP_ID)).isFalse()
             assertThat(harness.factory.logs).isEmpty()
@@ -465,7 +465,6 @@ class plugin_runtime_test {
                 val holding = async { harness.runtime.invoke(SERIAL_ID, "slow", command_args("word" to "h")) }
                 await_until { harness.factory.logs.any { it.startsWith("i:slow:start:h") } }
                 val queued = async { harness.runtime.invoke(SERIAL_ID, "work", command_args("word" to "q")) }
-                withContext(Dispatchers.IO) { Thread.sleep(100) }
                 harness.runtime.unload(SERIAL_ID)
                 holding.await() to queued.await()
             }
@@ -1006,7 +1005,9 @@ class plugin_runtime_test {
 
             assertThat(harness.runtime.states.value.single().status).isEqualTo(plugin_status.DISABLED)
             assertThat(harness.runtime.is_loaded(BLOCKING_UNLOAD_ID)).isFalse()
-            assertThat(harness.sink.user_errors.any { it.third.contains("onUnload") }).isTrue()
+            val unload_errors = harness.sink.user_errors.filter { it.first == BLOCKING_UNLOAD_ID }
+            assertThat(unload_errors).hasSize(1)
+            assertThat(unload_errors.single().third).contains("已放弃等待")
         }
     }
 
@@ -1087,6 +1088,23 @@ class plugin_runtime_test {
     }
 
     @Test
+    fun `懒激活插件升级后立刻调用时新 onLoad 也等旧 onUnload 结束`() {
+        runtime_test { harness ->
+            harness.runtime.sync(listOf(startup_unload_source("1.0.0", load_at_startup = false)))
+            assertThat(harness.runtime.invoke(STARTUP_UNLOAD_ID, "hi", command_args()).isSuccess).isTrue()
+            harness.factory.logs.clear()
+
+            harness.runtime.sync(listOf(startup_unload_source("2.0.0", load_at_startup = false)))
+            assertThat(harness.runtime.invoke(STARTUP_UNLOAD_ID, "hi", command_args()).isSuccess).isTrue()
+
+            await_until { harness.factory.logs.contains("i:onUnload:end") }
+            val unload_end = harness.factory.logs.indexOf("i:onUnload:end")
+            val second_load = harness.factory.logs.indexOf("i:onLoad")
+            assertThat(second_load).isGreaterThan(unload_end)
+        }
+    }
+
+    @Test
     fun `插件改名后状态里的名字跟着更新`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(demo_source()))
@@ -1127,12 +1145,18 @@ class plugin_runtime_test {
     fun `两个调用同时发现缺实现时只上报一次`() {
         runtime_test { harness ->
             harness.runtime.sync(listOf(unimplemented_source()))
+            val both_arrived = java.util.concurrent.CyclicBarrier(2)
+            harness.runtime.invoke_pause_hook = { both_arrived.await(5, java.util.concurrent.TimeUnit.SECONDS) }
 
-            val results = coroutineScope {
-                listOf(
-                    async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
-                    async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
-                ).awaitAll()
+            val results = try {
+                coroutineScope {
+                    listOf(
+                        async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
+                        async(Dispatchers.IO) { harness.runtime.invoke(UNIMPLEMENTED_ID, "ghost", command_args()) },
+                    ).awaitAll()
+                }
+            } finally {
+                harness.runtime.invoke_pause_hook = null
             }
 
             assertThat(results.all { it.isFailure }).isTrue()
@@ -1143,23 +1167,27 @@ class plugin_runtime_test {
 
     @Test
     fun `并发 sync 串行执行不交错`() {
-        runtime_test { harness ->
-            val both = listOf(demo_source(), startup_source(load_at_startup = false))
-            val hook_entered = java.util.concurrent.CountDownLatch(1)
-            val release_hook = java.util.concurrent.CountDownLatch(1)
-            val consumed = java.util.concurrent.atomic.AtomicBoolean(false)
-            harness.runtime.sync_pause_hook = {
-                if (consumed.compareAndSet(false, true)) {
-                    hook_entered.countDown()
-                    release_hook.await()
+        val blocker = plugin_source("com.example.blocker", "阻塞插件", "1.0.0", File("/tmp/plugins/blocker"), "{ 这不是 JSON")
+        val sync_paused = java.util.concurrent.CountDownLatch(1)
+        val release_sync = java.util.concurrent.CountDownLatch(1)
+        val armed = java.util.concurrent.atomic.AtomicBoolean(true)
+        val sink = object : recording_sink() {
+            override fun on_broken(plugin_id: String, plugin_name: String, reason: String) {
+                if (plugin_id == "com.example.blocker" && armed.compareAndSet(true, false)) {
+                    sync_paused.countDown()
+                    release_sync.await(10, java.util.concurrent.TimeUnit.SECONDS)
                 }
+                super.on_broken(plugin_id, plugin_name, reason)
             }
-            val adding = Thread { harness.runtime.sync(both) }
+        }
+        runtime_test(sink) { harness ->
+            val adding = Thread { harness.runtime.sync(listOf(demo_source(), startup_source(load_at_startup = false), blocker)) }
             adding.start()
-            assertThat(hook_entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+            assertThat(sync_paused.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
             val removing = Thread { harness.runtime.sync(listOf(demo_source())) }
             removing.start()
-            release_hook.countDown()
+            await_until { removing.state == Thread.State.BLOCKED }
+            release_sync.countDown()
             adding.join(5_000)
             removing.join(5_000)
             assertThat(adding.isAlive).isFalse()
@@ -1239,8 +1267,15 @@ class plugin_runtime_test {
     private fun runtime_test_with_loader(code_loader: plugin_code_loader, block: suspend (harness) -> Unit) {
         val dispatcher = Executors.newSingleThreadExecutor { task -> Thread(task, "plugin-runtime-test-scope") }
             .asCoroutineDispatcher()
+        val test_harness = harness(CoroutineScope(dispatcher), code_loader)
         try {
-            runBlocking { block(harness(CoroutineScope(dispatcher), code_loader)) }
+            runBlocking {
+                try {
+                    block(test_harness)
+                } finally {
+                    unload_all(test_harness.runtime)
+                }
+            }
         } finally {
             dispatcher.close()
         }
@@ -1339,8 +1374,10 @@ class plugin_runtime_test {
     private class harness(
         runtime_scope: CoroutineScope,
         code_loader: plugin_code_loader = test_fixture_code_loader { id -> ENTRY_CLASSES.getValue(id) },
+        recording_sink: recording_sink = recording_sink(),
     ) {
-        val sink = recording_sink()
+        val scope = runtime_scope
+        val sink = recording_sink
         val factory = recording_factory()
         val runtime = plugin_runtime(
             dirs = plugin_dirs(
@@ -1359,13 +1396,32 @@ class plugin_runtime_test {
         }
     }
 
-    private fun runtime_test(block: suspend (harness) -> Unit) {
+    private fun runtime_test(sink: recording_sink = recording_sink(), block: suspend (harness) -> Unit) {
         val dispatcher = Executors.newSingleThreadExecutor { task -> Thread(task, "plugin-runtime-test-scope") }
             .asCoroutineDispatcher()
+        val test_harness = harness(CoroutineScope(dispatcher), recording_sink = sink)
         try {
-            runBlocking { block(harness(CoroutineScope(dispatcher))) }
+            runBlocking {
+                try {
+                    block(test_harness)
+                } finally {
+                    unload_all(test_harness.runtime)
+                }
+            }
         } finally {
             dispatcher.close()
+        }
+    }
+
+    private suspend fun unload_all(runtime: plugin_runtime) {
+        for (state in runtime.states.value) {
+            runtime.unload(state.id)
+        }
+    }
+
+    private suspend fun await_scope_turns(test_harness: harness, turns: Int = 8) {
+        repeat(turns) {
+            test_harness.scope.launch { }.join()
         }
     }
 
