@@ -76,7 +76,7 @@
 
 ```jsonc
 {
-  "id": "com.example.demo",            // 必填。点分、字母开头、每段可用数字/下划线/连字符(推荐小写),不能叫 builtin,与目录名一致
+  "id": "com.example.demo",            // 必填。点分小写(每段可用小写字母/数字/下划线/连字符),不能叫 builtin,与目录名一致
   "name": "示例插件",                   // 必填
   "version": "1.0.0",                  // 必填。语义化版本
   "description": "一句话描述",
@@ -221,7 +221,7 @@
 **toolchains**:
 - `category`:`core`(核心组件)| `languageServer`(语言服务器)| `development`(开发工具),决定它在工具页的哪个分组。
 - `id` 是全局的:不同插件声明同一个 `id` 表示同一套工具链(例如两个插件都需要 `node`);配方不一致时以先登记的为准并记日志。
-- `detect` 二选一:`{ "file": "<容器内绝对路径>" }`(文件存在即视为已安装,版本取 `version`;没写 `version` 则视为已安装、版本未知;路径换算规则同 `target`)或 `{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }`(在容器内执行,最多 10 秒;第一个捕获组作为已安装版本)。
+- `detect` 二选一(写了 `detect` 就必须恰好给一个,同时写或都不写在安装时拒绝):`{ "file": "<容器内绝对路径>" }`(文件存在即视为已安装,版本取 `version`;没写 `version` 则视为已安装、版本未知;路径换算规则同 `target`)或 `{ "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }`(在容器内执行,最多 10 秒;第一个捕获组作为已安装版本,没有捕获组时取整个匹配)。
 - `install` 三种配方:
   - `archive`:`url` + 可选 `mirrors`(逐个尝试)+ `sha256`;或 `asset`(插件目录下的相对路径,取自带文件)。`stripComponents` 去掉几层目录,解到 `target`(相对 rootfs)。
   - `apk`:`packages` 数组,经容器内包管理器安装(沿用现有镜像测速与重试)。
@@ -238,13 +238,12 @@
 
 任一不满足则拒绝安装并给出明确原因:
 1. `api`、`entry` 必填;`code.jar` 存在且至少含一个 `classes*.dex`。
-2. `api` 不大于宿主的 `PluginApi.LEVEL`(否则「需要更新 App」)。
-3. `menus[].command` 必须能在本插件 `commands` 里找到;`projectKinds[].actions.*` 同理;`settingsPages[].view` 必须能在 `views` 里找到。
-4. `projectKinds[].template` 若非空,必须能在全部已登记模板里找到。
-5. `id` 与目录名一致、符合格式(点分、字母开头、每段可用数字/下划线/连字符)且不叫 `builtin`;`version` 为语义化版本(沿用现有规则)。
-6. 同一插件内各类 `id`(commands / views / tools / projectTemplates / projectKinds / languages / toolchains / settingsPages)不得互相重复。
-7. `timeoutMs` 与 `api` 写了就必须大于 0;表单字段的 `pattern` 必须是合法正则。
-8. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`、菜单 `location`、设置 `scope` / `type`、工具链 `category` 等枚举;`projectKinds[].actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`toolchains[].env` 的值不是字符串。
+2. `api` 是正整数,且不大于宿主的 `PluginApi.LEVEL`(否则「需要更新 App」)。
+3. `id` 与目录名一致、符合格式(点分小写,每段可用小写字母/数字/下划线/连字符)且不叫 `builtin`;`version` 为语义化版本(沿用现有规则)。
+4. 同一类贡献内部的 `id` 不得重复(commands / views / tools / projectTemplates / projectKinds / languages / toolchains / settingsPages 各自查重,设置项按 `key` 查重)。
+5. `menus[].command` 必须能在本插件 `commands` 里找到;`projectKinds[].actions.*` 同理;`settingsPages[].view` 必须能在 `views` 里找到;`projectKinds[].template` 若非空,必须能在全部已登记模板里找到。
+6. `timeoutMs` 必须大于 0;表单字段的 `pattern` 必须是合法正则、`type` 必须是 `text` / `select` / `boolean`。
+7. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`、菜单 `location`、设置 `scope` / `type`、工具链 `category` 等枚举;`projectKinds[].actions` 里五个动作之外的键;`toolchains[].detect` 不是 `file`、`command` 二选一;`delete` 配方缺少 `target`;`toolchains[].env` 的值不是字符串;`apk` 配方的包名不合法。
 
 ## 4. 公开接口(plugin-api,等级 1)
 
@@ -860,8 +859,8 @@ com.android.apksig.**(已有规则)
 | 清单部分 | 内容 |
 |---|---|
 | `projectTemplates` | `app-ui`:字段 `appName`(应用名称)、`packageName`(包名);模板文件在 `plugin-assets/template/`,含入口 Go 文件、`layout.xml`、`floats/note.xml`、`go.mod`、`gostudio/` SDK 目录与 `sdk_version.txt` |
-| `projectKinds` | `app-ui`:`run` / `pack` / `design` 三个动作 |
-| `menus` | `editor.toolbar`「可视化编辑」(当前文件扩展名 `.xml` 且项目类型 `app-ui`);`editor.more`「打包 APK」「生成控件声明」(项目类型 `app-ui`) |
+| `projectKinds` | `app-ui-project`(模板 id 仍是 `app-ui`;打包校验不允许项目类型与模板同 id,所以两者不同名):`run` / `build` / `pack` / `design` 四个动作 |
+| `menus` | `editor.toolbar`「可视化编辑」(当前文件扩展名 `.xml` 且项目类型 `app-ui-project`);`editor.more`「打包 APK」「生成控件声明」(项目类型 `app-ui-project`) |
 | `views` | `designer`(screen,可视化设计器)、`runtime`(screen,运行界面) |
 | `activationEvents` | `project.opened`(SDK 自动升级) |
 | `toolchains` | so 构建所需:`zig` 与 `ndk-sysroot`(后者用 `asset` 方式安装) |

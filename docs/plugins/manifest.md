@@ -7,7 +7,7 @@
 - 清单是一个 JSON 对象,放在插件包根目录(打包时在模板工程的 `plugin/manifest.json`)。
 - **没列出的键一律忽略**(向前兼容),写错了不会报错也不会生效。
 - 顶层目录名必须等于 `id`。
-- **`id` 全插件唯一**:`commands` / `views` / `tools` / `projectTemplates` / `projectKinds` / `languages` / `toolchains` / `settingsPages` 各类之间的 `id` 也不得互相重复(安装时校验)。
+- **`id` 类内唯一**:`commands` / `views` / `tools` / `projectTemplates` / `projectKinds` / `languages` / `toolchains` / `settingsPages` 各自内部的 `id` 不得重复(设置项按 `key` 查重);不同类型之间不要求(命令与视图同 id 没问题)。
 - 标「代码」的字段只有代码插件(声明了 `entry`)才有意义。
 
 ## 一个完整例子
@@ -43,7 +43,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `id` | 字符串 | 是 | 插件唯一标识:点分、至少两段,每段字母开头、后面跟字母/数字/下划线/连字符(如 `com.example.demo`,推荐全小写),不能叫 `builtin`(宿主内置贡献的保留名),必须与包内顶层目录名一致 |
+| `id` | 字符串 | 是 | 插件唯一标识:点分小写(至少两段,每段可用小写字母 / 数字 / 下划线 / 连字符,如 `com.example.demo`),不能叫 `builtin`(宿主内置贡献的保留名),必须与包内顶层目录名一致 |
 | `name` | 字符串 | 是 | 显示名 |
 | `version` | 字符串 | 是 | 语义化版本,必须是 `x.y.z` 三段数字(如 `1.2.0`) |
 | `description` | 字符串 | 否 | 一句话描述,显示在列表和详情页 |
@@ -232,7 +232,7 @@
 { "command": ["node", "--version"], "outputPattern": "v([0-9.]+)" }  // 在容器内执行(最多 10 秒),第一个捕获组作为版本
 ```
 
-边界行为:`file` 与 `command` 同时写时以 `file` 为准;两个都没写时视为未安装。`outputPattern` 的第一个捕获组作为已安装版本,没有捕获组时取整个匹配;正则编译失败或匹配不到时按「探测不到」处理。
+边界行为:写了 `detect`,就必须 `file`、`command` 恰好给一个——同时写或两个都没写都会在安装时被拒。`outputPattern` 的第一个捕获组作为已安装版本,没有捕获组时取整个匹配;正则编译失败或匹配不到时按「探测不到」处理。
 
 `install` / `uninstall` 配方(`type` 决定):
 
@@ -253,6 +253,8 @@
 ```
 
 `target` 是**容器内**的绝对路径:以 `/home/gostudio/` 开头的对应宿主的 gostudio 目录,以 `/home/` 开头的对应宿主的 home 目录,其余对应容器根文件系统内的路径。宿主有删除护栏:`target` 不允许是根目录、gostudio 目录、home 目录本身,也不允许是 `projects`、`plugins`、`plugin-data` 这类受保护目录。
+
+注意:`apk` 卸载配方走容器内的包管理器,它可能把不再被其他包依赖的包**连带删除**——多个工具链共用同一个 apk 包时,卸载一个可能把另一个的依赖拆掉。插件作者尽量让工具链各用各的包,或用 `requires` 把依赖关系声明清楚;被连带删掉时用户在工具页重新安装即可恢复。
 
 ## configuration(设置项)
 
@@ -283,12 +285,12 @@
 任一不满足,拒绝安装并给出原因:
 
 1. 代码插件必须有 `api` 和 `entry`;`code.jar` 存在且至少含一个 `classes*.dex`。
-2. `api` 不大于宿主的接口等级(否则提示「需要更新 App」)。
-3. `menus[].command`、`projectKinds[].actions.*` 必须能在本插件 `commands` 里找到;`settingsPages[].view` 必须能在 `views` 里找到。
-4. `projectKinds[].template` 非空时,必须在全部已登记模板里能找到。
-5. `id` 与目录名一致、符合格式且不叫 `builtin`;`version` 是 `x.y.z` 语义化版本。
-6. 同一插件内各类 `id`(commands / views / tools / projectTemplates / projectKinds / languages / toolchains / settingsPages)不得互相重复。
-7. `timeoutMs` 与 `api` 写了就必须大于 0;表单字段的 `pattern` 必须是合法正则。
-8. 取值无法识别时拒绝安装并指出位置:未知的视图 `container`、菜单 `location`、设置 `scope` / `type`、工具链 `category` 等枚举;`actions` 里五个动作之外的键;`delete` 配方缺少 `target`;`env` 的值不是字符串。
+2. `api` 必须是正整数,且不大于宿主的接口等级(否则提示「需要更新 App」)。
+3. `id` 不能叫 `builtin`、符合点分小写格式、与目录名一致;`version` 是 `x.y.z` 语义化版本。
+4. 同一类贡献里 `id` 不得重复(命令、视图、工具、项目模板、项目类型、语言、工具链、设置页各自查重;设置项按 `key` 查重)。
+5. 引用完整:`menus[].command`、`projectKinds[].actions.*` 必须能在本插件 `commands` 里找到;`settingsPages[].view` 必须能在 `views` 里找到;`projectKinds[].template` 非空时,必须在全部已登记模板里能找到。
+6. `timeoutMs` 必须大于 0;表单字段的 `pattern` 必须是合法正则、`type` 必须是 `text` / `select` / `boolean`。
+7. 枚举取值必须合法:视图 `container`、菜单 `location`、设置 `type` / `scope`、工具链 `category`;`actions` 里五个动作之外的键。
+8. 工具链:写了 `detect` 就必须 `file`、`command` 恰好给一个;`delete` 配方(安装或卸载)必须有 `target`;`apk` 配方的 `packages` 必须是合法包名;`env` 的值必须是字符串。
 
-其中必填字段、引用关系、`id` 格式与去重、`timeoutMs` / `api` / `pattern`、枚举取值(上面 1 的 `api` / `entry`、3、5–8)在构建阶段(`./gradlew buildPlugin`)就会先校验一遍,不用等到装进 App 才发现;模板存在性、`id` 与目录名一致在安装时校验。
+其中必填字段、引用关系、`id` 格式与查重、`timeoutMs` / `api` / `pattern`、枚举取值、`detect` 二选一与 apk 包名(上面除 `code.jar` 与模板存在性外的全部)在构建阶段(`./gradlew buildPlugin`)就会先校验一遍,不用等到装进 App 才发现;`code.jar` 存在性、`id` 与目录名一致、模板存在性在安装时校验。

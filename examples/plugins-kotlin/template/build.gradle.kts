@@ -126,7 +126,7 @@ val hostModuleNames = mapOf(
 )
 
 fun isHostModule(group: String, name: String): Boolean {
-    val base = name.removeSuffix("-android")
+    val base = name.removeSuffix("-android").removeSuffix("-jvm")
     return hostModuleNames[group]?.contains(base) == true
 }
 
@@ -194,21 +194,30 @@ fun validateManifest(json: JSONObject): List<String> {
     }
     when (val id = json.opt("id")) {
         "builtin" -> errors.add("id 不能是「builtin」:这是宿主内置贡献的保留名")
-        is String -> if (!Regex("^[a-zA-Z][a-zA-Z0-9_-]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$").matches(id)) {
-            errors.add("id「$id」不符合格式:点分、至少两段,每段字母开头、后面跟字母/数字/下划线/连字符(推荐全小写),如 com.example.demo")
+        is String -> if (!Regex("^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$").matches(id)) {
+            errors.add("id「$id」不符合格式:点分小写、至少两段,每段可用小写字母/数字/下划线/连字符,如 com.example.demo")
         }
     }
-    val idOwners = mutableMapOf<String, String>()
     for (arrayKey in listOf("commands", "views", "tools", "projectTemplates", "projectKinds", "languages", "toolchains", "settingsPages")) {
+        val seenIds = mutableSetOf<String>()
         json.optJSONArray(arrayKey)?.let { array ->
             for (i in 0 until array.length()) {
                 val id = array.optJSONObject(i)?.optString("id", "").orEmpty()
                 if (id.isEmpty()) continue
-                val firstOwner = idOwners[id]
-                if (firstOwner != null) {
-                    errors.add("id「$id」同时用在 $firstOwner 与 $arrayKey 里:同一插件内各类 id 不得重复")
-                } else {
-                    idOwners[id] = arrayKey
+                if (!seenIds.add(id)) {
+                    errors.add("$arrayKey 里 id「$id」重复:同一类贡献的 id 不得重复")
+                }
+            }
+        }
+    }
+    run {
+        val seenKeys = mutableSetOf<String>()
+        json.optJSONArray("configuration")?.let { array ->
+            for (i in 0 until array.length()) {
+                val key = array.optJSONObject(i)?.optString("key", "").orEmpty()
+                if (key.isEmpty()) continue
+                if (!seenKeys.add(key)) {
+                    errors.add("configuration 里 key「$key」重复:设置项的 key 不得重复")
                 }
             }
         }
@@ -321,12 +330,34 @@ fun validateManifest(json: JSONObject): List<String> {
         }
     }
     val categories = setOf("core", "languageServer", "development")
+    val packageNamePattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+    fun checkApkPackages(recipe: JSONObject?, where: String) {
+        if (recipe == null || recipe.optString("type", "") != "apk") return
+        val packages = recipe.optJSONArray("packages") ?: return
+        for (p in 0 until packages.length()) {
+            val name = packages.optString(p, "")
+            if (name.isNotEmpty() && !packageNamePattern.matches(name)) {
+                errors.add("$where 的 apk 包名「$name」不是合法包名")
+            }
+        }
+    }
     json.optJSONArray("toolchains")?.let { array ->
         for (i in 0 until array.length()) {
-            val category = array.optJSONObject(i)?.optString("category", "development") ?: "development"
+            val toolchain = array.optJSONObject(i) ?: continue
+            val category = toolchain.optString("category", "development")
             if (category !in categories) {
                 errors.add("toolchains[$i] 的 category「$category」不在允许范围(core / languageServer / development)")
             }
+            val detect = toolchain.optJSONObject("detect")
+            if (detect != null) {
+                val hasFile = detect.optString("file", "").isNotEmpty()
+                val hasCommand = (detect.optJSONArray("command")?.length() ?: 0) > 0
+                if (hasFile == hasCommand) {
+                    errors.add("toolchains[$i] 的 detect 必须在 file 与 command 里二选一")
+                }
+            }
+            checkApkPackages(toolchain.optJSONObject("install"), "toolchains[$i] 的 install")
+            checkApkPackages(toolchain.optJSONObject("uninstall"), "toolchains[$i] 的 uninstall")
         }
     }
     if (json.optString("entry", "").isNotEmpty()) {

@@ -8,7 +8,7 @@
 
 产物在 `dist/<插件id>-<版本>.zip`。构建过程自动做五项校验,不通过会失败并给出中文提示:
 
-1. `plugin/manifest.json` 合法:必填字段齐全;`id` 点分、字母开头、不能叫 `builtin`;同一插件内各类 `id` 不得重复;`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;`container`、`scope`、`type`、`category`、`location` 这些枚举取值合法;`tools` 的 `timeoutMs`、代码插件的 `api` 必须大于 0;表单字段的 `pattern` 必须是合法正则。这些规则与 App 安装时的校验一致,这里先拦一遍。
+1. `plugin/manifest.json` 合法:必填字段齐全;`id` 点分小写、不能叫 `builtin`;同一类贡献里 `id` 不得重复;`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;`container`、`scope`、`type`、`category`、`location` 这些枚举取值合法;`tools` 的 `timeoutMs`、代码插件的 `api` 必须大于 0;表单字段的 `pattern` 必须是合法正则;工具链写了 `detect` 就必须 `file`、`command` 二选一,`apk` 配方的包名必须合法。这些规则与 App 安装时的校验一致,这里先拦一遍。
 2. 入口类在 dex 里,且它自己(或它的父类链上)实现了 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。
 3. 你自己的代码没有写进宿主保留包名(kotlin、kotlinx.coroutines、androidx.compose、androidx.appcompat / core / activity / lifecycle / drawerlayout、com.google.android.material、com.android.apksig、com.jmwl.gostudio.pluginapi)——写进去真机会与宿主里那份冲突。依赖里的类不检查:父优先的类加载用不到它们,宿主自带的依赖打包时本来也会被排除。
 4. `code.jar` 里没有引用图标库 `androidx.compose.material.icons`(不在保留清单里,正式版会崩)。要图标:用 `ui.icon("名字")`,或用 `ImageVector.Builder` 把图标写成代码。引用来自第三方依赖时,报错会列出是哪个库。
