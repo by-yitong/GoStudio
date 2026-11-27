@@ -5,6 +5,8 @@ import com.jmwl.gostudio.pluginruntime.language_def
 import com.jmwl.gostudio.pluginruntime.lsp_spec
 import io.github.rosemoe.sora.widget.CodeEditor
 import java.io.File
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -202,7 +204,25 @@ class language_lsp_manager_test {
     }
 
     @Test
-    fun `all extensions of one language share a single connection provider`() {
+    fun `dispose_project still releases handles when the caller is cancelled`() = runBlocking<Unit> {
+        val handle = fake_handle()
+        language_lsp_manager.register_builtin_factory("go") { handle }
+        language_lsp_manager.language_lookup = { if (it.endsWith(".go")) go_language() else null }
+        val file = File(tmp.newFolder("a"), "main.go")
+        language_lsp_manager.connect(file, null_editor())
+
+        val job = launch {
+            coroutineContext.cancel()
+            language_lsp_manager.dispose_project(file.parentFile)
+        }
+        job.join()
+
+        assertThat(handle.dispose_count).isEqualTo(1)
+        assertThat(language_lsp_manager.active_handle(file.parentFile, "go")).isNull()
+    }
+
+    @Test
+    fun `each extension definition of one language gets its own connection provider`() {
         language_lsp_manager.guest_project_deps = { _ ->
             com.jmwl.gostudio.lsp.guest_lsp_assembly(
                 disabled_features = emptySet(),
@@ -227,9 +247,14 @@ class language_lsp_manager_test {
             environment = emptyMap()
         )
 
-        val first = project.shared_connection_provider("/tmp/a")
-        val second = project.shared_connection_provider("/tmp/a")
-        assertThat(first).isSameInstanceAs(second)
+        val working_dir = tmp.newFolder("work").absolutePath
+        val ts_definition = project.project.getServerDefinition("ts", "ts-lsp")!!
+        val tsx_definition = project.project.getServerDefinition("tsx", "ts-lsp")!!
+        val ts_provider = ts_definition.createConnectionProvider(working_dir)
+        val tsx_provider = tsx_definition.createConnectionProvider(working_dir)
+        assertThat(ts_provider).isInstanceOf(guest_lsp_stream_connection_provider::class.java)
+        assertThat(tsx_provider).isInstanceOf(guest_lsp_stream_connection_provider::class.java)
+        assertThat(ts_provider).isNotSameInstanceAs(tsx_provider)
         project.dispose()
     }
 }

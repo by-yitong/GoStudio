@@ -46,13 +46,11 @@ object project_creation_runner {
         val sequence = sequences.incrementAndGet()
         _state.value = project_creation_state.running(project_name = name, log_tail = "", sequence = sequence)
         scope.launch {
-            val log = StringBuilder()
             val result = project_manager.create_project(
                 name = name,
                 template_id = template_id,
                 field_values = field_values,
                 log = { line ->
-                    synchronized(log) { log.appendLine(line) }
                     _state.update { current ->
                         (current as? project_creation_state.running)?.copy(log_tail = line) ?: current
                     }

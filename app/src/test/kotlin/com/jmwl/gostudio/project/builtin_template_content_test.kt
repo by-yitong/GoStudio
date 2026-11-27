@@ -253,6 +253,127 @@ require (
 )
 """.trim() + "\n"
 
+    private val TEMPLATE_HTTP_REQUEST_MAIN =
+"""
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+)
+
+type weatherResponse struct {
+	City  string    `json:"city"`
+	Today weatherDay `json:"1"`
+}
+
+type weatherDay struct {
+	Date    string `json:"date"`
+	Weather string `json:"weather"`
+	High    string `json:"high"`
+	Low     string `json:"low"`
+}
+
+func main() {
+	query := url.Values{}
+	query.Set("dz", "北京")
+	query.Set("return", "json")
+
+	api := "https://api.tangdouz.com/tq.php?" + query.Encode()
+	resp, err := http.Get(api)
+	if err != nil {
+		fmt.Println("请求失败:", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Println("接口返回状态:", resp.StatusCode)
+		return
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Println("读取响应失败:", err)
+		return
+	}
+
+	var weather weatherResponse
+	if err := json.Unmarshal(body, &weather); err != nil {
+		fmt.Println("解析 JSON 失败:", err)
+		return
+	}
+
+	fmt.Printf("%s %s：%s，%s ~ %s\n", weather.City, weather.Today.Date, weather.Today.Weather, weather.Today.Low, weather.Today.High)
+}
+""".trim() + "\n"
+
+    private val TEMPLATE_HTTP_REQUEST_MOD =
+"""
+module demo
+
+go 1.21
+""".trim() + "\n"
+
+    private val TEMPLATE_HTTP_MAIN =
+"""
+package main
+
+import (
+	"fmt"
+	"net/http"
+)
+
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "Hello from demo!")
+	})
+	fmt.Println("Server starting on :8080...")
+	http.ListenAndServe(":8080", nil)
+}
+""".trim() + "\n"
+
+    private val TEMPLATE_HTTP_MOD =
+"""
+module demo
+
+go 1.21
+""".trim() + "\n"
+
+    private val TEMPLATE_WEBAPI_MAIN =
+"""
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
+
+type Response struct {
+	Message string `json:"message"`
+}
+
+func main() {
+	http.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(Response{Message: "Hello from demo API"})
+	})
+	fmt.Println("API server on :8080, try /api")
+	http.ListenAndServe(":8080", nil)
+}
+""".trim() + "\n"
+
+    private val TEMPLATE_WEBAPI_MOD =
+"""
+module demo
+
+go 1.21
+""".trim() + "\n"
+
     @Test
     fun `hello_template_files_are_byte_identical`() {
         val dir = tmp.newFolder()
@@ -287,6 +408,30 @@ require (
         project_manager.write_go_template_files(dir, "demo", "gorm")
         assertThat(File(dir, "main.go").readText()).isEqualTo(TEMPLATE_GORM_MAIN)
         assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_GORM_MOD)
+    }
+
+    @Test
+    fun `http_request_template_files_are_byte_identical`() {
+        val dir = tmp.newFolder()
+        project_manager.write_go_template_files(dir, "demo", "http-request")
+        assertThat(File(dir, "main.go").readText()).isEqualTo(TEMPLATE_HTTP_REQUEST_MAIN)
+        assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_HTTP_REQUEST_MOD)
+    }
+
+    @Test
+    fun `http_template_files_are_byte_identical`() {
+        val dir = tmp.newFolder()
+        project_manager.write_go_template_files(dir, "demo", "http")
+        assertThat(File(dir, "main.go").readText()).isEqualTo(TEMPLATE_HTTP_MAIN)
+        assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_HTTP_MOD)
+    }
+
+    @Test
+    fun `webapi_template_files_are_byte_identical`() {
+        val dir = tmp.newFolder()
+        project_manager.write_go_template_files(dir, "demo", "webapi")
+        assertThat(File(dir, "main.go").readText()).isEqualTo(TEMPLATE_WEBAPI_MAIN)
+        assertThat(File(dir, "go.mod").readText()).isEqualTo(TEMPLATE_WEBAPI_MOD)
     }
 
 }

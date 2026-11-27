@@ -244,12 +244,12 @@ class runtime_screen_controller(
             "appui_file_pick_${System.identityHashCode(this)}",
             ActivityResultContracts.GetContent()
         ) { uri ->
-            if (uri == null) return@register
             view_scope.launch {
-                val picked = runCatching { copy_picked_file(uri) }.getOrNull()
+                val copied = uri?.let { runCatching { copy_picked_file(it) }.getOrNull() }
+                val reply = file_picked_reply_of(uri, copied)
                 main_handler.post {
-                    if (picked == null) append_log("警告: 所选文件拷贝失败")
-                    bridge?.send_event("", "file_picked", text = picked ?: "")
+                    if (reply.warn_copy_failed) append_log("警告: 所选文件拷贝失败")
+                    bridge?.send_event("", "file_picked", text = reply.path)
                 }
             }
         }
