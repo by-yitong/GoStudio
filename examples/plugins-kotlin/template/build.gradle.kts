@@ -2,6 +2,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.Task
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.tasks.TaskProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
@@ -24,6 +25,14 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+val pluginApiJar = File(projectDir, "libs/plugin-api.jar")
+if (!pluginApiJar.isFile) {
+    throw GradleException(
+        "找不到 libs/plugin-api.jar:在 GoStudio 仓库根目录执行 ./gradlew :modules:plugin-api:exportSdk 生成它," +
+            "或把任意 GoStudio 仓库导出的 plugin-api.jar 放进本工程的 libs/"
+    )
 }
 
 android {
@@ -94,18 +103,31 @@ val hostPrefixes = listOf(
     "L_COROUTINE/"
 )
 
-fun isHostModule(group: String, name: String): Boolean = when {
-    group == "org.jetbrains.kotlin" && name.startsWith("kotlin-stdlib") -> true
-    group == "org.jetbrains.kotlinx" && name.startsWith("kotlinx-coroutines") -> true
-    group.startsWith("androidx.compose") -> true
-    group == "com.google.android.material" -> true
-    group == "androidx.appcompat" -> true
-    group == "androidx.core" -> true
-    group == "androidx.activity" -> true
-    group == "androidx.lifecycle" -> true
-    group == "androidx.drawerlayout" -> true
-    group == "com.android.tools.build" && name == "apksig" -> true
-    else -> false
+val hostModuleNames = mapOf(
+    "org.jetbrains.kotlin" to setOf("kotlin-stdlib", "kotlin-stdlib-jdk7", "kotlin-stdlib-jdk8", "kotlin-stdlib-common"),
+    "org.jetbrains.kotlinx" to setOf("kotlinx-coroutines-core", "kotlinx-coroutines-core-jvm", "kotlinx-coroutines-android"),
+    "androidx.compose.runtime" to setOf("runtime", "runtime-saveable"),
+    "androidx.compose.ui" to setOf("ui", "ui-geometry", "ui-graphics", "ui-text", "ui-unit", "ui-util", "ui-tooling-preview"),
+    "androidx.compose.foundation" to setOf("foundation", "foundation-layout"),
+    "androidx.compose.animation" to setOf("animation", "animation-core"),
+    "androidx.compose.material3" to setOf("material3"),
+    "androidx.compose.material" to setOf("material-ripple"),
+    "com.google.android.material" to setOf("material"),
+    "androidx.appcompat" to setOf("appcompat", "appcompat-resources"),
+    "androidx.core" to setOf("core", "core-ktx"),
+    "androidx.activity" to setOf("activity", "activity-compose", "activity-ktx"),
+    "androidx.lifecycle" to setOf(
+        "lifecycle-common", "lifecycle-runtime", "lifecycle-runtime-ktx", "lifecycle-runtime-compose",
+        "lifecycle-viewmodel", "lifecycle-viewmodel-ktx", "lifecycle-viewmodel-compose", "lifecycle-viewmodel-savedstate",
+        "lifecycle-process", "lifecycle-livedata", "lifecycle-livedata-core", "lifecycle-livedata-ktx"
+    ),
+    "androidx.drawerlayout" to setOf("drawerlayout"),
+    "com.android.tools.build" to setOf("apksig")
+)
+
+fun isHostModule(group: String, name: String): Boolean {
+    val base = name.removeSuffix("-android")
+    return hostModuleNames[group]?.contains(base) == true
 }
 
 fun fail(message: String): Nothing = throw GradleException(message)
@@ -170,6 +192,27 @@ fun validateManifest(json: JSONObject): List<String> {
             value !is String || value.isBlank() -> errors.add("字段 $key 必须是非空字符串")
         }
     }
+    when (val id = json.opt("id")) {
+        "builtin" -> errors.add("id 不能是「builtin」:这是宿主内置贡献的保留名")
+        is String -> if (!Regex("^[a-zA-Z][a-zA-Z0-9_-]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$").matches(id)) {
+            errors.add("id「$id」不符合格式:点分、至少两段,每段字母开头、后面跟字母/数字/下划线/连字符(推荐全小写),如 com.example.demo")
+        }
+    }
+    val idOwners = mutableMapOf<String, String>()
+    for (arrayKey in listOf("commands", "views", "tools", "projectTemplates", "projectKinds", "languages", "toolchains", "settingsPages")) {
+        json.optJSONArray(arrayKey)?.let { array ->
+            for (i in 0 until array.length()) {
+                val id = array.optJSONObject(i)?.optString("id", "").orEmpty()
+                if (id.isEmpty()) continue
+                val firstOwner = idOwners[id]
+                if (firstOwner != null) {
+                    errors.add("id「$id」同时用在 $firstOwner 与 $arrayKey 里:同一插件内各类 id 不得重复")
+                } else {
+                    idOwners[id] = arrayKey
+                }
+            }
+        }
+    }
     val commandIds = mutableSetOf<String>()
     json.optJSONArray("commands")?.let { array ->
         for (i in 0 until array.length()) {
@@ -178,26 +221,42 @@ fun validateManifest(json: JSONObject): List<String> {
         }
     }
     val viewIds = mutableSetOf<String>()
+    val viewContainers = setOf("sheet", "page", "screen", "editor.panel", "editor.output")
     json.optJSONArray("views")?.let { array ->
         for (i in 0 until array.length()) {
-            val id = array.optJSONObject(i)?.optString("id", "").orEmpty()
+            val view = array.optJSONObject(i) ?: continue
+            val id = view.optString("id", "")
             if (id.isNotEmpty()) viewIds.add(id)
+            val container = view.optString("container", "")
+            if (container.isNotEmpty() && container !in viewContainers) {
+                errors.add("views[$i] 的 container「$container」不在允许范围(sheet / page / screen / editor.panel / editor.output)")
+            }
         }
     }
+    val menuLocations = setOf("editor.more", "editor.toolbar", "fileTree.context", "project.actions", "tools.page", "settings.main")
     json.optJSONArray("menus")?.let { array ->
         for (i in 0 until array.length()) {
-            val command = array.optJSONObject(i)?.optString("command", "").orEmpty()
+            val menu = array.optJSONObject(i) ?: continue
+            val location = menu.optString("location", "")
+            if (location.isNotEmpty() && location !in menuLocations) {
+                errors.add("menus[$i] 的 location「$location」不在允许范围(editor.more / editor.toolbar / fileTree.context / project.actions / tools.page / settings.main)")
+            }
+            val command = menu.optString("command", "")
             if (command.isNotEmpty() && command !in commandIds) {
                 errors.add("menus[$i] 的 command「$command」在本插件 commands 里找不到")
             }
         }
     }
+    val actionKeys = setOf("run", "build", "preview", "pack", "design")
     json.optJSONArray("projectKinds")?.let { array ->
         for (i in 0 until array.length()) {
             val actions = array.optJSONObject(i)?.optJSONObject("actions") ?: continue
             val keys = actions.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
+                if (key !in actionKeys) {
+                    errors.add("projectKinds[$i].actions 的键「$key」不在允许范围(run / build / preview / pack / design)")
+                }
                 val command = actions.optString(key, "")
                 if (command.isNotEmpty() && command !in commandIds) {
                     errors.add("projectKinds[$i].actions.$key 的 command「$command」在本插件 commands 里找不到")
@@ -210,6 +269,63 @@ fun validateManifest(json: JSONObject): List<String> {
             val view = array.optJSONObject(i)?.optString("view", "").orEmpty()
             if (view.isNotEmpty() && view !in viewIds) {
                 errors.add("settingsPages[$i] 的 view「$view」在本插件 views 里找不到")
+            }
+        }
+    }
+    fun checkFormFields(fields: JSONArray, where: String) {
+        val fieldTypes = setOf("text", "select", "boolean")
+        for (i in 0 until fields.length()) {
+            val field = fields.optJSONObject(i) ?: continue
+            val fieldId = field.optString("id", "?")
+            val pattern = field.optString("pattern", "")
+            if (pattern.isNotEmpty()) {
+                runCatching { Regex(pattern) }.onFailure {
+                    errors.add("$where 字段「$fieldId」的 pattern 不是合法正则:${it.message}")
+                }
+            }
+            val type = field.optString("type", "text")
+            if (type.isNotEmpty() && type !in fieldTypes) {
+                errors.add("$where 字段「$fieldId」的 type「$type」不在允许范围(text / select / boolean)")
+            }
+        }
+    }
+    json.optJSONArray("tools")?.let { array ->
+        for (i in 0 until array.length()) {
+            val tool = array.optJSONObject(i) ?: continue
+            tool.optJSONArray("fields")?.let { checkFormFields(it, "tools[$i]") }
+            val timeout = tool.opt("timeoutMs")
+            if (timeout != null && (timeout !is Number || timeout.toLong() <= 0)) {
+                errors.add("tools[$i] 的 timeoutMs 必须是大于 0 的数字")
+            }
+        }
+    }
+    json.optJSONArray("projectTemplates")?.let { array ->
+        for (i in 0 until array.length()) {
+            val template = array.optJSONObject(i) ?: continue
+            template.optJSONArray("fields")?.let { checkFormFields(it, "projectTemplates[$i]") }
+        }
+    }
+    val scopes = setOf("plugin", "editor", "project")
+    val settingTypes = setOf("boolean", "string", "number", "select")
+    json.optJSONArray("configuration")?.let { array ->
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val scope = item.optString("scope", "plugin")
+            if (scope !in scopes) {
+                errors.add("configuration[$i] 的 scope「$scope」不在允许范围(plugin / editor / project)")
+            }
+            val type = item.optString("type", "string")
+            if (type !in settingTypes) {
+                errors.add("configuration[$i] 的 type「$type」不在允许范围(boolean / string / number / select)")
+            }
+        }
+    }
+    val categories = setOf("core", "languageServer", "development")
+    json.optJSONArray("toolchains")?.let { array ->
+        for (i in 0 until array.length()) {
+            val category = array.optJSONObject(i)?.optString("category", "development") ?: "development"
+            if (category !in categories) {
+                errors.add("toolchains[$i] 的 category「$category」不在允许范围(core / languageServer / development)")
             }
         }
     }
@@ -324,7 +440,16 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     }
 
     val ownBuildPath = File(projectDir, "build").canonicalPath
-    val runtimeResolved = configurations.getByName("releaseRuntimeClasspath").incoming.artifacts
+    val runtimeArtifacts = configurations.getByName("releaseRuntimeClasspath").incoming.artifacts
+    val nonModuleArtifacts = runtimeArtifacts.filter { it.id.componentIdentifier !is ModuleComponentIdentifier && it.file.isFile }
+    if (nonModuleArtifacts.isNotEmpty()) {
+        println(
+            "警告:${nonModuleArtifacts.size} 个依赖不是 Maven 坐标(files() 或 project() 形式),不会随插件包分发,用到它们的类会缺失:" +
+                nonModuleArtifacts.joinToString { it.file.name } +
+                "。请改用 Maven 坐标依赖,或把 jar 改成先发布到本地 Maven 仓库"
+        )
+    }
+    val runtimeResolved = runtimeArtifacts
         .filter { it.id.componentIdentifier is ModuleComponentIdentifier && it.file.isFile && !it.file.canonicalPath.startsWith(ownBuildPath) }
     var depClassCount = 0
     for (artifact in runtimeResolved.sortedBy { it.file.name }) {
@@ -403,21 +528,52 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
     val definedClasses = Regex("Class descriptor\\s*:\\s*'([^']+)'").findAll(dumpText).map { it.groupValues[1] }.toSet()
 
     if (entry.isNotEmpty()) {
-        val entryDescriptor = "L" + entry.replace('.', '/') + ";"
+        val pluginInterface = "Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;"
         val blocks = dumpText.split(Regex("Class #\\d+\\s*-")).drop(1)
-        val entryBlock = blocks.firstOrNull {
+        val entryDescriptor = "L" + entry.replace('.', '/') + ";"
+        var currentBlock: String? = blocks.firstOrNull {
             it.contains(Regex("Class descriptor\\s*:\\s*'${Regex.escape(entryDescriptor)}'"))
         } ?: fail("入口类检查失败:dex 里没有 $entry。请确认 manifest.json 的 entry 与代码里的类全名一致")
-        val interfacesSection = entryBlock.substringAfter("Interfaces", "").substringBefore("Static fields")
-        if (!interfacesSection.contains("'Lcom/jmwl/gostudio/pluginapi/GostudioPlugin;'")) {
-            fail("入口类检查失败:$entry 没有实现 com.jmwl.gostudio.pluginapi.GostudioPlugin")
+        var implemented = false
+        var hops = 0
+        while (currentBlock != null && hops < 20) {
+            val interfacesSection = currentBlock.substringAfter("Interfaces", "").substringBefore("Static fields")
+            if (interfacesSection.contains("'$pluginInterface'")) {
+                implemented = true
+                break
+            }
+            val superDescriptor = Regex("Superclass\\s*:\\s*'([^']+)'").find(currentBlock)?.groupValues?.get(1)
+            if (superDescriptor == null || superDescriptor == "Ljava/lang/Object;") break
+            currentBlock = blocks.firstOrNull {
+                it.contains(Regex("Class descriptor\\s*:\\s*'${Regex.escape(superDescriptor)}'"))
+            }
+            hops += 1
+        }
+        if (!implemented) {
+            fail("入口类检查失败:$entry 及其父类都没有实现 com.jmwl.gostudio.pluginapi.GostudioPlugin")
         }
     }
 
     if (dumpText.contains("Landroidx/compose/material/icons/")) {
+        val sources = dumpText.split(Regex("Class #\\d+\\s*-")).drop(1)
+            .filter { it.contains("Landroidx/compose/material/icons/") }
+            .mapNotNull { block ->
+                val descriptor = Regex("Class descriptor\\s*:\\s*'([^']+)'").find(block)?.groupValues?.get(1)
+                    ?: return@mapNotNull null
+                packedBy[descriptor.removeSurrounding("L", ";") + ".class"]
+            }
+            .filterNotNull()
+            .toSet()
+        val fromDeps = sources.filter { it != "本模块" }
         fail(
-            "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
-                "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
+            if (fromDeps.isEmpty()) {
+                "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
+                    "请改用 ui.icon(\"图标名\") 取图标,或用 ImageVector.Builder 把图标写成代码"
+            } else {
+                "code.jar 里引用了图标库 androidx.compose.material.icons:它不在宿主正式版的保留清单里,插件会闪退。" +
+                    "引用来自这些第三方依赖(用了图标库的 Compose 库在插件里用不了,请换掉或自己实现这部分界面):${fromDeps.joinToString()};" +
+                    "自己代码里的引用请改用 ui.icon(\"图标名\") 或用 ImageVector.Builder 把图标写成代码"
+            }
         )
     }
 

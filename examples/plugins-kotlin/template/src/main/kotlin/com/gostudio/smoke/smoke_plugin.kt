@@ -20,7 +20,7 @@ class SmokePlugin : GostudioPlugin {
         context.commands.register("smoke") { _ ->
             storage.set("smoke_command", "ok")
         }
-        context.views.register("smoke") { _ ->
+        context.views.register("smoke-view") { _ ->
             BasicText("GoStudio 冒烟插件已加载")
         }
         context.scope.launch {
