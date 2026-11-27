@@ -433,7 +433,7 @@ fun main_navigation(
                 arguments = listOf(androidx.navigation.navArgument("token") { type = androidx.navigation.NavType.StringType })
             ) { entry ->
                 val token = entry.arguments?.getString("token").orEmpty()
-                plugin_page_screen(token = token, on_close = { nav_controller.popBackStack() })
+                plugin_page_screen(token = token, on_close = { nav_controller.popBackStack(entry.id, true) })
             }
 
             composable("ai_settings") {

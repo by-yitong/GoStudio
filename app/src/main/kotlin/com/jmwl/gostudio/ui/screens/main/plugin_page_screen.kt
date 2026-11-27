@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -43,6 +44,11 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {
     val colors = app_theme_provider.colors
     var title by remember { mutableStateOf(request.title ?: request.plugin.id) }
     val closed = remember { AtomicBoolean(false) }
+    DisposableEffect(token) {
+        onDispose {
+            plugin_view_transfers.complete_result(token, null)
+        }
+    }
     fun close_with(result: Any?) {
         if (!closed.compareAndSet(false, true)) return
         plugin_view_transfers.complete_result(token, result)

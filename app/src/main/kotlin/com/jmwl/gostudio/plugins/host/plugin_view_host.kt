@@ -46,11 +46,19 @@ internal class plugin_view_scope(
 ) : UiScope {
 
     override fun setTitle(title: String) {
-        on_title(title)
+        run_on_main { on_title(title) }
     }
 
     override fun close(result: Any?) {
-        on_close(result)
+        run_on_main { on_close(result) }
+    }
+
+    private fun run_on_main(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            block()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(block)
+        }
     }
 }
 

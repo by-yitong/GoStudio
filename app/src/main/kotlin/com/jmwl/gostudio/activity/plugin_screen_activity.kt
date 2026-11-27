@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -96,6 +97,9 @@ class plugin_screen_activity : AppCompatActivity() {
         }
 
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.gradient_start),
             topBar = {
                 TopAppBar(
                     title = { Text(title, color = colors.title_large) },

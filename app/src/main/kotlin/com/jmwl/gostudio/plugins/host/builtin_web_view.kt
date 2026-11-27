@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -52,6 +53,7 @@ internal fun register_builtin_web_view() {
 private fun web_preview_content(scope: UiScope) {
     val input = scope.input as? web_view_input
     var address by remember { mutableStateOf(input?.url.orEmpty()) }
+    var address_focused by remember { mutableStateOf(false) }
     var can_go_back by remember { mutableStateOf(false) }
     var reload_tick by remember { mutableIntStateOf(0) }
     var back_tick by remember { mutableIntStateOf(0) }
@@ -68,7 +70,7 @@ private fun web_preview_content(scope: UiScope) {
         if (back_tick > 0) web_view_ref?.goBack()
     }
     LaunchedEffect(go_tick) {
-        if (go_tick > 0) {
+        if (go_tick > 0 && address.isNotBlank()) {
             val target = normalize_web_address(address)
             address = target
             web_view_ref?.loadUrl(target)
@@ -99,7 +101,9 @@ private fun web_preview_content(scope: UiScope) {
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { go_tick += 1 }),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { address_focused = it.isFocused }
             )
             IconButton(onClick = { reload_tick += 1 }) {
                 Icon(
@@ -119,7 +123,7 @@ private fun web_preview_content(scope: UiScope) {
                     settings.domStorageEnabled = true
                     webViewClient = object : WebViewClient() {
                         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                            if (!url.isNullOrBlank()) address = url
+                            if (!url.isNullOrBlank() && !address_focused) address = url
                             can_go_back = view.canGoBack()
                         }
                     }

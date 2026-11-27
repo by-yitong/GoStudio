@@ -13,16 +13,21 @@ import java.io.File
 
 object editor_file_opener {
 
-    @Volatile
+    private val lock = Any()
     private var handler: ((file: String, symbol: String?) -> Unit)? = null
+    private var registration_id = 0L
     private val main_handler by lazy { Handler(Looper.getMainLooper()) }
 
-    fun register(handler: (file: String, symbol: String?) -> Unit) {
+    fun register(handler: (file: String, symbol: String?) -> Unit): Long = synchronized(lock) {
+        registration_id += 1
         this.handler = handler
+        registration_id
     }
 
-    fun unregister() {
-        handler = null
+    fun unregister(registration_id: Long) = synchronized(lock) {
+        if (this.registration_id == registration_id) {
+            this.handler = null
+        }
     }
 
     fun open(project: ProjectHandle?, file: String, symbol: String?) {

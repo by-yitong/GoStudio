@@ -59,4 +59,27 @@ class plugin_view_transfers_test {
     fun `对未知 token 完成结果不报错`() {
         plugin_view_transfers.complete_result("不存在的 token", 1)
     }
+
+    @Test
+    fun `peek 只读不清空`() {
+        val token = plugin_view_transfers.put("请求")
+        assertThat(plugin_view_transfers.peek(token)).isEqualTo("请求")
+        assertThat(plugin_view_transfers.peek(token)).isEqualTo("请求")
+        assertThat(plugin_view_transfers.take(token)).isEqualTo("请求")
+        assertThat(plugin_view_transfers.peek(token)).isNull()
+    }
+
+    @Test
+    fun `clear 后取不到值且等待结果是新的`() = runBlocking<Unit> {
+        val token = plugin_view_transfers.put("请求")
+        val first = plugin_view_transfers.await_result(token)
+        plugin_view_transfers.complete_result(token, 1)
+        plugin_view_transfers.clear(token)
+        assertThat(plugin_view_transfers.peek(token)).isNull()
+        assertThat(plugin_view_transfers.take(token)).isNull()
+        val second = plugin_view_transfers.await_result(token)
+        assertThat(second).isNotSameInstanceAs(first)
+        assertThat(first.isCompleted).isTrue()
+        assertThat(second.isCompleted).isFalse()
+    }
 }

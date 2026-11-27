@@ -55,6 +55,12 @@ class editor_file_opener_test {
     }
 
     @Test
+    fun `只有更长名字时单词匹配不命中`() {
+        assertThat(locate_symbol("val foobar = 1\n", "foo")).isEqualTo(-1)
+        assertThat(locate_symbol("foobar(1)\n", "foo")).isEqualTo(-1)
+    }
+
+    @Test
     fun `找不到返回 -1`() {
         assertThat(locate_symbol("val other = 1\n", "foo")).isEqualTo(-1)
     }

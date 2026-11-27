@@ -10,21 +10,20 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -55,21 +54,26 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.jmwl.gostudio.R
+import com.jmwl.gostudio.gostudio_application
 import com.jmwl.gostudio.pluginapi.FloatingHandle
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
-internal class floating_window_lifecycle_owner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+internal class floating_window_lifecycle_owner : LifecycleOwner, ViewModelStoreOwner,
+    SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
 
     private val lifecycle_registry = LifecycleRegistry(this)
     private val saved_state_controller = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
+    private val back_dispatcher = OnBackPressedDispatcher()
 
     override val lifecycle: Lifecycle get() = lifecycle_registry
     override val viewModelStore: ViewModelStore get() = store
     override val savedStateRegistry: SavedStateRegistry get() = saved_state_controller.savedStateRegistry
+    override val onBackPressedDispatcher: OnBackPressedDispatcher get() = back_dispatcher
 
     fun engage() {
         saved_state_controller.performRestore(null)
@@ -93,18 +97,23 @@ internal class floating_window_handle internal constructor(
     private val lifecycle_owner: floating_window_lifecycle_owner
 ) {
     private val closed = AtomicBoolean(false)
+    private val main_handler = Handler(Looper.getMainLooper())
 
     fun drag_by(dx: Float, dy: Float) {
         if (closed.get()) return
-        params.x += dx.roundToInt()
-        params.y += dy.roundToInt()
+        val metrics = view.resources.displayMetrics
+        params.x = (params.x + dx.roundToInt()).coerceIn(0, (metrics.widthPixels - view.width).coerceAtLeast(0))
+        params.y = (params.y + dy.roundToInt()).coerceIn(0, (metrics.heightPixels - view.height).coerceAtLeast(0))
         runCatching { window_manager.updateViewLayout(view, params) }
     }
 
     fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        runCatching { window_manager.removeView(view) }
-        lifecycle_owner.destroy()
+        main_handler.post {
+            if (closed.get()) return@post
+            runCatching { window_manager.removeView(view) }
+            lifecycle_owner.destroy()
+            closed.set(true)
+        }
     }
 }
 
@@ -147,19 +156,25 @@ object plugin_floating_host {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (24 * density).toInt()
             y = (96 * density).toInt()
         }
+        val themed_context = android.view.ContextThemeWrapper(
+            gostudio_application.instance,
+            R.style.Theme_GoStudio_MaterialSharedAxis
+        )
         val lifecycle_owner = floating_window_lifecycle_owner()
-        val compose = ComposeView(activity)
+        val compose = ComposeView(themed_context)
         val handle = floating_window_handle(window_manager, compose, params, lifecycle_owner)
         compose.setViewTreeLifecycleOwner(lifecycle_owner)
         compose.setViewTreeViewModelStoreOwner(lifecycle_owner)
         compose.setViewTreeSavedStateRegistryOwner(lifecycle_owner)
+        compose.setViewTreeOnBackPressedDispatcherOwner(lifecycle_owner)
         compose.setContent {
             app_theme_provider {
                 floating_content(request, handle)
@@ -229,7 +244,6 @@ private fun floating_content(request: plugin_view_request, handle: floating_wind
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 12.dp)
             ) {

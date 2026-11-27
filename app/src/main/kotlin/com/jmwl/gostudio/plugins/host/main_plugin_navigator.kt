@@ -2,8 +2,6 @@ package com.jmwl.gostudio.plugins.host
 
 import android.app.Activity
 import android.content.Intent
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -11,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -26,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,14 +34,12 @@ import com.jmwl.gostudio.pluginapi.FloatingHandle
 import com.jmwl.gostudio.pluginapi.PluginSelf
 import com.jmwl.gostudio.pluginruntime.builtin_owner
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 object main_plugin_navigator : plugin_ui_navigator {
@@ -56,16 +49,15 @@ object main_plugin_navigator : plugin_ui_navigator {
 
     @Volatile
     private var nav_controller: NavController? = null
-    private val pending_page_tokens = ConcurrentLinkedQueue<String>()
-    private val pending_page_ready = ConcurrentLinkedQueue<CompletableDeferred<Unit>>()
+    private val pending_pages = ConcurrentLinkedQueue<Pair<String, CompletableDeferred<Unit>>>()
 
     fun bind(nav_controller: NavController, scope: CoroutineScope) {
         this.nav_controller = nav_controller
         while (true) {
-            val token = pending_page_tokens.poll() ?: break
-            val ready = pending_page_ready.poll()
+            val entry = pending_pages.poll() ?: break
+            val (token, ready) = entry
             scope.launch { nav_controller.navigate("plugin_page/$token") }
-            ready?.complete(Unit)
+            ready.complete(Unit)
         }
     }
 
@@ -79,7 +71,12 @@ object main_plugin_navigator : plugin_ui_navigator {
         val token = plugin_view_transfers.put(plugin_view_request(owner, view_id, title, input, plugin))
         val deferred = plugin_view_transfers.await_result(token)
         try {
-            return place_sheet(activity, token)
+            return plugin_dialog_overlay.show_exclusive_overlay(activity, null as Any?) { on_done ->
+                plugin_sheet_content(token) { result ->
+                    plugin_view_transfers.complete_result(token, result)
+                    on_done(result)
+                }
+            }
         } finally {
             plugin_view_transfers.clear(token)
             deferred.complete(null)
@@ -91,25 +88,22 @@ object main_plugin_navigator : plugin_ui_navigator {
         val token = plugin_view_transfers.put(plugin_view_request(owner, view_id, null, input, plugin))
         val deferred = plugin_view_transfers.await_result(token)
         val ready = CompletableDeferred<Unit>()
+        val entry = token to ready
         try {
+            pending_pages.add(entry)
             plugin_dialog_overlay.post {
                 val controller = nav_controller
-                if (controller != null) {
+                if (controller != null && pending_pages.remove(entry)) {
                     bring_main_to_front()
                     controller.navigate("plugin_page/$token")
                     ready.complete(Unit)
-                } else {
-                    pending_page_tokens.add(token)
-                    pending_page_ready.add(ready)
-                    bring_main_to_front()
                 }
             }
             withTimeoutOrNull(PAGE_BIND_TIMEOUT_MILLIS) { ready.await() }
                 ?: return log_and_null("openPage($owner/$view_id): 主界面未就绪")
             return deferred.await()
         } finally {
-            pending_page_tokens.remove(token)
-            pending_page_ready.remove(ready)
+            pending_pages.remove(entry)
             plugin_view_transfers.clear(token)
             deferred.complete(null)
         }
@@ -122,11 +116,14 @@ object main_plugin_navigator : plugin_ui_navigator {
         val deferred = plugin_view_transfers.await_result(token)
         try {
             plugin_dialog_overlay.post {
-                runCatching {
+                val started = runCatching {
                     activity.startActivity(
                         Intent(activity, plugin_screen_activity::class.java)
                             .putExtra(plugin_screen_activity.EXTRA_TOKEN, token)
                     )
+                }
+                if (started.isFailure) {
+                    plugin_view_transfers.complete_result(token, null)
                 }
             }
             return deferred.await()
@@ -197,83 +194,6 @@ internal fun plugin_self_of(owner: String): PluginSelf? {
     )
 }
 
-private class sheet_release {
-    val released = AtomicBoolean(false)
-}
-
-private suspend fun place_sheet(activity: Activity, token: String): Any? {
-    val release = sheet_release()
-    return suspendCancellableCoroutine { continuation ->
-        plugin_dialog_overlay.post {
-            if (!continuation.isActive) {
-                if (release.released.compareAndSet(false, true)) {
-                    plugin_view_transfers.complete_result(token, null)
-                }
-                return@post
-            }
-            val placed = runCatching {
-                attach_sheet(activity, token, continuation, release)
-            }
-            if (placed.isFailure && release.released.compareAndSet(false, true)) {
-                plugin_view_transfers.complete_result(token, null)
-                continuation.resumeWith(Result.success(null))
-            }
-        }
-    }
-}
-
-private fun attach_sheet(
-    activity: Activity,
-    token: String,
-    continuation: kotlinx.coroutines.CancellableContinuation<Any?>,
-    release: sheet_release
-) {
-    if (release.released.get()) return
-    val content_view = activity.findViewById<ViewGroup>(android.R.id.content)
-        ?: throw IllegalStateException("前台界面没有内容视图")
-
-    val overlay = ComposeView(activity)
-
-    fun finish_with(result: Any?) {
-        if (!release.released.compareAndSet(false, true)) return
-        plugin_view_transfers.complete_result(token, result)
-        continuation.resumeWith(Result.success(result))
-        plugin_dialog_overlay.post {
-            (overlay.parent as? ViewGroup)?.removeView(overlay)
-        }
-    }
-
-    overlay.addOnAttachStateChangeListener(
-        object : android.view.View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: android.view.View) {}
-
-            override fun onViewDetachedFromWindow(view: android.view.View) {
-                finish_with(null)
-            }
-        }
-    )
-    overlay.setContent {
-        app_theme_provider {
-            plugin_sheet_content(token) { result -> finish_with(result) }
-        }
-    }
-    content_view.addView(
-        overlay,
-        FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-    )
-    continuation.invokeOnCancellation {
-        if (release.released.compareAndSet(false, true)) {
-            plugin_view_transfers.complete_result(token, null)
-            plugin_dialog_overlay.post {
-                (overlay.parent as? ViewGroup)?.removeView(overlay)
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun plugin_sheet_content(token: String, on_done: (Any?) -> Unit) {
@@ -293,7 +213,12 @@ private fun plugin_sheet_content(token: String, on_done: (Any?) -> Unit) {
         if (finished) return
         finished = true
         animation_scope.launch {
-            runCatching { sheet_state.hide() }
+            try {
+                sheet_state.hide()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+            }
             on_done(result)
         }
     }
@@ -330,7 +255,6 @@ private fun plugin_sheet_content(token: String, on_done: (Any?) -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
             ) {
                 plugin_view_host(request.owner, request.view_id, scope, on_unavailable = {})

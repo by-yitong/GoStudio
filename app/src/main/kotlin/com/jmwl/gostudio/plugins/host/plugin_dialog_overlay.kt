@@ -78,6 +78,14 @@ object plugin_dialog_overlay {
 
     internal fun is_progress_slot_busy(): Boolean = progress_slot.get()
 
+    internal suspend fun <T> show_exclusive_overlay(
+        activity: Activity,
+        default: T,
+        content: @Composable ((T) -> Unit) -> Unit
+    ): T = gate.withLock {
+        show_on(activity, default, content)
+    }
+
     suspend fun confirm(
         activity: Activity?,
         title: String,
@@ -86,28 +94,22 @@ object plugin_dialog_overlay {
         cancel_text: String?
     ): Boolean {
         val live = live_activity(activity) ?: return false
-        return gate.withLock {
-            show_on(live, false) { on_done ->
-                confirm_content(title, message, confirm_text, cancel_text, on_done)
-            }
+        return show_exclusive_overlay(live, false) { on_done ->
+            confirm_content(title, message, confirm_text, cancel_text, on_done)
         }
     }
 
     suspend fun prompt(activity: Activity?, title: String, message: String, initial: String): String? {
         val live = live_activity(activity) ?: return null
-        return gate.withLock {
-            show_on(live, null as String?) { on_done ->
-                prompt_content(title, message, initial, on_done)
-            }
+        return show_exclusive_overlay(live, null as String?) { on_done ->
+            prompt_content(title, message, initial, on_done)
         }
     }
 
     suspend fun choose(activity: Activity?, title: String, options: List<Ui.Choice>): Ui.Choice? {
         val live = live_activity(activity) ?: return null
-        return gate.withLock {
-            show_on(live, null as Ui.Choice?) { on_done ->
-                choose_content(title, options, on_done)
-            }
+        return show_exclusive_overlay(live, null as Ui.Choice?) { on_done ->
+            choose_content(title, options, on_done)
         }
     }
 

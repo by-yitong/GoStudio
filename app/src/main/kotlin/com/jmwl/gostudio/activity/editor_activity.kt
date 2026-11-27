@@ -112,8 +112,8 @@ class editor_activity : ComponentActivity() {
     private var file_tree_job: Job? = null
     /** 克隆的项目打开后自动执行一次 go mod tidy（见 initialize_project） */
     private var pending_auto_tidy = false
-    /** 插件请求的「打开文件并定位」（见 editor_file_opener） */
     private var pending_open_file: Pair<String, String?>? = null
+    private var file_opener_registration = 0L
     /** 项目文件监听：终端(proot)里 git pull / touch / rm 等外部变更自动刷新文件树与打开的 tab */
     private var project_watcher: editor_file_watcher? = null
     private var textmate_prewarm_started = false
@@ -246,7 +246,9 @@ class editor_activity : ComponentActivity() {
         intent.getStringExtra("open_file_path")?.let { path ->
             pending_open_file = path to intent.getStringExtra("open_file_symbol")
         }
-        editor_file_opener.register { file, symbol -> open_file_at_symbol(file, symbol) }
+        file_opener_registration = editor_file_opener.register { file, symbol ->
+            open_file_at_symbol(file, symbol)
+        }
         state.project_name = project_name.ifBlank { project_dir.name.ifBlank { "项目" } }
         state.expanded_paths = setOf(project_dir.absolutePath)
         state.project_exists = project_dir.exists() && project_dir.isDirectory
@@ -296,7 +298,7 @@ class editor_activity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        editor_file_opener.unregister()
+        editor_file_opener.unregister(file_opener_registration)
         editor_recovery_job?.cancel()
         flush_editor_recovery_drafts()
         persist_editor_session()
@@ -2174,14 +2176,14 @@ class editor_activity : ComponentActivity() {
 
     private fun open_file_at_symbol(file_path: String, symbol: String?) {
         lifecycleScope.launch {
-            val content = withContext(Dispatchers.IO) {
-                runCatching { File(file_path).takeIf { it.isFile }?.readText() }.getOrNull()
-            }
-            val position = if (content != null && !symbol.isNullOrBlank()) {
-                val offset = locate_symbol(content, symbol)
-                if (offset >= 0) line_column_of(content, offset) else 0 to 0
-            } else {
-                0 to 0
+            val position = withContext(Dispatchers.IO) {
+                val content = runCatching { File(file_path).takeIf { it.isFile }?.readText() }.getOrNull()
+                if (content != null && !symbol.isNullOrBlank()) {
+                    val offset = locate_symbol(content, symbol)
+                    if (offset >= 0) line_column_of(content, offset) else 0 to 0
+                } else {
+                    0 to 0
+                }
             }
             open_file_at(file_path, position.first, position.second)
         }
