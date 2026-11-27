@@ -309,26 +309,30 @@ fun editor_tool_dialog(
                         }
                         "select" -> {
                             if (select_uses_sheet(field.options.size)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.dialog_input_bg)
-                                        .clickable {
-                                            user_edited = true
-                                            select_sheet_field = field
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = field.options.firstOrNull { it.value == options[field.id] }?.label
-                                            ?: options[field.id].orEmpty(),
-                                        fontSize = 13.sp,
-                                        color = colors.dialog_text,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text("▾", fontSize = 12.sp, color = colors.dialog_hint)
+                                Column {
+                                    Text(field.title, fontSize = 12.sp, color = colors.dialog_hint)
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.dialog_input_bg)
+                                            .clickable {
+                                                user_edited = true
+                                                select_sheet_field = field
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = field.options.firstOrNull { it.value == options[field.id] }?.label
+                                                ?: options[field.id].orEmpty(),
+                                            fontSize = 13.sp,
+                                            color = colors.dialog_text,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text("▾", fontSize = 12.sp, color = colors.dialog_hint)
+                                    }
                                 }
                             } else {
                                 Column {
