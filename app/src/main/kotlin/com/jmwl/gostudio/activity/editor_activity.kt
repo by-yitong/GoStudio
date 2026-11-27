@@ -255,7 +255,7 @@ class editor_activity : ComponentActivity() {
             kind = editor_menu_project_kind
         )
         editor_project_holder.current = project_handle
-        if (!isChangingConfigurations) {
+        if (savedInstanceState == null) {
             editor_plugin_events.project_opened(project_handle)
         }
         state.editor_settings = load_editor_settings(this)

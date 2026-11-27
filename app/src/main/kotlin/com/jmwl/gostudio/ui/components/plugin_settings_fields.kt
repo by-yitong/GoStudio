@@ -183,7 +183,7 @@ private fun plugin_setting_select(
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (active) colors.title_highlight else colors.card_text_subtitle,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(
                                 if (active) colors.title_highlight.copy(alpha = 0.14f)
                                 else colors.dialog_input_bg
