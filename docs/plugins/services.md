@@ -1,0 +1,330 @@
+# 服务参考
+
+这篇是插件能调用的全部能力(服务)的参考。你的入口类 `onLoad` 收到一个 `PluginContext`,它身上的每个属性就是一项服务。清单字段见 [manifest.md](manifest.md),各位置怎么写见 [extension-points.md](extension-points.md),线程与超时规则见 [threading-and-errors.md](threading-and-errors.md)。
+
+```kotlin
+interface GostudioPlugin {
+    suspend fun onLoad(context: PluginContext)
+    suspend fun onUnload() {}
+}
+```
+
+`PluginContext` 的全部成员:
+
+| 成员 | 干什么 |
+|---|---|
+| `plugin` | 你这个插件自己的信息(id、版本、目录) |
+| `host` | 宿主 App 的信息(版本号、接口等级) |
+| `scope` | 插件专属的协程作用域(你的回调都在这里跑) |
+| `commands` | 登记命令实现 |
+| `views` | 登记视图实现 |
+| `tools` | 登记工具实现 |
+| `events` | 订阅事件 |
+| `processes` | 执行容器内命令 |
+| `tasks` | 在编辑器里登记长驻任务(输出进输出面板) |
+| `terminals` | 打开终端界面 |
+| `workspace` | 读写当前项目的文件与配置 |
+| `toolchains` | 查询 / 安装工具链 |
+| `ui` | 界面服务(弹窗、打开界面、悬浮窗、图标……) |
+| `storage` | 插件私有键值存储 |
+| `settings` | 读写声明式设置 |
+| `output` | 输出通道 |
+| `logger` | 写日志 |
+| `clipboard` | 剪贴板 |
+
+## plugin 与 host:我是谁、宿主是谁
+
+```kotlin
+data class PluginSelf(val id: String, val version: String, val dir: File, val assetsDir: File, val dataDir: File)
+data class HostInfo(val appVersionName: String, val appVersionCode: Int, val apiLevel: Int)
+```
+
+- `context.plugin.dir` — 插件安装目录(升级会被覆盖,别在这存持久数据)。
+- `context.plugin.assetsDir` — 插件包里的 `assets/`,只读。
+- `context.plugin.dataDir` — 插件数据目录,升级不丢、卸载才删。自由使用,但键值存储和设置已有专门服务(见下),一般不用自己写文件。
+- `context.host.apiLevel` — 宿主当前提供的插件接口等级,可用于按等级走不同逻辑。
+
+## scope:插件专属协程作用域
+
+`context.scope` 是单线程串行的协程作用域:同一插件的回调(命令、工具、事件、`onLoad`)不会并发,一个跑完才跑下一个;插件停用时被取消。**在你的回调里可以直接挂起**,耗时活用 `context.scope.launch { … }` 扔到后台继续。不要自建线程、不要用全局静态变量存状态(见 [threading-and-errors.md](threading-and-errors.md))。
+
+## commands:登记命令实现
+
+```kotlin
+context.commands.register(id: String, handler: suspend (CommandArgs) -> Unit)
+```
+
+```kotlin
+context.commands.register("hello") { args ->
+    // args.project: ProjectHandle? — 当前项目(可能没有)
+    // args.file: String?        — 触发时的文件(文件树长按 = 被长按的文件)
+    // args.params: Map<String, String>
+    context.ui.toast("Hello ${args.file ?: "world"}")
+}
+```
+
+清单 `commands` 里声明的每个 `id` 都要在这里登记实现;登记清单里没有的 id 会导致 `onLoad` 失败。同一个 `id` 后登记的覆盖先登记的。
+
+## views:登记视图实现
+
+```kotlin
+context.views.register(id: String, content: @Composable (UiScope) -> Unit)
+```
+
+`UiScope` 提供:
+
+| 成员 | 说明 |
+|---|---|
+| `plugin` | 插件信息(PluginSelf) |
+| `project` | 当前项目(可能为 null) |
+| `input` | 打开视图时传入的参数(`ui.openPage(viewId, input)` 的 `input`) |
+| `activity` | 当前 Activity;全屏容器(`screen`)里非空,其他容器可能是 null |
+| `setTitle(title)` | 改标题(任意线程可调) |
+| `close(result)` | 关闭并把 `result` 作为 `openSheet` / `openPage` / `openScreen` 的返回值(任意线程可调) |
+
+## tools:登记工具实现
+
+```kotlin
+context.tools.register(id: String, handler: suspend (input: String, options: Map<String, String>) -> String)
+```
+
+处理函数的返回值显示在工具结果区。超时(`timeoutMs`,默认 60 秒)按失败显示。参数 `options` 的键是表单字段 `id`,值都是字符串(开关是 `"true"` / `"false"`)。
+
+## events:订阅事件
+
+```kotlin
+context.events.subscribe(name: String, handler: suspend (PluginEvent) -> Unit)
+```
+
+```kotlin
+context.events.subscribe(PluginEvents.FILE_SAVED) { event ->
+    // event.name: 事件名
+    // event.project: ProjectHandle?
+    // event.data: Map<String, Any?> — 涉及文件的事件带 data["file"](绝对路径)
+}
+```
+
+事件名常量在 `PluginEvents`:`APP_STARTED`、`PROJECT_OPENED`、`PROJECT_CLOSED`、`FILE_SAVED`、`FILES_CHANGED`、`EDITOR_FILE_OPENED`、`EDITOR_FILE_CLOSED`。事件总表见 [extension-points.md](extension-points.md)。懒加载的插件要想收到某事件,记得把它写进清单的 `activationEvents`。
+
+## processes:执行命令
+
+命令在 App 内置的 Linux 容器(proot 环境)里执行,环境自动带上全部已安装工具链的 PATH 与环境变量;启动前宿主会刷新容器内 DNS。
+
+```kotlin
+data class ProcessSpec(
+    val command: String,                 // 要执行的命令
+    val workingDir: String? = null,      // 工作目录:宿主绝对路径(如 project.root.absolutePath)或 /home/ 开头的容器内路径
+    val env: Map<String, String> = emptyMap(),  // 额外环境变量,覆盖同名默认值
+    val stdin: Boolean = false,          // 是否需要写标准输入
+    val timeoutMillis: Long = 0L         // >0 时超时终止;0 表示不限时
+)
+```
+
+### 一次性命令:run
+
+```kotlin
+val result: ProcessResult = context.processes.run(
+    ProcessSpec(command = "go version", timeoutMillis = 30_000)
+)
+// ProcessResult(exitCode, stdout, stderr, timedOut)
+if (result.exitCode == 0) context.ui.toast(result.stdout.trim())
+```
+
+`run` 等命令结束,返回完整输出。执行期间两路输出持续收集,输出很多也不会卡住。超时的含义:**进程一直不退出**才算超时——到时终止进程,`timedOut = true`,输出是到时前已收到的部分。命令本身很快结束、只是输出很多(超过内部 256 行缓冲)的情况**不会**被误判超时,你会拿到完整输出。
+
+### 长驻命令:start
+
+```kotlin
+val handle: ProcessHandle = context.processes.start(
+    ProcessSpec(command = "demo-server", workingDir = project.root.absolutePath)
+)
+context.scope.launch {
+    for (line in handle.stdout) context.logger.i(line)   // 按行收标准输出
+}
+context.scope.launch {
+    for (line in handle.stderr) context.logger.e(line)   // 标准错误是独立通道
+}
+val code = handle.awaitExit()      // 等退出,返回退出码(handle.exitCode 是 StateFlow<Int?>)
+handle.stdin?.write("quit\n")      // stdin = true 时才有
+handle.stop()                      // 只终止这一个进程及其子进程,不影响别的进程
+```
+
+要点:
+
+- `stdout` / `stderr` 是每行一个元素的通道(`ReceiveChannel<String>`),要**持续读取**;每路缓冲 256 行,不读时进程输出会因管道写满而暂停(有意的背压,防止内存无限增长)。只关心退出结果就用 `run`,长驻进程要么持续读两路,要么改用 `tasks.start`(输出自动进输出面板)。
+- `stop()` 只停这个进程的会话,不会误伤 gopls 或别的进程。
+- 进程意外退出不抛异常:通道关闭、`exitCode` 更新,由你自行处理。
+
+### guestPath:路径换算
+
+```kotlin
+val guest: String? = context.processes.guestPath(project.root.absolutePath)
+// 返回容器内路径,可拼进命令文本;路径不在容器可见范围时返回 null
+```
+
+## tasks:登记长驻任务
+
+**做什么**:让一个长驻工作(开发服务器、构建、监控)出现在编辑器里——运行按钮变「停止」,输出自动进输出面板。
+
+```kotlin
+data class TaskSpec(val title: String, val project: ProjectHandle?, val stop: suspend () -> Unit)
+interface TaskHandle : OutputSink {   // OutputSink = log(line) + error(line)
+    fun finish(success: Boolean)
+}
+```
+
+```kotlin
+val task = context.tasks.start(
+    TaskSpec(title = "demo-server", project = project, stop = { server.stop() })
+)
+task.log("listening on :8080")
+task.error("port busy")
+task.finish(true)      // 干完了主动收尾
+```
+
+要点:
+
+- `stop` 是用户点停止时宿主先调的回调;宿主调它之后 10 秒你还没 `finish`,宿主强制结束。插件停用时,它登记的全部任务走同样的流程。
+- `stop` 回调跑在插件自己的串行作用域里,可以安全挂起。
+- 带了 `project` 的任务会「占用」对应项目的运行按钮。
+
+## terminals:打开终端
+
+```kotlin
+context.terminals.open(
+    title = "Demo",
+    sessions = listOf(
+        TerminalSpec(command = "top", title = "进程"),
+        TerminalSpec(command = "sh", workingDir = project.root.absolutePath)
+    )
+)
+```
+
+打开终端界面,每个 `TerminalSpec` 一个页签并立即执行命令。环境同样带全部已安装工具链。
+
+## workspace:读写当前项目
+
+```kotlin
+interface Workspace {
+    val currentProject: ProjectHandle?          // 当前打开的项目(可能为 null)
+    fun readFile(project: ProjectHandle, relativePath: String): String?
+    fun writeFile(project: ProjectHandle, relativePath: String, content: String): Boolean
+    fun list(project: ProjectHandle, relativeDir: String = ""): List<ProjectEntry>
+    fun projectFile(project: ProjectHandle, name: String): File
+    fun config(project: ProjectHandle): ProjectConfig
+}
+data class ProjectHandle(val root: File, val name: String, val kind: String?)
+data class ProjectEntry(val name: String, val relativePath: String, val isDirectory: Boolean)
+```
+
+- 文件读写**限制在项目根目录内**:传项目内的相对路径,`..` 逃逸会被拒绝。
+- `workspace.projectFile(project, "cache.json")` 返回 `<项目>/.gostudio/plugins/<你的插件id>/cache.json`——插件专属、可读写,适合放跟项目相关的临时数据。
+- `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘。
+
+## toolchains:查询与安装工具链
+
+```kotlin
+val states: StateFlow<List<ToolchainState>>      // 全部已登记工具链的状态
+suspend fun ensureInstalled(id: String): Boolean
+data class ToolchainState(val id: String, val name: String, val installedVersion: String?, val status: ToolchainStatus)
+enum class ToolchainStatus { NOT_INSTALLED, INSTALLED, INSTALLING, FAILED }
+```
+
+```kotlin
+if (context.toolchains.ensureInstalled("node")) {
+    // 已安装(没装会先弹宿主的安装进度界面并等装完;用户可收起弹窗,安装继续)
+}
+```
+
+`ensureInstalled` 返回「是否已安装」;安装失败返回 false。工具链怎么声明见 [extension-points.md](extension-points.md)。
+
+## ui:界面服务
+
+| 函数 | 干什么 |
+|---|---|
+| `toast(message)` | 轻提示(任意线程可调) |
+| `confirm(title, message, confirmText = "确定", cancelText = "取消"): Boolean` | 确认框;界面被销毁时返回 false |
+| `prompt(title, message = "", initial = ""): String?` | 单行输入框;取消返回 null |
+| `choose(title, options: List<Choice>): Choice?` | 底部弹出的选择列表;`Choice(id, label)`,取消返回 null |
+| `withProgress(title) { progress -> … }: T` | 带进度等待:代码块在后台跑,弹窗只显示进度;`progress.update(message, percent)`(percent 可 null 表示不确定) |
+| `openSheet(viewId, title = null, input = null): Any?` | 底部弹层打开本插件登记的视图 |
+| `openPage(viewId, input = null): Any?` | 整页打开 |
+| `openScreen(viewId, input = null): Any?` | 全屏打开(`UiScope.activity` 非空) |
+| `openWeb(url, title = null)` | 用宿主内置网页预览打开网址(适合本地开发服务器) |
+| `openFile(file, symbol = null)` | 在编辑器打开文件;`symbol` 非空时跳到该名字的函数/声明处。`file` 用项目内相对路径 |
+| `showFloating(viewId, input = null): FloatingHandle` | 把视图显示成系统悬浮窗;`handle.close()` 关闭。**悬浮窗不获取键盘焦点** |
+| `saveToDownloads(file): Boolean` | 把文件导出到系统「下载」目录 |
+| `installApk(file): Boolean` | 请求安装一个 APK |
+| `share(file, mimeType)` | 唤起系统分享 |
+| `icon(name): ImageVector?` | 按名字取宿主图标集里的图标;没有返回 null(名字与自绘做法见 [icons.md](icons.md)) |
+
+```kotlin
+val choice = context.ui.choose("选择框架", listOf(
+    Ui.Choice("react", "React"),
+    Ui.Choice("vue", "Vue"),
+))
+val result = context.ui.withProgress("安装依赖中") { progress ->
+    progress.update("下载中", null)
+    // 干活;弹窗被销毁(如切换深色模式)也不影响这里跑完
+    context.processes.run(ProcessSpec(
+        command = "npm install", workingDir = project.root.absolutePath, timeoutMillis = 300_000
+    ))
+}
+if (result.exitCode == 0) context.ui.toast("依赖装好了")
+```
+
+规则:
+
+- 确认 / 警告类交互**必须用这几个函数**,不要在自己画的界面里自造居中弹窗。
+- 弹层和悬浮窗由宿主限制最大高度,**内容超出时由你自己加滚动**(`LazyColumn` 或 `verticalScroll`)。
+- `toast` 只放轻提示;重要信息引导用户到自己的页面或输出通道。
+- 等待类弹窗( confirm / prompt / choose)在界面被销毁时按「无法显示」返回 false / null;`withProgress` 的代码块照常跑完。
+
+## storage:插件私有键值存储
+
+```kotlin
+context.storage.set("token", "abc")     // 值只能是字符串
+val token: String? = context.storage["token"]   // get 带运算符重载,也能写成 get("token")
+context.storage.remove("token")
+context.storage.keys()                  // 全部键
+```
+
+内存缓存 + 原子落盘到插件数据目录的 `storage.json`。值只能是字符串。**可以从任意线程调用。**
+
+## settings:声明式设置
+
+```kotlin
+val v: Any? = context.settings.get("autoFormat")       // 用户没设置过时返回清单里的 default
+context.settings.set("autoFormat", false)
+context.settings.changes("autoFormat")                  // Flow<Any?>,值变化时发射
+val projectSettings = context.settings.forProject(project)   // project 作用域的键必须经它读写
+```
+
+设置项在清单 `configuration` 里声明,宿主负责界面与保存(见 [manifest.md](manifest.md))。**可以从任意线程调用。**
+
+## output:输出通道
+
+```kotlin
+val out = context.output.channel("build")
+out.log("step 1")      // 普通行
+out.error("boom")      // 错误行,显示为错误色
+```
+
+输出显示在编辑器输出区(按「插件名 / 通道名」区分),并进入插件日志页。**可以从任意线程调用。**
+
+## logger:日志
+
+```kotlin
+context.logger.i("普通信息")
+context.logger.w("警告")
+context.logger.e("出错了", error)   // 可带 Throwable
+```
+
+写入宿主日志文件与你的插件日志页(标签 `plugin/<你的id>`)。用户在「插件详情 → 查看日志」能看到。**可以从任意线程调用。**
+
+## clipboard:剪贴板
+
+```kotlin
+val text: String? = context.clipboard.read()
+context.clipboard.write("copied")
+```
