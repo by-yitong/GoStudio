@@ -202,7 +202,11 @@ internal fun editor_screen(
         project_kind = menu_project_kind,
         file = selected_tab_path
     )
-    val more_commands = editor_menu_commands("editor.more", menu_context)
+    val registry_commands_for_menu = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.commands.collectAsState().value
+    val building_for_menu by com.jmwl.gostudio.plugins.host.editor_build_state.building.collectAsState()
+    val more_commands = remember(menu_context, registry_commands_for_menu, building_for_menu) {
+        com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.menu("editor.more", menu_context)
+    }
     val toolbar_commands = editor_menu_commands("editor.toolbar", menu_context)
     val registry_menu_actions = editor_menu_commands(
         "project.actions",
@@ -218,7 +222,7 @@ internal fun editor_screen(
             registry_commands.firstOrNull { it.owner == kind.owner && it.id == action_command_id }
         }
     }
-    val project_action_commands = kind_action_commands + registry_menu_actions
+    val project_action_commands = (kind_action_commands + registry_menu_actions).distinctBy { it.key }
 
     val registry_views = editor_plugin_registry_views()
     val plugin_panels = remember(registry_views) {

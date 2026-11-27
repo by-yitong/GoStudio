@@ -1392,6 +1392,7 @@ class editor_activity : ComponentActivity() {
                 return@launch
             }
 
+            com.jmwl.gostudio.plugins.host.editor_build_state.begin()
             val success = try {
                 val build = project_manager.read_project_build_config(project_dir.absolutePath)
                 val bin_dir = File(project_dir, "bin")
@@ -1411,6 +1412,7 @@ class editor_activity : ComponentActivity() {
                 output_panel_state.append_output("构建已停止", editor_output_line_level.WARNING)
                 return@launch
             } finally {
+                com.jmwl.gostudio.plugins.host.editor_build_state.end()
                 output_panel_state.task_running = false
                 output_panel_state.task_stopping = false
             }
