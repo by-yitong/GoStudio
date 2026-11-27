@@ -79,9 +79,12 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee build.log
 
-      # 插件 ABI 检查:保留包类在 mapping 里必须原名保留;APK dex 里必须有插件依赖的关键类
+      # 插件 ABI 检查:保留包类在 mapping 里必须原名保留;APK dex 里必须有插件依赖的关键类。
+      # PLUGIN_ABI_STRICT=1:runner 上找不到 dexdump 时直接失败,不允许静默跳过
       - name: 检查插件 ABI
         if: env.TEST_APK_URL == ''
+        env:
+          PLUGIN_ABI_STRICT: "1"
         run: |
           bash scripts/check_plugin_abi.sh \
             app/build/outputs/mapping/release/mapping.txt \

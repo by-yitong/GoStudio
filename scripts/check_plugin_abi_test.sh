@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# check_plugin_abi.sh 的自测:用构造的映射文件验证判定逻辑(不改任何真实产物)。
-# 通过: mappings 全保留 -> 0;外部类改名进保留包 / R8 删除 / 改名 -> 1;
-#       合成类($$ExternalSynthetic)改名不算违例;icons 包不检查。
+# check_plugin_abi.sh 的自测:用构造的映射文件与构造的 APK 验证判定逻辑(不改任何真实产物)。
+# 通过: mappings 全保留 -> 0;外部类改名进保留包 / R8 删除 / 改名 / 保留类成员改名 -> 1;
+#       合成类($$ExternalSynthetic)及其成员改名不算违例;icons 包不检查;
+#       APK 分支用桩类构造 classes.dex 验证(缺 dexdump / javac / d8 时跳过并说明)。
 
 set -u
 
@@ -14,8 +15,9 @@ failures=0
 
 expect_exit() {
   local expected="$1" desc="$2" mapping="$3"
+  shift 3
   local actual
-  bash "$CHECK" "$mapping" >"$WORK/out.txt" 2>&1
+  bash "$CHECK" "$mapping" "$@" >"$WORK/out.txt" 2>&1
   actual=$?
   if [ "$actual" -eq "$expected" ]; then
     echo "ok   $desc (exit=$actual)"
@@ -85,6 +87,102 @@ if [ "$actual" -ne 0 ]; then
 else
   echo "FAIL 缺参数应失败"
   failures=$((failures + 1))
+fi
+
+# 8) 保留包类的成员被改名:失败(keep 规则的 { *; } 被删、成员被内联改签名)
+cat > "$WORK/member_renamed.txt" <<'EOF'
+com.jmwl.gostudio.pluginapi.GostudioPlugin -> com.jmwl.gostudio.pluginapi.GostudioPlugin:
+    void onLoad(com.jmwl.gostudio.pluginapi.PluginContext) -> a
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+    void checkParameterIsNotNull(java.lang.Object, java.lang.String) -> b
+    2:2:void foo():0:0 -> foo
+EOF
+expect_exit 1 "保留包成员改名失败" "$WORK/member_renamed.txt"
+
+# 9) 合成类块下的成员改名放行:通过
+cat > "$WORK/synthetic_members.txt" <<'EOF'
+kotlinx.coroutines.ThreadPoolDispatcherKt$$ExternalSyntheticLambda0 -> kotlinx.coroutines.a:
+    void run() -> b
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+EOF
+expect_exit 0 "合成类成员改名放行" "$WORK/synthetic_members.txt"
+
+# 9b) 内联帧行(行号前缀/后缀)与 R8 合成成员不误报:通过
+cat > "$WORK/frames.txt" <<'EOF'
+androidx.activity.ComponentActivity -> androidx.activity.ComponentActivity:
+    1:1:void onCreate(android.os.Bundle):0:0 -> <init>
+    24:30:void androidx.tracing.Trace.endSection():144 -> reportFullyDrawn
+    androidx.savedstate.SavedStateRegistryController$Companion.create(android.os.Bundle):23:23 -> <init>
+    androidx.savedstate.SavedStateRegistryController$Companion.create(androidx.savedstate.SavedStateRegistryOwner):47 -> <init>
+    <clinit>:56:56 -> getDefaultDarkScrim
+    androidx.activity.compose.BackHandlerKt:BackHandler$lambda$0 -> BackHandler
+    void $r8$lambda$-abc(java.lang.Object) -> a
+    void access$000(androidx.activity.ComponentActivity) -> b
+    void -$$Nest$mgetFoo(androidx.activity.ComponentActivity) -> c
+    void onLoad(com.jmwl.gostudio.pluginapi.PluginContext) -> onLoad
+kotlin.jvm.internal.Intrinsics -> kotlin.jvm.internal.Intrinsics:
+EOF
+expect_exit 0 "内联帧与合成成员放行" "$WORK/frames.txt"
+
+# ===== APK 分支:用桩类构造 classes.dex(缺工具时跳过) =====
+find_tool() {
+  local name="$1" sdk candidate
+  for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$(sed -n 's/^sdk\.dir=//p' "$(dirname "$SCRIPT_DIR")/local.properties" 2>/dev/null | tr -d '\r')"; do
+    [ -n "$sdk" ] || continue
+    candidate="$(ls -1d "$sdk"/build-tools/*/"$name" 2>/dev/null | sort -V | tail -1)"
+    [ -n "$candidate" ] && { echo "$candidate"; return 0; }
+  done
+  command -v "$name" >/dev/null 2>&1 && { command -v "$name"; return 0; }
+  return 1
+}
+
+DEXDUMP="$(find_tool dexdump || true)"
+D8="$(find_tool d8 || true)"
+if command -v javac >/dev/null 2>&1 && command -v zip >/dev/null 2>&1 && [ -n "$DEXDUMP" ] && [ -n "$D8" ]; then
+  mkdir -p "$WORK/stub-src" "$WORK/full-classes" "$WORK/partial-classes" "$WORK/apk-full" "$WORK/apk-partial"
+  write_stub() {
+    mkdir -p "$WORK/stub-src/$(dirname "$2")"
+    { echo "package $1;"; echo "public ${3:-class} $(basename "$2") { }"; } > "$WORK/stub-src/$2.java"
+  }
+  write_stub "com.jmwl.gostudio.pluginapi" "com/jmwl/gostudio/pluginapi/GostudioPlugin" "interface"
+  write_stub "kotlin.jvm.internal" "kotlin/jvm/internal/Intrinsics"
+  write_stub "androidx.compose.runtime" "androidx/compose/runtime/Composer"
+  write_stub "com.google.android.material.button" "com/google/android/material/button/MaterialButton"
+  write_stub "androidx.appcompat.app" "androidx/appcompat/app/AppCompatActivity"
+  write_stub "androidx.drawerlayout.widget" "androidx/drawerlayout/widget/DrawerLayout"
+  write_stub "com.android.apksig" "com/android/apksig/ApkSigner"
+  javac -d "$WORK/full-classes" $(find "$WORK/stub-src" -name '*.java')
+  javac -d "$WORK/partial-classes" $(find "$WORK/stub-src" -name '*.java' | grep -v DrawerLayout)
+  (cd "$WORK/full-classes" && "$D8" --release --min-api 26 --output "$WORK/apk-full" $(find . -name '*.class'))
+  (cd "$WORK/partial-classes" && "$D8" --release --min-api 26 --output "$WORK/apk-partial" $(find . -name '*.class'))
+  (cd "$WORK/apk-full" && zip -q "$WORK/full.apk" classes.dex)
+  (cd "$WORK/apk-partial" && zip -q "$WORK/partial.apk" classes.dex)
+
+  # 10) APK 里关键类齐全:通过
+  expect_exit 0 "APK 关键类齐全通过" "$WORK/clean.txt" "$WORK/full.apk"
+
+  # 11) APK 缺少关键类:失败
+  expect_exit 1 "APK 缺类失败" "$WORK/clean.txt" "$WORK/partial.apk"
+
+  # 12) 多个 APK 参数逐个检查:齐全 + 缺类 -> 失败;齐全 + 齐全 -> 通过
+  expect_exit 1 "多 APK 参数逐一检查失败" "$WORK/clean.txt" "$WORK/full.apk" "$WORK/partial.apk"
+  expect_exit 0 "多 APK 参数逐一检查通过" "$WORK/clean.txt" "$WORK/full.apk" "$WORK/full.apk"
+
+  # 13) 严格模式:把脚本复制到没有 local.properties 的目录、清掉环境变量后,找不到 dexdump 必须失败
+  mkdir -p "$WORK/isolated"
+  cp "$CHECK" "$WORK/isolated/check_plugin_abi.sh"
+  env -u ANDROID_HOME -u ANDROID_SDK_ROOT PLUGIN_ABI_STRICT=1 \
+    bash "$WORK/isolated/check_plugin_abi.sh" "$WORK/clean.txt" "$WORK/full.apk" >"$WORK/out.txt" 2>&1
+  actual=$?
+  if [ "$actual" -eq 1 ]; then
+    echo "ok   严格模式找不到 dexdump 失败 (exit=$actual)"
+  else
+    echo "FAIL 严格模式找不到 dexdump 应失败 (实际 exit=$actual)"
+    cat "$WORK/out.txt"
+    failures=$((failures + 1))
+  fi
+else
+  echo "跳过 APK 分支用例(缺 dexdump / d8 / javac / zip 之一;DEXDUMP=${DEXDUMP:-无} D8=${D8:-无})"
 fi
 
 if [ "$failures" -gt 0 ]; then

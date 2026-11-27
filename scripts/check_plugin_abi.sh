@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # 插件 ABI 发版检查。
 #
-# 用法: check_plugin_abi.sh <mapping.txt> [<apk>]
+# 用法: check_plugin_abi.sh <mapping.txt> [<apk>...]
 #   1) 遍历 mapping.txt 里「原名 -> 新名」的类行:原名落在插件依赖的保留包里时,
 #      新名必须与原名完全相同,且不得是 R8$$REMOVED$$ 开头;外部类也不得被改名
-#      进保留包(会顶替插件要用的同名类)。发现违例逐条打印并以 1 退出。
-#   2) 给了 APK 参数时,解出全部 classes*.dex,确认插件引用的关键类真实存在。
-#      找不到 dexdump 时跳过 APK 检查并打印提示。
+#      进保留包(会顶替插件要用的同名类);保留类块下的成员行(方法/字段)同样
+#      不得改名(防 keep 规则的 { *; } 被删掉后内联改签名)。发现违例逐条打印并以 1 退出。
+#   2) 给了 APK 参数时(可以多个),逐个解出全部 classes*.dex,确认插件引用的关键
+#      类真实存在。找不到 dexdump 时打印提示并跳过;设 PLUGIN_ABI_STRICT=1 则改为失败。
 #   保留包清单必须与 app/proguard-rules.pro 的「插件 ABI」段落同步维护。
 
 set -u
 
 usage() {
-  echo "用法: check_plugin_abi.sh <mapping.txt> [<apk>]" >&2
+  echo "用法: check_plugin_abi.sh <mapping.txt> [<apk>...]" >&2
   exit 1
 }
 
@@ -43,43 +44,44 @@ COMPOSE_ICONS_PREFIX="androidx.compose.material.icons."
 
 violation_count=0
 
-prefix_of() {
-  local name="$1"
-  local prefix
-  for prefix in "${KEEP_PREFIXES[@]}"; do
-    case "$name" in
-      "$prefix"*) echo "$prefix"; return 0 ;;
-    esac
-  done
-  return 1
-}
-
 check_mappings() {
   awk -v icons_prefix="$COMPOSE_ICONS_PREFIX" -v prefix_list="$(printf '%s\n' "${KEEP_PREFIXES[@]}")" '
     BEGIN {
       n = split(prefix_list, prefixes, "\n")
+      bad = 0
+      in_kept = 0
+      current_class = ""
     }
-    function check(original, renamed,    i, kept) {
-      if (index(original, icons_prefix) == 1) return
-      kept = ""
+    function in_kept_package(name,    i) {
+      if (index(name, icons_prefix) == 1) return 0
       for (i = 1; i <= n; i++) {
-        if (index(original, prefixes[i]) == 1) { kept = prefixes[i]; break }
+        if (index(name, prefixes[i]) == 1) return 1
       }
-      if (kept != "") {
-        if (original ~ /\$\$ExternalSynthetic/) return
-        if (renamed != original || index(renamed, "R8$$REMOVED$$") == 1) {
-          printf("违例: 保留包类被改动 %s -> %s\n", original, renamed)
-          bad++
-        }
-        return
-      }
-      for (i = 1; i <= n; i++) {
-        if (index(renamed, prefixes[i]) == 1) {
-          printf("违例: 外部类被改名进保留包 %s -> %s\n", original, renamed)
-          bad++
-          return
-        }
-      }
+      return 0
+    }
+    function member_name(left,    k, parts, token, paren) {
+      k = split(left, parts, " ")
+      token = parts[k]
+      paren = index(token, "(")
+      if (paren > 1) return substr(token, 1, paren - 1)
+      sub(/:[0-9]+(:[0-9]+)?$/, "", token)
+      return token
+    }
+    function is_synthetic_or_frame(name, target) {
+      if (index(name, ".") > 0) return 1
+      if (target == "<init>" || target == "<clinit>") return 1
+      if (index(name, "$r8$") > 0) return 1
+      if (index(name, "$$ExternalSynthetic") > 0) return 1
+      if (index(name, "access$") == 1) return 1
+      if (index(name, "-$$Nest$") == 1) return 1
+      return 0
+    }
+    function is_inline_frame(raw_line, left_side,    trim) {
+      trim = raw_line
+      sub(/^[ \t]+/, "", trim)
+      if (trim ~ /^[0-9]+:[0-9]+:/) return 1
+      if (left_side ~ /:[0-9]+(:[0-9]+)?$/) return 1
+      return 0
     }
     {
       idx = index($0, " -> ")
@@ -87,9 +89,33 @@ check_mappings() {
       original = substr($0, 1, idx - 1)
       rest = substr($0, idx + 4)
       sub(/[ \t].*$/, "", rest)
-      if (rest !~ /:$/) next
-      sub(/:$/, "", rest)
-      check(original, rest)
+      if (index(original, icons_prefix) == 1) { in_kept = 0; next }
+      if (rest ~ /:$/) {
+        sub(/:$/, "", rest)
+        current_class = original " -> " rest
+        in_kept = in_kept_package(original) && original !~ /\$\$ExternalSynthetic/
+        if (in_kept_package(original)) {
+          if (original !~ /\$\$ExternalSynthetic/ && (rest != original || index(rest, "R8$$REMOVED$$") == 1)) {
+            printf("违例: 保留包类被改动 %s -> %s\n", original, rest)
+            bad++
+          }
+        } else {
+          for (i = 1; i <= n; i++) {
+            if (index(rest, prefixes[i]) == 1) {
+              printf("违例: 外部类被改名进保留包 %s -> %s\n", original, rest)
+              bad++
+              break
+            }
+          }
+        }
+      } else if (in_kept) {
+        if (is_inline_frame($0, original)) next
+        name = member_name(original)
+        if (name != "" && rest != name && !is_synthetic_or_frame(name, rest)) {
+          printf("违例: 保留包类的成员被改名 %s:%s -> %s\n", current_class, name, rest)
+          bad++
+        }
+      }
     }
     END { exit bad > 0 ? 1 : 0 }
   ' "$MAPPING_FILE"
@@ -126,7 +152,11 @@ check_apk() {
   local dexdump
   dexdump="$(find_dexdump || true)"
   if [ -z "$dexdump" ]; then
-    echo "提示: 找不到 dexdump(未设置 ANDROID_HOME/ANDROID_SDK_ROOT 且 local.properties 无 sdk.dir),跳过 APK 类存在性检查"
+    if [ "${PLUGIN_ABI_STRICT:-0}" = "1" ]; then
+      echo "违例: 找不到 dexdump,且 PLUGIN_ABI_STRICT=1 不允许跳过 APK 类存在性检查(设置 ANDROID_HOME 或安装 build-tools 后重试)" >&2
+      return 1
+    fi
+    echo "提示: 找不到 dexdump(未设置 ANDROID_HOME/ANDROID_SDK_ROOT 且 local.properties 无 sdk.dir),跳过 APK 类存在性检查(设 PLUGIN_ABI_STRICT=1 可让这一步直接失败)"
     return 0
   fi
   local work_dir
@@ -166,9 +196,12 @@ if ! check_mappings; then
 fi
 
 if [ $# -ge 2 ]; then
-  if ! check_apk "$2"; then
-    violation_count=$((violation_count + 1))
-  fi
+  shift
+  for apk in "$@"; do
+    if ! check_apk "$apk"; then
+      violation_count=$((violation_count + 1))
+    fi
+  done
 fi
 
 if [ "$violation_count" -gt 0 ]; then
