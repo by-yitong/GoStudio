@@ -455,7 +455,7 @@ interface FloatingHandle {
 | `toolchains` | `states` 是全部已登记工具链的状态(`installedVersion` 是实际探测到的版本;已安装但探测不到版本时是空字符串)。`ensureInstalled`:未安装则显示宿主的安装进度界面并等待完成;返回是否已安装。安装过程在后台线程执行;弹窗只是观察进度(可以收起,收起后安装继续),弹窗所在的界面被销毁时安装照常完成并返回真实结果。 |
 | `ui.toast/confirm/prompt/choose/withProgress` | 宿主代为显示的提示、确认框、输入框、选择列表(底部弹层)、带进度的等待。插件自己的界面里不应自造居中弹窗。`withProgress` 传入的代码块在调用它的插件协程里执行(不在主线程),弹窗只是观察进度;弹窗所在的界面被销毁(例如切换深色模式)时代码块照常跑完并返回结果。`confirm` / `prompt` / `choose` 在界面被销毁时按「无法显示」返回 false / null。等待期间代码块里可以再调用别的界面服务。 |
 | `ui.icon` | 按名字取宿主图标集里的图标(`ImageVector`);名字不在图标集里返回 null。 |
-| `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。 |
+| `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。用哪个容器由调用的方法决定(清单里的 `container` 只决定视图作为扩展区域出现在哪);弹层和悬浮窗由宿主限制最大高度,内容超出时由插件自己加滚动(`LazyColumn` 或 `verticalScroll`);`UiScope.setTitle` / `close` 可以从任意线程调用。 |
 | `ui.openWeb` | 用宿主内置的网页预览界面打开网址(主要用于本地开发服务器)。 |
 | `ui.openFile` | 在编辑器里打开文件;`symbol` 非空时跳到该名字的函数/声明处。 |
 | `ui.showFloating` | 把本插件登记的视图显示成系统悬浮窗;没有悬浮窗权限时由宿主引导授权,拿不到权限则返回已关闭的句柄。 |
@@ -804,6 +804,8 @@ com.android.apksig.**(已有规则)
 | 再加 material + appcompat + core + activity + lifecycle(「App 界面」做成插件所需) | 20.2 MB(+5.9 MB) |
 
 另保留 `androidx.drawerlayout`(「App 界面」的可视化设计器用到;体量很小,未单独测量)。图标库不保留(全保留会再增加约 4.1 MB)。
+
+插件可以用第三方库:`implementation` 声明的依赖及其传递依赖随插件包分发(打包时排除与保留清单前缀匹配的类,那些由宿主提供)。同一插件依赖的多个库带有同名类时,打包不做仲裁。插件包只承诺类,不带依赖里的资源文件与 `META-INF/services` 声明。
 
 ### 9.3 发版检查
 
