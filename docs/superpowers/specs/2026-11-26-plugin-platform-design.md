@@ -677,6 +677,8 @@ class builtin_contribution_builder {
 ```json
 { "<插件id>": { "source": "market", "broken": { "reason": "onLoad: …", "at": 1732600000000, "version": "1.0.0" } } }
 ```
+内置代码插件另有一个全表的 `released` 记录(已释放的插件版本与当时的 App 版本号),相同就不必再碰 zip。
+
 `source`:`builtin` | `market` | `local`。`broken` 为 null 表示正常。原子写入(临时文件 + 改名)。
 
 ### 6.6 安装来源与默认状态
