@@ -189,7 +189,6 @@ fun resolveAndroidJar(sdk: File): File {
     return best?.let { File(it, "android.jar") } ?: fail("在 ${sdk.absolutePath}/platforms 里找不到 android.jar")
 }
 
-/** :modules:plugin-api 的 release classes.jar(项目依赖的变体有歧义,直接取产物文件)。 */
 fun pluginApiClassesJar(configName: String = "releaseCompileClasspath"): File? {
     val preferred = File(rootDir, "modules/plugin-api/build/intermediates/compile_library_classes_jar/release/bundleLibCompileToJarRelease/classes.jar")
     if (preferred.isFile) return preferred
@@ -747,6 +746,9 @@ afterEvaluate {
         description = "编译插件、做打包校验并打出 build/plugin-dist/<id>-<版本>.zip"
         dependsOn(bundleJar)
         inputs.files(bundleJar.map { it.outputs.files })
+        inputs.files(configurations.getByName("releaseRuntimeClasspath"))
+        inputs.property("pluginBuildToolsDir", provider { resolveBuildTools(resolveSdk()).absolutePath })
+        inputs.property("pluginAndroidJar", provider { resolveAndroidJar(resolveSdk()).absolutePath })
         inputs.file(manifestFile)
         if (assetsSource.isDirectory) inputs.dir(assetsSource)
         outputs.dir(distDir)

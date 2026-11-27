@@ -246,7 +246,7 @@ class runtime_screen_controller(
         ) { uri ->
             view_scope.launch {
                 val copied = uri?.let { runCatching { copy_picked_file(it) }.getOrNull() }
-                val reply = file_picked_reply_of(uri, copied)
+                val reply = file_picked_reply_of(picked = uri != null, copied_path = copied)
                 main_handler.post {
                     if (reply.warn_copy_failed) append_log("警告: 所选文件拷贝失败")
                     bridge?.send_event("", "file_picked", text = reply.path)
@@ -264,8 +264,10 @@ class runtime_screen_controller(
                 return@register
             }
             view_scope.launch {
-                runCatching { save_to_gallery(path) }
-                    .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
+                runCatching {
+                    val image = resolve_gallery_image(path, project_dir)
+                    legacy_copy_image_to_gallery(image.file, image.mime)
+                }.onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
             }
         }
     }
@@ -931,16 +933,18 @@ class runtime_screen_controller(
             "dark_mode_get" -> JSONObject().put("mode", theme_runtime.dark_mode).toString()
             "set_title" -> {
                 val title = msg.optString("title")
-                activity.setTitle(title)
-                ui_scope.setTitle(title)
-                if (title.isNotBlank()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        activity.setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(title).build())
-                    } else {
-                        @Suppress("DEPRECATION")
-                        activity.setTaskDescription(android.app.ActivityManager.TaskDescription(title))
+                apply_runtime_title(
+                    title = title,
+                    set_activity_title = { activity.setTitle(it) },
+                    set_task_label = { label ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            activity.setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(label).build())
+                        } else {
+                            @Suppress("DEPRECATION")
+                            activity.setTaskDescription(android.app.ActivityManager.TaskDescription(label))
+                        }
                     }
-                }
+                )
                 ""
             }
             "status_bar_color" -> {
@@ -1068,10 +1072,8 @@ class runtime_screen_controller(
             }
             "save_to_gallery" -> {
                 val path = msg.optString("path")
-                view_scope.launch {
-                    runCatching { save_to_gallery(path) }
-                        .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
-                }
+                val image = resolve_gallery_image(path, project_dir)
+                start_gallery_save(path, image)
                 ""
             }
             "back_pressed_subscribe" -> {
@@ -1151,26 +1153,23 @@ class runtime_screen_controller(
         }
     }.getOrNull()
 
-    private fun save_to_gallery(path: String) {
-        val raw = File(path.removePrefix("./"))
-        val file = if (raw.isAbsolute) raw else File(project_dir, raw.path)
-        check(file.isFile) { "文件不存在: $path" }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "不是有效的图片文件: $path" }
-        val mime = bounds.outMimeType ?: "image/jpeg"
+    private fun start_gallery_save(path: String, image: gallery_image_file) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            insert_image_to_gallery(file, mime)
+            view_scope.launch {
+                runCatching { insert_image_to_gallery(image.file, image.mime) }
+                    .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
+            }
         } else if (activity.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
             == PackageManager.PERMISSION_GRANTED
         ) {
-            legacy_copy_image_to_gallery(file, mime)
-        } else {
-            main_handler.post {
-                pending_gallery_save = path
-                gallery_permission_launcher?.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    ?: append_log("保存相册失败: 权限申请不可用")
+            view_scope.launch {
+                runCatching { legacy_copy_image_to_gallery(image.file, image.mime) }
+                    .onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
             }
+        } else {
+            pending_gallery_save = path
+            gallery_permission_launcher?.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                ?: append_log("保存相册失败: 权限申请不可用")
         }
     }
 
@@ -1253,4 +1252,33 @@ class runtime_screen_controller(
             return "'" + value.replace("'", "'\\''") + "'"
         }
     }
+}
+
+data class file_picked_reply(val path: String, val warn_copy_failed: Boolean)
+
+fun file_picked_reply_of(picked: Boolean, copied_path: String?): file_picked_reply = when {
+    !picked -> file_picked_reply(path = "", warn_copy_failed = false)
+    copied_path == null -> file_picked_reply(path = "", warn_copy_failed = true)
+    else -> file_picked_reply(path = copied_path, warn_copy_failed = false)
+}
+
+fun apply_runtime_title(
+    title: String,
+    set_activity_title: (String) -> Unit,
+    set_task_label: (String) -> Unit
+) {
+    set_activity_title(title)
+    if (title.isNotBlank()) set_task_label(title)
+}
+
+data class gallery_image_file(val file: File, val mime: String)
+
+fun resolve_gallery_image(path: String, project_dir: File): gallery_image_file {
+    val raw = File(path.removePrefix("./"))
+    val file = if (raw.isAbsolute) raw else File(project_dir, raw.path)
+    check(file.isFile) { "文件不存在: $path" }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    check(bounds.outWidth > 0 && bounds.outHeight > 0) { "不是有效的图片文件: $path" }
+    return gallery_image_file(file = file, mime = bounds.outMimeType ?: "image/jpeg")
 }
