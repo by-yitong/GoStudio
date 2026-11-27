@@ -115,6 +115,13 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.ComposeEmptyActivity"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
+            android:name=".activity.plugin_screen_activity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.GoStudio.MaterialSharedAxis"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
             
         <service
             android:name=".service.keep_alive_service"

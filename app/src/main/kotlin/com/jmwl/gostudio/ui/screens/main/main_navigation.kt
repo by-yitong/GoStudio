@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,8 @@ import com.jmwl.gostudio.ui.screens.ai.ai_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_symbol_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_theme_settings_screen
+import com.jmwl.gostudio.plugins.host.main_plugin_navigator
+import com.jmwl.gostudio.plugins.host.plugin_ui_navigator_holder
 import com.jmwl.gostudio.ui.screens.main.git_settings_screen
 import com.jmwl.gostudio.ui.theme.app_theme_preset
 import com.jmwl.gostudio.ui.theme.app_theme_provider
@@ -87,7 +90,8 @@ private val route_levels = mapOf(
     "editor_theme_settings" to 3,
     "editor_symbol_settings" to 3,
     "learn_track" to 2,
-    "learn_lesson" to 3
+    "learn_lesson" to 3,
+    "plugin_page/{token}" to 2
 )
 
 private fun route_level(route: String?): Int = route_levels[route] ?: 1
@@ -148,6 +152,15 @@ fun main_navigation(
     val current_back_stack by nav_controller.currentBackStackEntryAsState()
     val context = LocalContext.current
     val coroutine_scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        main_plugin_navigator.bind(nav_controller, coroutine_scope)
+        plugin_ui_navigator_holder.navigator = main_plugin_navigator
+        onDispose {
+            plugin_ui_navigator_holder.navigator = null
+            main_plugin_navigator.unbind()
+        }
+    }
 
     // 会话级模型选择 override（null=跟随全局设置）
     var ai_session_choice by remember { mutableStateOf<com.jmwl.gostudio.ai.ai_model_choice?>(null) }
@@ -413,6 +426,14 @@ fun main_navigation(
             }
             composable("git_settings") {
                 git_settings_screen(on_back = { nav_controller.popBackStack() })
+            }
+
+            composable(
+                route = "plugin_page/{token}",
+                arguments = listOf(androidx.navigation.navArgument("token") { type = androidx.navigation.NavType.StringType })
+            ) { entry ->
+                val token = entry.arguments?.getString("token").orEmpty()
+                plugin_page_screen(token = token, on_close = { nav_controller.popBackStack() })
             }
 
             composable("ai_settings") {

@@ -1,0 +1,103 @@
+package com.jmwl.gostudio.plugins.host
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class editor_file_opener_test {
+
+    @Test
+    fun `fun 声明定位到函数名`() {
+        val text = "package main\n\nfun foo(a: Int) {\n}\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `func 声明定位到函数名`() {
+        val text = "package main\n\nfunc foo() {\n}\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `class 声明定位到类名`() {
+        val text = "class Foo {\n}\n"
+        assertThat(locate_symbol(text, "Foo")).isEqualTo(text.indexOf("Foo"))
+    }
+
+    @Test
+    fun `def 声明定位到函数名`() {
+        val text = "def foo():\n    pass\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `赋值为函数字面量时定位到名字`() {
+        val text = "val foo = {\n}\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `赋值为函数时定位到名字`() {
+        val text = "foo = fun(x: Int) {\n}\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `只有注释里出现时定位到注释中的位置`() {
+        val text = "// fun foo( 示例\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.indexOf("foo"))
+    }
+
+    @Test
+    fun `完整单词匹配不命中更长的名字`() {
+        val text = "val foobar = 1\nfun foo() {\n}\n"
+        val offset = locate_symbol(text, "foo")
+        assertThat(offset).isGreaterThan(text.indexOf("foobar"))
+    }
+
+    @Test
+    fun `找不到返回 -1`() {
+        assertThat(locate_symbol("val other = 1\n", "foo")).isEqualTo(-1)
+    }
+
+    @Test
+    fun `空白 symbol 返回 -1`() {
+        assertThat(locate_symbol("fun foo() {}", "")).isEqualTo(-1)
+        assertThat(locate_symbol("fun foo() {}", "  ")).isEqualTo(-1)
+    }
+
+    @Test
+    fun `声明形式优先于先出现的普通引用`() {
+        val text = "foo(1)\nfun foo() {\n}\n"
+        assertThat(locate_symbol(text, "foo")).isEqualTo(text.lastIndexOf("foo"))
+    }
+
+    @Test
+    fun `多行文本的行列换算含空行`() {
+        val text = "第一行\n\n第三行\n"
+        val offset = text.lastIndexOf('第')
+        val (line, column) = line_column_of(text, offset)
+        assertThat(line).isEqualTo(2)
+        assertThat(column).isEqualTo(0)
+    }
+
+    @Test
+    fun `行列从零开始计数`() {
+        val text = "abc\ndef\n"
+        val (line, column) = line_column_of(text, text.indexOf('e'))
+        assertThat(line).isEqualTo(1)
+        assertThat(column).isEqualTo(1)
+    }
+
+    @Test
+    fun `偏移超出文本长度时收拢到末尾`() {
+        val text = "abc"
+        val (line, column) = line_column_of(text, 100)
+        assertThat(line).isEqualTo(0)
+        assertThat(column).isEqualTo(3)
+    }
+
+    @Test
+    fun `空文本换算为零`() {
+        assertThat(line_column_of("", 0)).isEqualTo(0 to 0)
+    }
+}
