@@ -27,7 +27,7 @@ object project_template_engine {
     const val project_name_field = "projectName"
     private const val max_text_render_bytes = 1024 * 1024
     internal var after_create_timeout_millis = 10 * 60 * 1000L
-    private val placeholder_pattern = Regex("\\{\\{([A-Za-z0-9_]+)}}")
+    private val placeholder_pattern = Regex("\\{\\{([A-Za-z0-9_]+)\\}\\}")
     private val pattern_cache = ConcurrentHashMap<String, Regex?>()
 
     fun render_values(project_name: String, def: project_template_def, field_values: Map<String, String>): Map<String, String> {

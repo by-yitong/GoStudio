@@ -81,6 +81,7 @@ scripts/                     发版检查脚本
 8. 超时或取消之后的等待要有上限。
 9. 测试要能区分对错:把修复拿掉之后用例应当失败。
 10. 需要宿主或运行时的地方通过转交点间接引用(`plugin_ui_navigator_holder`、`plugin_event_bus.dispatcher`、`editor_project_holder`、`editor_file_opener`),不要直接依赖还没有被接上的对象。
+11. 正则里的 `{` 和 `}` 一律写成 `\{`、`\}`(量词 `{n,m}` 除外):手机系统用的正则引擎对没转义的花括号直接报语法错误,而电脑上的单元测试发现不了。`regex_literal_syntax_test` 会扫描全部源码,新加的正则不合规会直接让单测失败。
 
 ## 新增一类插槽的步骤
 
