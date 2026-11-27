@@ -24,9 +24,9 @@
 | AndroidX 基础库 | `androidx.appcompat`、`androidx.core`(core / core-ktx)、`androidx.activity`、`androidx.lifecycle`(runtime / viewmodel / livedata 等常用几个)、`androidx.drawerlayout` | Activity、生命周期等 |
 | APK 签名库 | `com.android.tools.build:apksig` | 打 APK 用 |
 
-同一家还有宿主**没有**带的构件,别写 `compileOnly`,写 `implementation` 随包分发:比如 `org.jetbrains.kotlin:kotlin-reflect`、`org.jetbrains.kotlinx:kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` 与 `material3-windowsizeclass`、`androidx.navigation`(正式版不保留它)、compose 图标库。
+同一家还有宿主**没有**带的构件,别写 `compileOnly`,写 `implementation` 随包分发:比如 `org.jetbrains.kotlin:kotlin-reflect`、`org.jetbrains.kotlinx:kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` 与 `material3-windowsizeclass`。`androidx.navigation` 宿主也不保留,但它带的资源文件不随插件包分发,实际用起来容易缺资源,不建议在插件里用。
 
-例外提醒:**图标库 `androidx.compose.material.icons` 不在上面这份清单里**,插件代码不得引用它(见 [icons.md](icons.md));用了图标库的第三方 Compose 库同样在插件里用不了。Compose 其他部分(runtime / ui / foundation / material3 等)都在清单里,正常用。
+例外提醒:**图标库 `androidx.compose.material.icons` 不在上面这份清单里**,插件代码不得引用它(见 [icons.md](icons.md)),也不能靠写 `implementation` 解决——打包校验发现引用了 `androidx.compose.material.icons/` 会直接拒绝;用了图标库的第三方 Compose 库同样在插件里用不了。Compose 其他部分(runtime / ui / foundation / material3 等)都在清单里,正常用。
 
 模板工程已经把这些全配成 `compileOnly`(Compose 版本用 Compose BOM 钉死),你一般不用动。
 
@@ -73,5 +73,5 @@
 
 - 插件升级 = 覆盖安装目录,**数据目录不动**,启用状态保留。
 - 内置插件(随 App 发布)第一次释放时默认启用;之后随 App 升级拿到新版本时,**保持你当前的启用 / 停用状态**——你手动停用过的内置插件,升级后仍是停用的,不会被重新打开。
-- 插件卸载 = 安装目录与数据目录都删除。要持久保存的数据放 `storage` / `settings` / `workspace.projectFile`,不要写在安装目录里。
+- 插件卸载 = 安装目录与数据目录都删除,它在内存里的设置缓存也一并失效;重新安装同一个插件后读到的是清单默认值。要持久保存的数据放 `storage` / `settings` / `workspace.projectFile`,不要写在安装目录里。
 - 停用、卸载、升级都立即生效,没有「请重启」。

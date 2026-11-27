@@ -7,7 +7,7 @@
 - 清单是一个 JSON 对象,放在插件包根目录(打包时在模板工程的 `plugin/manifest.json`)。
 - **没列出的键一律忽略**(向前兼容),写错了不会报错也不会生效。
 - 顶层目录名必须等于 `id`。
-- **`id` 类内唯一**:`commands` / `views` / `tools` / `projectTemplates` / `projectKinds` / `languages` / `toolchains` / `settingsPages` 各自内部的 `id` 不得重复(设置项按 `key` 查重);不同类型之间不要求(命令与视图同 id 没问题)。
+- **`id` 类内唯一**:`commands` / `views` / `tools` / `projectTemplates` / `projectKinds` / `languages` / `toolchains` / `settingsPages` 各自内部的 `id` 不得重复(设置项按 `key` 查重);不同类型之间不要求(命令与视图同 id 没问题,项目类型和模板同 id 也可以)。内置的「App 界面」插件把两者分开叫 `app-ui-project`(项目类型)与 `app-ui`(模板),只是便于看清清单。
 - 标「代码」的字段只有代码插件(声明了 `entry`)才有意义。
 
 ## 一个完整例子
@@ -104,9 +104,9 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `id` | 字符串 | 是 | 本插件内唯一 |
-| `title` | 字符串 | 是 | 标题。`screen` 容器写空字符串 `""` 表示全屏沉浸、不显示顶栏(返回靠系统返回手势 / 按键与视图里的返回处理);其他容器不受影响 |
+| `title` | 字符串 | 否 | 标题,省略等于空字符串 `""`。`screen` 容器打开全屏时宿主读这个值:**空字符串就不显示顶栏**(全屏沉浸,返回靠系统返回手势 / 按键与视图里的返回处理),非空则显示带标题与返回箭头的顶栏;其他容器不受影响。视图运行中调 `scope.setTitle` 只改标题文字,不会让打开时已隐藏的顶栏重新出现 |
 | `icon` | 字符串 | 否 | 图标名(见 [icons.md](icons.md)) |
-| `container` | 字符串 | 否 | 容器,省略默认 `sheet`。取值:`sheet`(底部弹层)、`page`(主界面整页)、`screen`(全屏独立界面,标题为空字符串时不显示顶栏)、`editor.panel`(编辑器左侧抽屉的新页签)、`editor.output`(编辑器输出区的新页签) |
+| `container` | 字符串 | 否 | 容器,省略默认 `sheet`。取值:`sheet`(底部弹层)、`page`(主界面整页,切换深色模式 / 旋转屏幕时保留、不会被关闭)、`screen`(全屏独立界面,打开时按 `title` 决定有没有顶栏)、`editor.panel`(编辑器左侧抽屉的新页签)、`editor.output`(编辑器输出区的新页签) |
 
 限制与细节:
 
@@ -155,7 +155,7 @@
 | `fields` | 数组 | 否 | 创建时让用户填的表单,结构同上面「表单字段」 |
 | `directory` | 字符串 | 否 | 模板文件目录,插件目录下的相对路径。创建项目时整个目录拷贝到新项目根 |
 | `config` | 对象 | 否 | 创建项目时写进项目配置的键值;键是点路径(如 `app.app_name`),值支持占位符。任意点路径都会写进项目配置(`app.*` 对应配置里的 `app` 段;`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`;`demo.framework` 这类自造前缀写到独立的段);之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键 |
-| `afterCreate` | 字符串数组 | 否 | 项目创建后,在项目根目录依次执行的容器内 shell 命令(环境包含已安装的全部工具链),每条命令最多 10 分钟。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标;失败时不进入项目:删除半成品目录、不写项目配置,并提示原因 |
+| `afterCreate` | 字符串数组 | 否 | 项目创建后,在项目根目录依次执行的容器内 shell 命令(环境包含已安装的全部工具链),每条命令最多 10 分钟。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标。失败分两种:**模板文件生成失败** → 删除半成品目录、不写项目配置、不进入项目,提示失败原因;**afterCreate 命令失败或超时** → 项目保留、项目配置照常写入、照常进入项目,只提示是哪条命令失败了(可以进项目后手动重跑) |
 
 **占位符**:模板目录里的文件名和 UTF-8 文本内容会被替换——`{{projectName}}` 换成项目名,`{{<字段id>}}` 换成用户填的值。目录拷贝的几个细节:符号链接(文件或目录)不拷贝;字段值里含 `..` 时直接拒绝创建;二进制与非 UTF-8 文件原样拷贝、不重新编码。
 
@@ -176,7 +176,7 @@
 
 项目类型的判定顺序:① 项目配置里的 `template` 等于某类型的 `template`;② 项目根目录同时存在某类型的全部 `markers`;③ 都不命中则为内置类型 `go`。
 
-另外,项目不一定有 `go.mod`:目录下有 `go.mod` **或** `.gostudio/.gostudio-project.json` 之一,就算 GoStudio 项目。
+另外,项目不一定有 `go.mod`:目录下有 `go.mod` **或** `.gostudio/.gostudio-project.json` 之一,就算 GoStudio 项目。内置的「构建 / 测试 / tidy」菜单项按**当前项目根有没有 `go.mod`** 出现(有就出现,不管项目类型 id 是什么;比如「App 界面」项目类型是 `app-ui-project`,但有 `go.mod`,三条照样出现),构建 / 测试 / tidy 进行中时这三条都不出现。
 
 ## languages(语言)
 
@@ -199,7 +199,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `command` | 字符串数组 | 是 | 启动命令(argv 数组),在容器内执行,走标准输入输出 |
-| `extensions` | 字符串数组 | 否 | 这个语言服务接管的扩展名;省略取外层 `extensions` |
+| `extensions` | 字符串数组 | 否 | 这个语言服务接管的扩展名;省略取外层 `extensions`。写了多个扩展名时,每个扩展名各自一条语言服务连接(互不共享,一个扩展名下的文件出问题不会影响另一个) |
 | `initializationOptions` | — | 否 | 传给语言服务的初始化参数(JSON 值) |
 | `requiresToolchain` | 字符串 | 否 | 依赖的工具链 id;未安装时该语言服务不启动 |
 
@@ -293,4 +293,6 @@
 7. 枚举取值必须合法:视图 `container`、菜单 `location`、设置 `type` / `scope`、工具链 `category`;`actions` 里五个动作之外的键。
 8. 工具链:写了 `detect` 就必须 `file`、`command` 恰好给一个;`delete` 配方(安装或卸载)必须有 `target`;`apk` 配方的 `packages` 必须是合法包名;`env` 的值必须是字符串。
 
-其中必填字段、引用关系、`id` 格式与查重、`timeoutMs` / `api` / `pattern`、枚举取值、`detect` 二选一与 apk 包名(上面除 `code.jar` 与模板存在性外的全部)在构建阶段(`./gradlew buildPlugin`)就会先校验一遍,不用等到装进 App 才发现;`code.jar` 存在性、`id` 与目录名一致、模板存在性在安装时校验。
+构建阶段(`./gradlew buildPlugin`)会先校验上面 1–8 条里的大部分内容:必填字段与类型、`id` 格式且不叫 `builtin`、同一类贡献查重、引用关系、`version` 是 `x.y.z`、`timeoutMs` / `api` / `pattern`、枚举取值(包括 `container` / `location` / 字段 `type` 这类字段显式写成空字符串 `""` 的情况)、`detect` 二选一、配方 `type` 与各配方的必填项(`script.command`、`apk.packages`、`delete.target`)、`env` 的值类型、`lsp.command`。
+
+只有这几项留到装进 App 时才判断:① `code.jar` 存在且至少含一个 `classes*.dex`;② `id` 与包内顶层目录名一致;③ `projectKinds[].template` 指向的模板真实存在(模板可能由别的插件提供);④ `api` 是否超过当前宿主等级(取决于用户装的 App 版本)。

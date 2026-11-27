@@ -8,7 +8,7 @@
 
 产物在 `dist/<插件id>-<版本>.zip`。构建过程自动做五项校验,不通过会失败并给出中文提示:
 
-1. `plugin/manifest.json` 合法:必填字段齐全;`id` 点分小写、不能叫 `builtin`;同一类贡献里 `id` 不得重复;`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;`container`、`scope`、`type`、`category`、`location` 这些枚举取值合法;`tools` 的 `timeoutMs`、代码插件的 `api` 必须大于 0;表单字段的 `pattern` 必须是合法正则;工具链写了 `detect` 就必须 `file`、`command` 二选一,`apk` 配方的包名必须合法。这些规则与 App 安装时的校验一致,这里先拦一遍。
+1. `plugin/manifest.json` 合法:必填字段齐全;`id` 点分小写、不能叫 `builtin`;`version` 是 `x.y.z`;同一类贡献里 `id` 不得重复;`menus` / `projectKinds[].actions` / `settingsPages` 的引用能在本插件 `commands` / `views` 里找到;`container`、`scope`、`type`、`category`、`location` 这些枚举取值合法(显式写成空字符串也会被拦);`tools` 的 `timeoutMs`、代码插件的 `api` 必须大于 0;表单字段的 `pattern` 必须是合法正则;工具链写了 `detect` 就必须 `file`、`command` 二选一,`env` 的值必须是字符串,安装 / 卸载配方必须有合法的 `type`,`script.command`、`apk.packages`、`delete.target` 不能缺;语言声明了 `lsp` 就必须有非空的 `lsp.command`。这些规则与 App 安装时的一致;只有 `code.jar` 存在性、`id` 与目录名一致、`projectKinds[].template` 指向的模板存在、`api` 不超过宿主等级这四项要到装包时才判断。
 2. 入口类在 dex 里,且它自己(或它的父类链上)实现了 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。
 3. 你自己的代码没有写进宿主保留包名(kotlin、kotlinx.coroutines、androidx.compose、androidx.appcompat / core / activity / lifecycle / drawerlayout、com.google.android.material、com.android.apksig、com.jmwl.gostudio.pluginapi)——写进去真机会与宿主里那份冲突。依赖里的类不检查:父优先的类加载用不到它们,宿主自带的依赖打包时本来也会被排除。
 4. `code.jar` 里没有引用图标库 `androidx.compose.material.icons`(不在保留清单里,正式版会崩)。要图标:用 `ui.icon("名字")`,或用 `ImageVector.Builder` 把图标写成代码。引用来自第三方依赖时,报错会列出是哪个库。
@@ -24,7 +24,9 @@
 - `com.android.tools.build:apksig`
 - 插件接口 `libs/plugin-api.jar`
 
-同一家还有宿主**没有**带的构件,比如 `kotlin-reflect`、`kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` / `material3-windowsizeclass`、`androidx.navigation`——这些照常写 `implementation`,会随插件一起打进 `code.jar`。
+同一家还有宿主**没有**带的构件,比如 `kotlin-reflect`、`kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` / `material3-windowsizeclass`——这些照常写 `implementation`,会随插件一起打进 `code.jar`。`androidx.navigation` 宿主也不保留,但它带资源文件、资源不随插件包分发,不建议用。
+
+图标库 `androidx.compose.material.icons` 不能靠 `implementation` 解决:插件代码不得引用它(打包校验会拒绝,见上面第 4 条)。
 
 其他第三方库正常写 `implementation`,会随插件一起打进 `code.jar`。注意:**依赖只支持 Maven 坐标**,`files(...)` / `project(...)` 形式的依赖不会随包(构建会警告);**只打包类**——资源文件、`META-INF/services`、原生库(.so)与依赖里的内嵌 jar 不会随包,构建日志会逐个依赖提示;不同依赖带同名类时构建直接失败;自己的代码不要写进上面这些库的包名里(构建会拦)。
 

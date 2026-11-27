@@ -48,7 +48,7 @@ scripts/                     发版检查脚本
 - 插件平台技术设计(清单格式、公开接口、运行时接口、生命周期、兼容性):`docs/superpowers/specs/2026-11-26-plugin-platform-design.md`
 - 界面与交互:`docs/superpowers/specs/2026-11-26-plugin-platform-ux.md`
 
-`modules/plugin-api` 是对外的插件接口:**只增不改**。改它之前先改设计文档;新增成员必须带默认实现;改完更新 `modules/plugin-api/api/plugin-api.dump`(由接口快照测试比对)。
+`modules/plugin-api` 是对外的插件接口:**只增不改**。改它之前先改设计文档;新增成员必须带默认实现;改完更新 `modules/plugin-api/api/plugin-api.dump`(由接口快照测试比对,快照包含参数与返回值的可空性、参数默认值)。
 
 ## 命名
 

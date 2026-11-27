@@ -190,8 +190,8 @@
 | container | 摆放方式 | 数量限制 |
 |---|---|---|
 | `sheet` | 底部弹层 | 不限 |
-| `page` | 主界面内的整页(从右侧推入,带返回) | 不限 |
-| `screen` | 全屏独立界面(独占一个窗口,`UiScope.activity` 非空) | 不限 |
+| `page` | 主界面内的整页(从右侧推入,带返回;切换深色模式 / 旋转屏幕时保留,不关闭) | 不限 |
+| `screen` | 全屏独立界面(独占一个窗口,`UiScope.activity` 非空;顶栏按清单 `title` 是否为空决定) | 不限 |
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个 |
 | `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个 |
 
@@ -210,13 +210,13 @@
 - `config`(可选):创建项目时写进项目配置的键值。键是点路径(如 `app.app_name`),值支持占位符;**任意点路径都会写进项目配置**(`app.*` 对应配置里的 `app` 段,其他前缀写到独立的段;`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`),之后保存 IDE 配置不会丢掉插件写进去的键。
 - `app` 段这类插件专属配置没有编辑界面;需要让用户改的,做成 `scope = project` 的设置项。
 
-**afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链;每条命令最多 10 分钟,超时按失败处理。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标;失败时删除半成品目录、不写项目配置、不进入项目,并提示原因。
+**afterCreate**:项目创建后在项目根目录依次执行的 guest(容器内)shell 命令,环境包含已安装的全部工具链;每条命令最多 10 分钟,超时按失败处理。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标。失败分两种:**模板文件生成失败** → 删除半成品目录、不写项目配置、不进入项目,提示失败原因;**afterCreate 命令失败或超时** → 项目保留、项目配置照常写入、照常进入项目,只提示「初始化命令执行失败: <那条命令>」。
 
 **projectKinds**:项目的类型判定顺序——① 项目配置里的 `template` 等于某个类型的 `template`;② 项目根同时存在某类型的全部 `markers`;③ 都不命中则为内置类型 `go`。`actions` 的键只能是 `run` / `build` / `preview` / `pack` / `design`,值是本插件 `commands` 里的 `id`;未声明的动作不出现。
 
 项目不一定有 `go.mod`:目录下有 `go.mod` 或有 `.gostudio/.gostudio-project.json` 之一即为 GoStudio 项目(纯前端等项目类型没有 `go.mod`)。导入与克隆流程仍要求有 `go.mod`。
 
-**languages**:`grammar` / `configuration` 是插件目录下的相对路径。`lsp.command` 是 argv 数组,在容器内执行、走标准输入输出;环境包含全部已安装工具链。`extensions` 是这个语言服务要接管的扩展名(默认取外层的 `extensions`)。`requiresToolchain` 声明依赖的工具链,未安装时该语言服务不启动。
+**languages**:`grammar` / `configuration` 是插件目录下的相对路径。`lsp.command` 是 argv 数组,在容器内执行、走标准输入输出;环境包含全部已安装工具链。`extensions` 是这个语言服务要接管的扩展名(默认取外层的 `extensions`);**写了多个扩展名时每个扩展名各自一条语言服务连接,不共享**。`requiresToolchain` 声明依赖的工具链,未安装时该语言服务不启动。
 
 **toolchains**:
 - `category`:`core`(核心组件)| `languageServer`(语言服务器)| `development`(开发工具),决定它在工具页的哪个分组。
@@ -458,13 +458,13 @@ interface FloatingHandle {
 | `toolchains` | `states` 是全部已登记工具链的状态(`installedVersion` 是实际探测到的版本;已安装但探测不到版本时是空字符串)。`ensureInstalled`:未安装则显示宿主的安装进度界面并等待完成;返回是否已安装。安装过程在后台线程执行;弹窗只是观察进度(可以收起,收起后安装继续),弹窗所在的界面被销毁时安装照常完成并返回真实结果。 |
 | `ui.toast/confirm/prompt/choose/withProgress` | 宿主代为显示的提示、确认框、输入框、选择列表(底部弹层)、带进度的等待。插件自己的界面里不应自造居中弹窗。`withProgress` 传入的代码块在调用它的插件协程里执行(不在主线程),弹窗只是观察进度;弹窗所在的界面被销毁(例如切换深色模式)时代码块照常跑完并返回结果。`confirm` / `prompt` / `choose` 在界面被销毁时按「无法显示」返回 false / null。等待期间代码块里可以再调用别的界面服务。 |
 | `ui.icon` | 按名字取宿主图标集里的图标(`ImageVector`);名字不在图标集里返回 null。 |
-| `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。用哪个容器由调用的方法决定(清单里的 `container` 只决定视图作为扩展区域出现在哪);弹层和悬浮窗由宿主限制最大高度,内容超出时由插件自己加滚动(`LazyColumn` 或 `verticalScroll`);`UiScope.setTitle` / `close` 可以从任意线程调用。 |
+| `ui.openSheet/openPage/openScreen` | 打开本插件登记的视图;`openScreen` 时 `UiScope.activity` 非空。返回值 = 视图 `close(result)` 传入的值。用哪个容器由调用的方法决定(清单里的 `container` 只决定视图作为扩展区域出现在哪);弹层和悬浮窗由宿主限制最大高度,内容超出时由插件自己加滚动(`LazyColumn` 或 `verticalScroll`);`UiScope.setTitle` / `close` 可以从任意线程调用,`setTitle` 只改全屏顶栏标题文字,不会让打开时因空标题而隐藏的顶栏重新出现。`page` 视图在界面重建(切换深色模式、旋转屏幕)后保留。 |
 | `ui.openWeb` | 用宿主内置的网页预览界面打开网址(主要用于本地开发服务器)。 |
 | `ui.openFile` | 在编辑器里打开文件;`symbol` 非空时跳到该名字的函数/声明处。 |
 | `ui.showFloating` | 把本插件登记的视图显示成系统悬浮窗;没有悬浮窗权限时由宿主引导授权,拿不到权限则返回已关闭的句柄。 |
 | `ui.saveToDownloads / installApk / share` | 导出到「下载」、安装 APK、系统分享。`installApk` 与 `share` 会先把文件复制到宿主可对外共享的目录再交给系统,原文件不动。 |
 | `storage` | 插件私有键值存储,内存缓存、原子落盘到 `plugin-data/<id>/storage.json`。 |
-| `settings` | 声明式设置的取值(未设置时返回清单里的 `default`);读写带内存缓存;`changes` 在取值变化时发射,通知对所有拿到 `Settings` 的地方都生效(含经 `forProject` 得到的视图);`scope = project` 的键必须经 `forProject` 读写。 |
+| `settings` | 声明式设置的取值(未设置时返回清单里的 `default`);读写带内存缓存;`changes` 在取值变化时发射,通知对所有拿到 `Settings` 的地方都生效(含经 `forProject` 得到的视图);`scope = project` 的键必须经 `forProject` 读写。插件卸载时它的设置内存缓存一并丢弃,重新安装同一个插件后读到的是清单默认值(旧设置随数据目录一起删除)。 |
 | `output.channel` | 命名输出通道。每个通道在编辑器输出区按「插件名 / 通道名」区分显示,并进入该插件的日志页。用 `error` 写入的行带错误标记(显示为错误色)。 |
 | `logger` | 写入宿主日志文件与该插件的日志页,标签 `plugin/<id>`。 |
 | `clipboard` | 剪贴板读写。 |
@@ -713,21 +713,21 @@ class builtin_contribution_builder {
 - 运行按钮:项目类型声明了 `run` 就执行它;否则(内置类型 `go`)保持现有行为。类型既不是 `go`、又没有声明 `run` 时,不显示运行按钮和构建按钮。
 - 运行按钮旁的动作列表:该类型的 `build` / `preview` / `pack` / `design` + `project.actions` 菜单贡献;一个都没有时不显示入口。
 - 有任务在跑时运行按钮变成停止;点击停止 = 对当前项目的全部活动任务执行「先停、10 秒后强制结束」。内置类型 `go` 现有的构建/停止行为不变。
-- 内置的「构建 / 测试 / tidy」命令只在项目类型为 `go` 时出现在「更多」菜单里;构建进行中不出现(避免重复触发),构建结束立即恢复。运行按钮旁的动作列表对同一命令去重,重复的只出现一次。
+- 内置的「构建 / 测试 / tidy」命令只在**当前项目根目录有 `go.mod`** 时出现在「更多」菜单里(按文件判断,不看项目类型 id——「App 界面」项目的类型不是 `go`,但它有 `go.mod`,所以照样出现);构建 / 测试 / tidy 任一进行中,这三条都不出现(避免重复触发),结束后立即恢复。运行按钮旁的动作列表对同一命令去重,重复的只出现一次。
 
 ### 7.2 语言
 
 - 文件 → 语言:先按 `fileNames` 精确匹配,再按 `extensions`(小写)匹配;都不命中按纯文本处理(不再默认当成 Go)。
 - 语法文件:宿主向 TextMate 注册表登记一个「插件目录文件解析器」,并在语言登记时加载 `grammar`。
 - 注释符:切换注释、注释快捷键按语言的 `line_comment` / `block_comment`。
-- 语言服务:宿主提供通用的「按 `lsp_spec` 启动语言服务」装配(标准输入输出、容器内执行),替换现在写死的 gopls 装配。现有「补全 / 悬浮 / 格式化」等编辑器设置对所有语言服务一律生效。
+- 语言服务:宿主提供通用的「按 `lsp_spec` 启动语言服务」装配(标准输入输出、容器内执行),替换现在写死的 gopls 装配。现有「补全 / 悬浮 / 格式化」等编辑器设置对所有语言服务一律生效。同一门语言声明多个扩展名时,每个扩展名各自一条连接(`lsp_spec.extensions` 里一个扩展名一个定义,不共享)。
 - 错误面板:内置类型 Go 的诊断面板保持现状;其他语言的诊断由编辑器内的语言服务标注展示。
 
 ### 7.3 工具链
 
 - 环境:`PATH = 全部已安装工具链的 path 之和 + 现有 PATH`,`env` 同理合并;构建环境、插件进程、终端、语言服务共用这一套。
 - 「已安装」的判定由宿主执行:工具链带 `detect_recipe` 时按配方求解(`guest_file`:容器内该文件存在即已安装,版本取 `version`;`guest_command`:在容器内执行,第一个捕获组作为版本),否则调用 `detect()`。运行时模块只负责把清单里的 `detect` 解析成 `detect_recipe`,自己不碰容器。
-- 工具页卡片全部来自注册表(内置的 Go、gopls、git、gcc 以 `builtin` 身份登记),分组取 `category`。
+- 工具页卡片全部来自注册表(内置的 Go、gopls、git、gcc 以 `builtin` 身份登记),分组取 `category`。冷启动、状态还没刷新完成时,卡片不显示「未安装」和「安装」按钮(避免把「还没查完」误显示成「未安装」),刷新完成后按真实状态显示。
 - 安装与卸载同一时间只执行一个(内置工具链的安装函数里不要再调用安装器,否则会互相等待)。下载的归档放在 `gostudio/cache/toolchain/`,已存在且校验和相符就复用。删除目标目录时不跟随软链接。
 - 删除护栏:`target` 规范化后不得是 gostudio 目录、home 目录、根文件系统目录这三个根本身或它们的上级目录,也不得是 gostudio 目录下的 `projects`、`plugins`、`plugin-data`、`alpine-rootfs` 这几个目录本身。
 - 正常执行完毕的命令不做残留清理(不扫描进程列表);只有取消、超时和显式停止时才走会话停止流程。
@@ -750,7 +750,8 @@ class builtin_contribution_builder {
 - 插件界面一律用标准的 `MaterialTheme.colorScheme` 取颜色,不依赖宿主的私有色板(强调色与宿主一致)。
 - 宿主的每种容器(底部弹层、整页、全屏界面、悬浮窗)都把插件内容包在宿主的根主题里,保证 `MaterialTheme.colorScheme` 反映用户当前的明暗与强调色。
 - 全屏容器 `plugin_screen_activity`:继承 `AppCompatActivity`,清单属性与被替换的两个界面一致——`android:exported="false"`、`android:windowSoftInputMode="adjustResize"`、`android:theme="@style/Theme.GoStudio.MaterialSharedAxis"`、`android:configChanges="orientation|screenSize|keyboardHidden"`。这样插件里的原生控件(Material 按钮等)能正常渲染。
-- 全屏容器顶栏的返回箭头先交给视图里的返回处理(插件可用 `androidx.activity.compose.BackHandler` 登记),没有登记才走默认的关闭。视图标题为空字符串时不显示顶栏(全屏沉浸),返回完全靠系统返回手势 / 按键与视图里的返回处理;标题非空时显示带标题与返回箭头的顶栏。
+- 全屏容器顶栏的返回箭头先交给视图里的返回处理(插件可用 `androidx.activity.compose.BackHandler` 登记),没有登记才走默认的关闭。顶栏显不显示由打开时读到的清单 `views[].title` 决定:标题为空字符串时不显示顶栏(全屏沉浸),返回完全靠系统返回手势 / 按键与视图里的返回处理;标题非空时显示带标题与返回箭头的顶栏。视图运行中调 `UiScope.setTitle` 只改标题文字,不会让打开时已隐藏的顶栏重新出现。
+- `page` 容器是主界面内的整页:切换深色模式、旋转屏幕(界面重建)时页面保留并恢复原样,不会被关闭。
 
 ## 8. App 侧目录与模块
 
@@ -818,11 +819,11 @@ com.android.apksig.**(已有规则)
 
 ### 9.3 发版检查
 
-`scripts/check_plugin_abi.sh <mapping.txt>`:对保留清单里的每个包,要求映射文件中「原名 → 新名」完全相同;出现任何改名或删除即失败。发版工作流在 `assembleRelease` 之后执行它。
+`scripts/check_plugin_abi.sh <mapping.txt> [<apk>...]`:对保留清单里的每个包,要求映射文件中「原名 → 新名」完全相同;保留类块下的成员行(方法 / 字段)同样不得改名——带行号的方法行按 caller range 分组(R8 里同一组内最后一行是外层帧),只要求外层帧保持原名,前面的内联帧与 R8 合成成员不管。出现任何改名或删除即失败。给了 APK 参数时还会解出全部 `classes*.dex`,确认插件依赖的关键类真实存在。发版工作流在 `assembleRelease` 之后执行它(并设为严格模式:找不到 `dexdump` 也算失败)。
 
 ### 9.4 接口快照测试
 
-`modules/plugin-api` 里有一个单元测试,用反射导出全部公开类与成员的签名文本,与 `modules/plugin-api/api/plugin-api.dump` 逐行比对:任何改动或删除即失败;只允许新增后更新快照。
+`modules/plugin-api` 里有一个单元测试,用反射导出全部公开类与成员的签名文本(**包括参数与返回值的可空性、参数默认值**),与 `modules/plugin-api/api/plugin-api.dump` 逐行比对:任何改动或删除即失败;只允许新增后更新快照。
 
 ## 10. 市场、安装与升级
 
@@ -859,9 +860,9 @@ com.android.apksig.**(已有规则)
 | 清单部分 | 内容 |
 |---|---|
 | `projectTemplates` | `app-ui`:字段 `appName`(应用名称)、`packageName`(包名);模板文件在 `plugin-assets/template/`,含入口 Go 文件、`layout.xml`、`floats/note.xml`、`go.mod`、`gostudio/` SDK 目录与 `sdk_version.txt` |
-| `projectKinds` | `app-ui-project`(模板 id 仍是 `app-ui`;打包校验不允许项目类型与模板同 id,所以两者不同名):`run` / `build` / `pack` / `design` 四个动作 |
+| `projectKinds` | `app-ui-project`(模板 id 仍是 `app-ui`;宿主只查同一类贡献内部的 id 重复,项目类型与模板本来可以同名,这里不同名只是为了看清单时一眼分清):`run` / `build` / `pack` / `design` 四个动作 |
 | `menus` | `editor.toolbar`「可视化编辑」(当前文件扩展名 `.xml` 且项目类型 `app-ui-project`);`editor.more`「打包 APK」「生成控件声明」(项目类型 `app-ui-project`) |
-| `views` | `designer`(screen,可视化设计器)、`runtime`(screen,运行界面) |
+| `views` | `designer`(screen,可视化设计器)、`runtime`(screen,运行界面;清单 `title` 是空字符串,所以宿主内运行时不显示顶栏,全屏沉浸) |
 | `activationEvents` | `project.opened`(SDK 自动升级) |
 | `toolchains` | so 构建所需:`zig` 与 `ndk-sysroot`(后者用 `asset` 方式安装) |
 | `permissions` | `processes`、`files`、`ui`、`floatingWindow`、`installApk` |
@@ -885,6 +886,8 @@ com.android.apksig.**(已有规则)
 ### 12.4 行为要求
 
 与迁移前一致:新建 App 界面项目生成的文件内容等价;在宿主内运行;可视化编辑并可跳到事件函数;打包 APK(签名、安装或导出);SDK 自动升级;悬浮窗。
+
+宿主内运行与打包成 APK 后的行为一致:例如运行界面里选图,用户点「取消」也会通知 Go 侧一次(内容是空字符串),不是静默不回调;选图成功则回传项目内拷好的文件路径。
 
 迁移时必须改掉的宿主依赖(现状都写在 App 模块里):
 
@@ -914,7 +917,7 @@ com.android.apksig.**(已有规则)
 ## 14. 测试与验收
 
 自动化(必须全绿):
-1. plugin-api:接口快照测试。
+1. plugin-api:接口快照测试(签名文本含参数与返回值的可空性、参数默认值)。
 2. plugin-runtime:清单解析与校验、注册表排序与 `when` 过滤、懒激活与失败处理、停用撤下贡献、崩溃归属(含 cause 链与 lambda 帧)、状态流转——用测试用的类加载器加载一个编译好的测试插件。
 3. 宿主服务:存储并发与原子写、项目文件逃逸防护、进程会话的独立停止、工具链环境合并、项目类型判定、模板占位符替换。
 4. 构建:debug 与 release 都能出包;`check_plugin_abi.sh` 通过;内置插件 zip 在 release 包的 `assets/plugins-code/` 里。

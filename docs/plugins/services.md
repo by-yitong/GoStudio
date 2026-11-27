@@ -79,7 +79,7 @@ context.views.register(id: String, content: @Composable (UiScope) -> Unit)
 | `project` | 当前项目(可能为 null) |
 | `input` | 打开视图时传入的参数(`ui.openPage(viewId, input)` 的 `input`) |
 | `activity` | 当前 Activity;全屏容器(`screen`)里非空,其他容器可能是 null |
-| `setTitle(title)` | 改标题(任意线程可调) |
+| `setTitle(title)` | 改顶栏标题(任意线程可调)。只改文字:打开全屏时清单 `title` 为空字符串的视图本来就没有顶栏,调它也不会让顶栏出现 |
 | `close(result)` | 关闭并把 `result` 作为 `openSheet` / `openPage` / `openScreen` 的返回值(任意线程可调) |
 
 ## tools:登记工具实现
@@ -302,6 +302,8 @@ val projectSettings = context.settings.forProject(project)   // project 作用�
 ```
 
 读写带内存缓存,重复读不会反复落盘;`changes` 的通知对**所有**拿到 `Settings` 的地方都生效——详情页、编辑器设置、以及你经 `forProject(project)` 拿到的视图,谁改了都能收到。
+
+卸载插件时,它在内存里的设置缓存会一并失效;重新安装同一个插件后读到的是清单里的默认值(旧设置随插件数据目录一起删掉了)。
 
 设置项在清单 `configuration` 里声明,宿主负责界面与保存(见 [manifest.md](manifest.md))。**可以从任意线程调用。**
 

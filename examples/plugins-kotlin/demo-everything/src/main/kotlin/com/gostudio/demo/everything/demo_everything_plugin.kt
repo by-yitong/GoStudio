@@ -83,7 +83,7 @@ class DemoEverythingPlugin : GostudioPlugin {
                 )
                 context.scope.launch {
                     for (line in process.stdout) task.log(line)
-                    task.finish(stopped || process.exitCode.value == 0)
+                    task.finish(stopped || process.awaitExit() == 0)
                 }
                 context.scope.launch {
                     for (line in process.stderr) task.error(line)
