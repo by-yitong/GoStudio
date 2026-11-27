@@ -184,19 +184,19 @@ class extension_registry {
     val settings_pages: StateFlow<List<settings_page_def>> get() = _settings_pages
 
     fun menu(location: String, context: menu_context): List<command_def> {
-        synchronized(lock) {
-            val result = mutableListOf<command_def>()
+        val candidates = synchronized(lock) {
+            val matched = mutableListOf<Pair<command_def, () -> Boolean>>()
             for (bucket in sorted_buckets()) {
-            for (menu in bucket.menus) {
-                if (menu.location != location) continue
-                if (!menu.visible()) continue
-                if (!menu_matches(menu, context)) continue
-                val command = bucket.commands.firstOrNull { it.id == menu.command } ?: continue
-                result += command
+                for (menu in bucket.menus) {
+                    if (menu.location != location) continue
+                    if (!menu_matches(menu, context)) continue
+                    val command = bucket.commands.firstOrNull { it.id == menu.command } ?: continue
+                    matched += command to menu.visible
+                }
             }
-            }
-            return result
+            matched
         }
+        return candidates.filter { it.second() }.map { it.first }
     }
 
     fun add_builtin(owner: String, build: builtin_contribution_builder.() -> Unit) {

@@ -11,6 +11,7 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -78,6 +79,7 @@ private class plugin_entry(
     var dispatcher: ExecutorCoroutineDispatcher? = null
     var plugin_thread: Thread? = null
     var on_load_started = false
+    var last_teardown: Job? = null
     val command_impls = HashMap<String, suspend (CommandArgs) -> Unit>()
     val view_impls = HashMap<String, @Composable (UiScope) -> Unit>()
     val tool_impls = HashMap<String, suspend (String, Map<String, String>) -> String>()
@@ -97,7 +99,7 @@ class plugin_runtime(
     internal var on_load_timeout_millis: Long = ON_LOAD_TIMEOUT_MILLIS
     internal var dispatch_timeout_millis: Long = EVENT_TIMEOUT_MILLIS
     internal var unload_timeout_millis: Long = UNLOAD_TIMEOUT_MILLIS
-    internal var sync_pause_hook: (() -> Unit)? = null
+    internal var invoke_pause_hook: (() -> Unit)? = null
 
     private val lock = Any()
     private val sync_lock = Any()
@@ -149,7 +151,6 @@ class plugin_runtime(
         for ((source, reason) in parse_failures) {
             sync_invalid(source, placeholder_manifest(source), reason)
         }
-        sync_pause_hook?.invoke()
         for ((source, manifest) in parsed.values) {
             if (manifest.api != null && manifest.api > PluginApi.LEVEL) {
                 sync_incompatible(source, manifest, synchronized(lock) { entries[source.id] })
@@ -175,6 +176,10 @@ class plugin_runtime(
             ?: throw IllegalArgumentException("插件 $plugin_id 没有登记")
         entry.activation_lock.withLock {
             synchronized(lock) { entry.loaded }?.let { return it }
+            val pending_teardown = synchronized(lock) { entry.last_teardown }
+            if (pending_teardown != null) {
+                withTimeoutOrNull(unload_timeout_millis) { pending_teardown.join() }
+            }
             when (val status = synchronized(lock) { entry.status }) {
                 plugin_status.DISABLED -> throw IllegalStateException("插件 ${entry.name} 已停用")
                 plugin_status.BROKEN -> throw IllegalStateException("插件 ${entry.name} 已停用(${entry.error})")
@@ -237,6 +242,7 @@ class plugin_runtime(
             return Result.failure(IllegalStateException("插件 ${entry.name} 不可用"))
         }
         val (handler, plugin_scope_snapshot, declared) = handler_snapshot
+        invoke_pause_hook?.invoke()
         if (handler == null) {
             if (declared) {
                 mark_broken(entry, "命令「$id」在清单里声明了但没有实现", run_on_unload = true)
@@ -373,7 +379,7 @@ class plugin_runtime(
             refresh_states_locked()
         }
         registry.remove(entry.id)
-        takedown_captured(entry.id, entry.name, captured)
+        entry.last_teardown = takedown_captured(entry.id, entry.name, captured)
     }
 
     fun on_uncaught(error: Throwable): String? {
@@ -496,7 +502,8 @@ class plugin_runtime(
         val captured = capture_and_clear(entry)
         apply_new_manifest(source, manifest, entry)
         registry.publish(registry_publication_of(source, manifest))
-        val teardown = unload_in_background(entry.id, entry.name, captured)
+        val teardown = unload_in_background(entry, captured)
+        entry.last_teardown = teardown
         if (manifest.load_at_startup) launch_activation(source.id, teardown)
     }
 
@@ -526,7 +533,7 @@ class plugin_runtime(
             refresh_states_locked()
         }
         registry.remove(source.id)
-        unload_in_background(entry.id, entry.name, captured)
+        entry.last_teardown = unload_in_background(entry, captured)
     }
 
     private fun sync_invalid(source: plugin_source, manifest: plugin_manifest_v2, reason: String) {
@@ -568,14 +575,14 @@ class plugin_runtime(
     }
 
     private fun unload_in_background(entry: plugin_entry) {
-        unload_in_background(entry.id, entry.name, capture_and_clear(entry))
+        entry.last_teardown = unload_in_background(entry, capture_and_clear(entry))
     }
 
-    private fun unload_in_background(plugin_id: String, plugin_name: String, captured: captured_plugin): Job? {
+    private fun unload_in_background(entry: plugin_entry, captured: captured_plugin): Job? {
         if (captured.instance == null && captured.dispatcher == null) return null
         return scope.launch {
             try {
-                takedown_captured(plugin_id, plugin_name, captured)
+                takedown_captured(entry.id, entry.name, captured)
             } catch (cancellation: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancellation
             } catch (error: Throwable) {
@@ -591,7 +598,6 @@ class plugin_runtime(
             } catch (cancellation: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancellation
             } catch (error: Throwable) {
-                println("DEBUG-launch-activation: $plugin_id -> ${error::class.java.simpleName}: ${error.message}")
             }
         }
     }
@@ -675,34 +681,40 @@ class plugin_runtime(
         return result
     }
 
-    private suspend fun takedown_captured(plugin_id: String, plugin_name: String, captured: captured_plugin) {
-        val unload_job = captured.instance?.let { instance ->
-            scope.launch {
-                try {
-                    withContext(captured.dispatcher ?: EmptyCoroutineContext) {
-                        instance.onUnload()
-                    }
-                } catch (cancellation: CancellationException) {
-                    if (!currentCoroutineContext().isActive) throw cancellation
-                } catch (error: Throwable) {
+    private suspend fun takedown_captured(plugin_id: String, plugin_name: String, captured: captured_plugin): Job? {
+        val dispatcher = captured.dispatcher
+        val instance = captured.instance ?: run {
+            dispatcher?.close()
+            return null
+        }
+        val abandoned = AtomicBoolean(false)
+        val unload_job = scope.launch {
+            try {
+                withContext(dispatcher ?: EmptyCoroutineContext) {
+                    instance.onUnload()
+                }
+            } catch (cancellation: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw cancellation
+            } catch (error: Throwable) {
+                if (!abandoned.get()) {
                     sink.on_user_error(plugin_id, plugin_name, "onUnload 出错:${error_message(error)}")
                 }
+            } finally {
+                dispatcher?.close()
             }
         }
         try {
-            if (unload_job != null) {
-                val finished = withTimeoutOrNull(unload_timeout_millis) { unload_job.join(); true }
-                if (finished != true) {
-                    unload_job.cancel()
-                    captured.plugin_thread?.interrupt()
-                    sink.on_user_error(plugin_id, plugin_name, "onUnload 超过 ${unload_timeout_millis} 毫秒未完成,已放弃等待")
-                }
+            val finished = withTimeoutOrNull(unload_timeout_millis) { unload_job.join(); true }
+            if (finished != true) {
+                abandoned.set(true)
+                unload_job.cancel()
+                captured.plugin_thread?.interrupt()
+                sink.on_user_error(plugin_id, plugin_name, "onUnload 超过 ${unload_timeout_millis} 毫秒未完成,已放弃等待")
             }
         } catch (cancellation: CancellationException) {
             if (!currentCoroutineContext().isActive) throw cancellation
-        } finally {
-            captured.dispatcher?.close()
         }
+        return unload_job
     }
 
     private suspend fun discard_loaded(entry: plugin_entry) {
@@ -723,7 +735,7 @@ class plugin_runtime(
             captured to started
         }
         if (captured.first.instance != null && captured.second) {
-            takedown_captured(entry.id, entry.name, captured.first)
+            entry.last_teardown = takedown_captured(entry.id, entry.name, captured.first)
         } else {
             captured.first.dispatcher?.close()
         }
@@ -747,7 +759,7 @@ class plugin_runtime(
         registry.remove(entry.id)
         sink.on_broken(entry.id, entry.name, reason)
         if (run_on_unload && captured.instance != null) {
-            unload_in_background(entry.id, entry.name, captured)
+            entry.last_teardown = unload_in_background(entry, captured)
         } else {
             captured.dispatcher?.close()
         }
