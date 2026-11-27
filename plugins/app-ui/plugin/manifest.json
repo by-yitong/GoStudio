@@ -28,13 +28,13 @@
     { "id": "bindings", "title": "生成控件声明", "icon": "Code" }
   ],
   "menus": [
-    { "location": "editor.toolbar", "command": "design", "when": { "projectKind": "app-ui", "fileExtensions": [".xml"] } },
-    { "location": "editor.more", "command": "pack", "when": { "projectKind": "app-ui" } },
-    { "location": "editor.more", "command": "bindings", "when": { "projectKind": "app-ui" } }
+    { "location": "editor.toolbar", "command": "design", "when": { "projectKind": "app-ui-project", "fileExtensions": [".xml"] } },
+    { "location": "editor.more", "command": "pack", "when": { "projectKind": "app-ui-project" } },
+    { "location": "editor.more", "command": "bindings", "when": { "projectKind": "app-ui-project" } }
   ],
   "views": [
     { "id": "designer", "title": "可视化设计器", "icon": "Edit", "container": "screen" },
-    { "id": "runtime", "title": "运行界面", "icon": "PlayArrow", "container": "screen" }
+    { "id": "runtime", "title": "", "icon": "PlayArrow", "container": "screen" }
   ],
   "projectTemplates": [
     {
@@ -55,7 +55,7 @@
   ],
   "projectKinds": [
     {
-      "id": "app-ui",
+      "id": "app-ui-project",
       "title": "App 界面",
       "template": "app-ui",
       "icon": "Widgets",

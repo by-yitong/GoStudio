@@ -204,7 +204,12 @@ internal class app_ui_commands(private val services: PluginContext) {
             }
         }
         val entry_path = inserted ?: entry_file_of(project.root, settings).absolutePath
-        services.ui.openFile(entry_path, symbol = component_id)
+        val symbol = if (inserted != null) {
+            event_handler_name(component_id, event_type)
+        } else {
+            component_id
+        }
+        services.ui.openFile(entry_path, symbol = symbol)
         services.ui.toast(if (inserted != null) "已生成并跳转事件" else "已跳转事件")
     }
 

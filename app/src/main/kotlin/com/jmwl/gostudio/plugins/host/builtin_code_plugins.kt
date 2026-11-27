@@ -94,7 +94,9 @@ object builtin_code_plugins {
             logger_manager.e(LOG_TAG, "内置代码插件 $id 安装失败: ${result.exceptionOrNull()?.message}")
             return
         }
-        plugin_manager.set_enabled(id, true)
+        if (plugin_manager.released_record_of(id) == null) {
+            plugin_manager.set_enabled(id, true)
+        }
         plugin_manager.set_released_record(id, manifest.version, host_version, digest)
         logger_manager.i(LOG_TAG, "内置代码插件已释放: $id v${manifest.version}")
     }

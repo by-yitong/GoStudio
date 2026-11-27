@@ -49,10 +49,18 @@ class app_ui_manifest_test {
     }
 
     @Test
+    fun `runtime view has empty title so the host hides the top bar`() {
+        val views = manifest().views.associateBy { it.id }
+        assertThat(views["runtime"]!!.title).isEmpty()
+        assertThat(views["designer"]!!.title).isNotEmpty()
+    }
+
+    @Test
     fun `project kind wires the four actions`() {
         val parsed = manifest()
         val kind = parsed.project_kinds.single()
-        assertThat(kind.id).isEqualTo("app-ui")
+        assertThat(kind.id).isEqualTo("app-ui-project")
+        assertThat(kind.template).isEqualTo("app-ui")
         assertThat(kind.actions).containsExactlyEntriesIn(
             mapOf("run" to "run", "build" to "build", "pack" to "pack", "design" to "design")
         )

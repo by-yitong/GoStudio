@@ -133,4 +133,33 @@ class app_widget_bindings_test {
         assertThat(error).isInstanceOf(IllegalArgumentException::class.java)
         assertThat(error).hasMessageThat().contains("tv")
     }
+
+    @Test
+    fun `event snippet uses a handler name locatable by symbol`() {
+        val template = component_event_templates("btn", "Button").first { it.id == "click" }
+
+        assertThat(event_handler_name("btn", "click")).isEqualTo("on_btn_click")
+        assertThat(template.code).contains("on_btn_click := func() {")
+        assertThat(template.code).contains("app.Button(\"btn\").OnClick(on_btn_click)")
+
+        val existing = "func main() {\n\tapp.Button(\"btn\")\n\tapp.Run()\n}"
+        val insertion = insert_event_snippet(existing, template.code)
+        val text = insertion.content
+        assertThat(find_component_event_line(text, "btn", "click")).isNotNull()
+        val definition = Regex("\\bon_btn_click\\s*:=\\s*func\\b").find(text)
+        assertThat(definition).isNotNull()
+        assertThat(text.indexOf("on_btn_click")).isEqualTo(definition!!.range.first)
+    }
+
+    @Test
+    fun `non widget events use plain OnClick registration`() {
+        val template = component_event_templates("tv_title", "TextView").first { it.id == "click" }
+        assertThat(template.code).contains("app.OnClick(\"tv_title\", on_tv_title_click)")
+    }
+
+    @Test
+    fun `handler name sanitizes component id`() {
+        assertThat(event_handler_name("1bad id", "click")).isEqualTo("on__1bad_id_click")
+        assertThat(event_handler_name("", "click")).isEqualTo("on_event_click")
+    }
 }

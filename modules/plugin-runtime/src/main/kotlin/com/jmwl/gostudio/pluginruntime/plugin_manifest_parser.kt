@@ -57,7 +57,7 @@ object plugin_manifest_parser {
 
     private fun parse_view(json: JSONObject): manifest_view = manifest_view(
         id = required_string(json, "id"),
-        title = required_string(json, "title"),
+        title = optional_string(json, "title") ?: "",
         icon = optional_string(json, "icon") ?: "",
         container = optional_string(json, "container") ?: "sheet",
     )

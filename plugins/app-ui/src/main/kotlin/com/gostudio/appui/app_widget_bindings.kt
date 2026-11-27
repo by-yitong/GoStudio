@@ -176,63 +176,104 @@ data class component_event_template(
     val code: String
 )
 
+internal fun event_handler_name(component_id: String, event_id: String): String {
+    val sanitized = component_id.replace(Regex("[^A-Za-z0-9_]"), "_")
+    val go_safe = when {
+        sanitized.isBlank() -> "event"
+        sanitized.first().isDigit() -> "_$sanitized"
+        else -> sanitized
+    }
+    return "on_${go_safe}_${event_id}"
+}
+
+private fun event_snippet(
+    component_id: String,
+    event_id: String,
+    handler_signature: String,
+    handler_body: String,
+    register_line: (handler: String) -> String
+): String {
+    val handler = event_handler_name(component_id, event_id)
+    return "$handler := func($handler_signature) {\n\t$handler_body\n}\n${register_line(handler)}"
+}
+
 fun component_event_templates(component_id: String, component_tag: String): List<component_event_template> {
     val result = mutableListOf(
         component_event_template(
             "click",
             "点击事件",
             if (component_tag == "Button") {
-                "app.Button(\"$component_id\").OnClick(func() {\n\tapp.Log(\"$component_id 被点击\")\n})"
+                event_snippet(component_id, "click", "", "app.Log(\"$component_id 被点击\")") { handler ->
+                    "app.Button(\"$component_id\").OnClick($handler)"
+                }
             } else {
-                "app.OnClick(\"$component_id\", func() {\n\tapp.Log(\"$component_id 被点击\")\n})"
+                event_snippet(component_id, "click", "", "app.Log(\"$component_id 被点击\")") { handler ->
+                    "app.OnClick(\"$component_id\", $handler)"
+                }
             }
         ),
         component_event_template(
             "long_click",
             "长按事件",
-            "app.OnLongClick(\"$component_id\", func() {\n\tapp.Log(\"$component_id 被长按\")\n})"
+            event_snippet(component_id, "long_click", "", "app.Log(\"$component_id 被长按\")") { handler ->
+                "app.OnLongClick(\"$component_id\", $handler)"
+            }
         )
     )
     if (component_tag in text_widgets) {
         result += component_event_template(
             "text_change", "文本变化",
-            "app.OnTextChanged(\"$component_id\", func(text string) {\n\tapp.Log(\"文本: \" + text)\n})"
+            event_snippet(component_id, "text_change", "text string", "app.Log(\"文本: \" + text)") { handler ->
+                "app.OnTextChanged(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag in checked_widgets) {
         result += component_event_template(
             "checked_change", "选中变化",
-            "app.OnCheckedChange(\"$component_id\", func(checked bool) {\n\tapp.Log(\"选中: \", checked)\n})"
+            event_snippet(component_id, "checked_change", "checked bool", "app.Log(\"选中: \", checked)") { handler ->
+                "app.OnCheckedChange(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag == "SeekBar" || component_tag == "ProgressBar") {
         result += component_event_template(
             "progress_change", "进度变化",
-            "app.OnProgressChange(\"$component_id\", func(progress int) {\n\tapp.Log(\"进度: \", progress)\n})"
+            event_snippet(component_id, "progress_change", "progress int", "app.Log(\"进度: \", progress)") { handler ->
+                "app.OnProgressChange(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag == "RatingBar") {
         result += component_event_template(
             "rating_change", "评分变化",
-            "app.OnRatingChange(\"$component_id\", func(rating float64) {\n\tapp.Log(\"评分: \", rating)\n})"
+            event_snippet(component_id, "rating_change", "rating float64", "app.Log(\"评分: \", rating)") { handler ->
+                "app.OnRatingChange(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag == "DatePicker") {
         result += component_event_template(
             "date_change", "日期变化",
-            "app.OnDateChange(\"$component_id\", func(date string) {\n\tapp.Log(\"日期: \", date)\n})"
+            event_snippet(component_id, "date_change", "date string", "app.Log(\"日期: \" + date)") { handler ->
+                "app.OnDateChange(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag == "TimePicker") {
         result += component_event_template(
             "time_change", "时间变化",
-            "app.OnTimeChange(\"$component_id\", func(time string) {\n\tapp.Log(\"时间: \" + time)\n})"
+            event_snippet(component_id, "time_change", "time string", "app.Log(\"时间: \" + time)") { handler ->
+                "app.OnTimeChange(\"$component_id\", $handler)"
+            }
         )
     }
     if (component_tag in adapter_widgets) {
         result += component_event_template(
             "item_click", "条目点击",
-            "app.OnItemClick(\"$component_id\", func(position int, text string) {\n\tapp.Log(\"条目: \" + text)\n})"
+            event_snippet(component_id, "item_click", "position int, text string", "app.Log(\"条目: \" + text)") { handler ->
+                "app.OnItemClick(\"$component_id\", $handler)"
+            }
         )
     }
     return result

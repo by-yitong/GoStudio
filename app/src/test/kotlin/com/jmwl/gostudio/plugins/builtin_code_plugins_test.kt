@@ -200,7 +200,7 @@ class builtin_code_plugins_test {
     }
 
     @Test
-    fun `用户手动停用后升级仍保证启用`() {
+    fun `用户手动停用后升级保持停用`() {
         release(builtin_id, "1.0.0")
         plugin_manager.set_enabled(builtin_id, false)
         assertThat(plugin_manager.all().single().enabled).isFalse()
@@ -208,7 +208,38 @@ class builtin_code_plugins_test {
 
         release(builtin_id, "2.0.0")
 
+        assertThat(plugin_manager.all().single().manifest.version).isEqualTo("2.0.0")
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+        assertThat(plugin_manager.released_record_of(builtin_id))
+            .isEqualTo(record_of(builtin_id, "2.0.0", 1_000_000))
+    }
+
+    @Test
+    fun `zip 摘要变化触发的重装也保持停用`() {
+        release(builtin_id, "1.0.0")
+        plugin_manager.set_enabled(builtin_id, false)
+
+        val changed = release_zip(builtin_id, "1.0.0", code_bytes = listOf(7, 7, 7))
+        builtin_code_plugins.release_from(
+            ContextWrapper(null),
+            listOf(builtin_id to { ByteArrayInputStream(changed) })
+        )
+
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+        assertThat(plugin_manager.released_record_of(builtin_id)?.digest)
+            .isEqualTo(builtin_code_plugins.zip_digest(changed))
+    }
+
+    @Test
+    fun `停用后重新启用仍然可用`() {
+        release(builtin_id, "1.0.0")
+        plugin_manager.set_enabled(builtin_id, false)
+        assertThat(plugin_manager.all().single().enabled).isFalse()
+
+        plugin_manager.set_enabled(builtin_id, true)
+
         assertThat(plugin_manager.all().single().enabled).isTrue()
+        assertThat(plugin_manager.source_of(builtin_id)).isEqualTo(plugin_install_source.BUILTIN)
     }
 
     @Test
