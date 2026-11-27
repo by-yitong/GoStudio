@@ -79,6 +79,14 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee build.log
 
+      # 插件 ABI 检查:保留包类在 mapping 里必须原名保留;APK dex 里必须有插件依赖的关键类
+      - name: 检查插件 ABI
+        if: env.TEST_APK_URL == ''
+        run: |
+          bash scripts/check_plugin_abi.sh \
+            app/build/outputs/mapping/release/mapping.txt \
+            app/build/outputs/apk/release/*.apk
+
       # ===== 整理产物与版本信息（两种模式都跑）=====
       # 放在构建之后：正式模式拷贝刚构建的 APK；测试模式下载现成 APK（无需 checkout）
       - name: 准备产物与版本信息

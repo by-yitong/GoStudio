@@ -30,3 +30,15 @@
 
 # Kotlin Cloneable 默认实现：sora 旧代码引用，运行时不存在（Kotlin 编译器内联），忽略
 -dontwarn kotlin.Cloneable$DefaultImpls
+
+# ===== 插件 ABI:以下包不得改名、裁剪、内联改签名(改这里必须同步 docs/plugins/compatibility.md)=====
+-keep class com.jmwl.gostudio.pluginapi.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keep class !androidx.compose.material.icons.**,androidx.compose.** { *; }
+-keep class com.google.android.material.** { *; }
+-keep class androidx.appcompat.** { *; }
+-keep class androidx.core.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.drawerlayout.** { *; }

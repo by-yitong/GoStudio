@@ -45,37 +45,43 @@ GoStudio/
 
 ### 插件系统
 
-GoStudio 支持数据包插件（不执行代码）。一个插件是一个含 `manifest.json` 的目录：
+GoStudio 的插件分两类：
 
-```text
-com.example.go-skills/
-├── manifest.json    # 必需
-└── skills/          # AI 技能（每个子目录一个 SKILL.md）
-    └── go-bench/SKILL.md
-```
+- **数据包插件**：不执行代码，只提供声明式内容（AI 技能、工具、项目模板等），一个插件是一个含 `manifest.json` 的目录：
 
-`manifest.json`：
+  ```text
+  com.example.go-skills/
+  ├── manifest.json    # 必需
+  └── skills/          # AI 技能（每个子目录一个 SKILL.md）
+      └── go-bench/SKILL.md
+  ```
 
-```json
-{
-  "id": "com.example.go-skills",
-  "name": "Go 进阶技能示例",
-  "version": "1.0.0",
-  "description": "描述",
-  "author": "作者",
-  "min_app_version": 104
-}
-```
+  `manifest.json`：
 
-- `id` 必须与目录名一致（点分命名，如 `com.example.xxx`）
-- `version` 为语义化版本（x.y.z）
-- 支持的能力目录：`skills/`（AI 技能）；`templates/`、`themes/` 预留
+  ```json
+  {
+    "id": "com.example.go-skills",
+    "name": "Go 进阶技能示例",
+    "version": "1.0.0",
+    "description": "描述",
+    "author": "作者",
+    "min_app_version": 104
+  }
+  ```
+
+  - `id` 必须与目录名一致（点分命名，如 `com.example.xxx`）
+  - `version` 为语义化版本（x.y.z）
+  - 支持的能力目录：`skills/`（AI 技能）；`templates/`、`themes/` 预留
+
+- **Kotlin 插件**：在 App 内运行 Kotlin/Java 代码，拥有 App 的全部权限，可以注册菜单命令、界面、项目模板、语言与工具链、设置项等（能力由 `modules/plugin-api` 的公开接口定义）。安装前请确认插件来源可信。
 
 安装方式二选一：
 - **插件市场**：「插件」页 →「浏览」→ 一键安装（索引来自官方仓库 [gostudio-plugins](https://github.com/by-yitong/gostudio-plugins)）
 - **本地 ZIP**：把目录打成 ZIP（`manifest.json` 可在 ZIP 根或唯一子目录内），在「插件」页点击「安装」导入
 
-插件默认启用，可随时禁用或卸载。本地开发示例见 `examples/plugins/`。
+插件默认启用，可随时禁用或卸载。
+
+插件开发文档（Kotlin 插件接口、清单格式、示例）见 [`docs/plugins/`](docs/plugins/)；数据包插件示例见 `examples/plugins/`，Kotlin 插件模板与官方示例见 `examples/plugins-kotlin/`。
 
 ```bash
 cd examples/plugins/com.example.go-skills
@@ -147,7 +153,7 @@ QQ Group: 1095682100 — join for discussion and feedback.
 - App runtime container & files Go API: bottom sheets, custom-layout dialogs, navigation drawers, app data directories, file picking and saving images to the gallery
 - go.mod-based modular project structure and dependency management
 - proot + Alpine rootfs based Go toolchain runtime (golang/gopls bundled)
-- Plugin system: install data-pack plugins from ZIP (manifest + capability dirs), currently AI skills
+- Plugin system with two kinds of plugins: data packs (ZIP with manifest + capability dirs, no code execution) and Kotlin plugins (run inside the app with full app permissions; dev docs in `docs/plugins/`)
 - gopls language server support for completion, signature help, symbol highlight, diagnostics, hover, go-to-definition, and formatting
 - Sora-based code editor with tabs, file tree, search, editor settings, and shortcut symbol bar
 - Git authentication for HTTPS tokens, HTTPS credentials, SSH keys, GitHub OAuth device flow, and terminal Git configuration
