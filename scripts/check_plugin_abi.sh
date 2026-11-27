@@ -7,8 +7,9 @@
 #      进保留包(会顶替插件要用的同名类);保留类块下的成员行(方法/字段)同样
 #      不得改名(防 keep 规则的 { *; } 被删掉后内联改签名)。带行号的方法行按
 #      caller range 分组(R8 里同一 caller range 的连续几行是一组,组内最后一行
-#      是外层帧),只要求组内最后一帧不改名,前面的内联帧不管;没有 caller range
-#      的成员行仍逐行检查。发现违例逐条打印并以 1 退出。
+#      是外层帧),目标名相同的相邻行也算同一组(同一方法的多段 caller range);
+#      只要求组内最后一帧不改名,前面的内联帧不管;后面紧跟「synthesized」元数据的
+#      合成成员跳过。没有 caller range 的成员行仍逐行检查。发现违例逐条打印并以 1 退出。
 #   2) 给了 APK 参数时(可以多个),逐个解出全部 classes*.dex,确认插件引用的关键
 #      类真实存在。找不到 dexdump 时打印提示并跳过;设 PLUGIN_ABI_STRICT=1 则改为失败。
 #   保留包清单必须与 app/proguard-rules.pro 的「插件 ABI」段落同步维护。
@@ -72,6 +73,7 @@ check_mappings() {
     }
     function is_synthetic_or_frame(name, target) {
       if (index(name, ".") > 0) return 1
+      if (name == "<init>" || name == "<clinit>") return 1
       if (target == "<init>" || target == "<clinit>") return 1
       if (index(name, "$r8$") > 0) return 1
       if (index(name, "$$ExternalSynthetic") > 0) return 1
@@ -86,10 +88,20 @@ check_mappings() {
     }
     function flush_pending() {
       if (!pending_valid) return
-      check_member(pending_name, pending_rest)
       pending_valid = 0
+      if (pending_synth) return
+      check_member(pending_name, pending_rest)
+    }
+    function same_group(lead_a, target_a, lead_b, target_b) {
+      if (target_a == target_b) return 1
+      if (lead_a != "" && lead_a == lead_b) return 1
+      return 0
     }
     {
+      if ($0 ~ /^[ \t]*#/) {
+        if (index($0, "synthesized") > 0 && pending_valid) pending_synth = 1
+        next
+      }
       idx = index($0, " -> ")
       if (idx == 0) next
       original = substr($0, 1, idx - 1)
@@ -118,20 +130,24 @@ check_mappings() {
       } else if (in_kept) {
         trim = original
         sub(/^[ \t]+/, "", trim)
-        if (match(trim, /^[0-9]+:[0-9]+:/)) {
-          caller = substr(trim, RSTART, RLENGTH - 1)
-          if (pending_valid && pending_caller == caller) {
-            pending_valid = 0
-          } else {
-            flush_pending()
-          }
-          pending_caller = caller
-          pending_name = member_name(trim)
+        lead = ""
+        if (match(trim, /^[0-9]+:[0-9]+:/)) lead = substr(trim, RSTART, RLENGTH - 1)
+        name = member_name(trim)
+        if (lead == "") {
+          flush_pending()
+          check_member(name, rest)
+        } else if (pending_valid && same_group(pending_lead, pending_rest, lead, rest)) {
+          pending_lead = lead
+          pending_name = name
           pending_rest = rest
-          pending_valid = 1
+          pending_synth = 0
         } else {
           flush_pending()
-          check_member(member_name(trim), rest)
+          pending_lead = lead
+          pending_name = name
+          pending_rest = rest
+          pending_synth = 0
+          pending_valid = 1
         }
       }
     }
