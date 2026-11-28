@@ -295,13 +295,14 @@ class main_activity : ComponentActivity() {
     private fun create_project(
         project_name: String,
         template_id: String,
-        field_values: Map<String, String>
+        field_values: Map<String, String>,
+        field_images: Map<String, String> = emptyMap()
     ) {
         if (project_creation_runner.is_running) {
             app_toast.show(this, "已有项目创建任务进行中", app_toast.LENGTH_SHORT)
             return
         }
-        project_creation_runner.start(project_name, template_id, field_values)
+        project_creation_runner.start(project_name, template_id, field_values, field_images, contentResolver)
     }
 
     private fun observe_project_creation() {

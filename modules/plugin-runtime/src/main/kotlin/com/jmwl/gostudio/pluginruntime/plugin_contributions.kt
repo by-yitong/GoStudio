@@ -21,7 +21,8 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
     for (template in manifest.project_templates) {
         publication.project_templates += project_template_def(manifest.id, template.id, template.title, template.icon,
             template.description, template.fields.map { form_field_def_of(it) },
-            template.directory?.let { File(source.dir, it) }, template.after_create, template.config)
+            template.directory?.let { File(source.dir, it) }, template.after_create, template.config,
+            project_name_field = template.project_name_field)
     }
     for (kind in manifest.project_kinds) {
         publication.project_kinds += project_kind_def(manifest.id, kind.id, kind.title, kind.template, kind.icon,
@@ -61,7 +62,7 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
 
 private fun form_field_def_of(field: manifest_form_field): form_field_def =
     form_field_def(field.id, field.title, field.type, field.default, field.placeholder, field.required,
-        field.pattern, field.options.map { form_field_option(it.value, it.label) })
+        field.pattern, field.options.map { form_field_option(it.value, it.label) }, field.auto)
 
 private fun lsp_spec_of(lsp: manifest_language_lsp, fallback_extensions: List<String>): lsp_spec =
     lsp_spec(lsp.extensions ?: fallback_extensions, { lsp.command }, lsp.initialization_options,

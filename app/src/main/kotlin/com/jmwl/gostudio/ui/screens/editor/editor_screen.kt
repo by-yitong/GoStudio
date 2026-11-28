@@ -297,6 +297,15 @@ internal fun editor_screen(
             drawer_open = false
         }
     }
+    LaunchedEffect(Unit) {
+        com.jmwl.gostudio.plugins.host.editor_task_store.started.collect { task ->
+            if (task.project_root == project_root_path) {
+                output_panel_state.selected_tab = editor_output_tab.Log.key
+                selected_tool = editor_sidebar_keys.LOG
+                drawer_open = true
+            }
+        }
+    }
     BackHandler(enabled = show_ai_page) { show_ai_page = false }
     BackHandler(enabled = show_project_config) { show_project_config = false }
     BackHandler(enabled = show_git_page) { show_git_page = false }

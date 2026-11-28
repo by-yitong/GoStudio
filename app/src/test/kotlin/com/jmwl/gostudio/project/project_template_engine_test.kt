@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginruntime.form_field_def
 import com.jmwl.gostudio.pluginruntime.form_field_option
 import com.jmwl.gostudio.pluginruntime.project_template_def
+import com.jmwl.gostudio.pluginruntime.template_form_rules
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -62,6 +63,39 @@ class project_template_engine_test {
         assertThat(File(project, "README_my_site.txt").readText()).isEqualTo("项目 my_site 框架 vue")
         assertThat(File(project, "src/vue.config").readText()).isEqualTo("name=my_site")
         assertThat(result.after_create_ok).isTrue()
+    }
+
+    @Test
+    fun `应用名称当项目名时中文和空格都能建项目且占位符照常替换`() {
+        val source = tmp.newFolder("source-app")
+        File(source, "go.mod").writeText("module app\n\ngo 1.21\n")
+        File(source, "README-{{projectName}}.txt").writeText("项目 {{projectName}} 应用 {{appName}}")
+        val project = File(tmp.newFolder("projects"), "我的应用")
+        val def = template(
+            directory = source,
+            fields = listOf(
+                form_field_def("appName", "应用名称", "text", null, null, true, null, emptyList()),
+                form_field_def("packageName", "包名", "text", null, null, false, null, emptyList()),
+                form_field_def("icon", "应用图标", "image", "icon.png", null, false, null, emptyList())
+            ),
+            config = mapOf("app.app_name" to "{{appName}}", "app.package_name" to "{{packageName}}")
+        ).copy(project_name_field = "appName")
+
+        val values = project_template_engine.render_values("我的应用", def, mapOf("appName" to "我的应用"))
+        val result = runBlocking {
+            project_template_engine.create(project_dir = project, def = def, values = values, factory = null, log = {})
+        }
+        val config = project_manager.build_new_project_config_root(def, values, project_name = "我的应用", go_version = "")
+
+        assertThat(template_form_rules.project_name_error("我的应用", def)).isNull()
+        assertThat(template_form_rules.project_name_error("Todo List", def)).isNull()
+        assertThat(template_form_rules.project_name_error("我的/应用", def)).isNotNull()
+        assertThat(template_form_rules.project_name_error("我的应用", template())).isNotNull()
+        assertThat(result.generation_ok).isTrue()
+        assertThat(File(project, "README-我的应用.txt").readText()).isEqualTo("项目 我的应用 应用 我的应用")
+        assertThat(File(project, "go.mod").readText()).startsWith("module app")
+        assertThat(config.getAsJsonObject("app").get("app_name").asString).isEqualTo("我的应用")
+        assertThat(config.getAsJsonObject("app").get("package_name").asString).matches("com\\.gs\\.app[0-9a-f]{5}")
     }
 
     @Test

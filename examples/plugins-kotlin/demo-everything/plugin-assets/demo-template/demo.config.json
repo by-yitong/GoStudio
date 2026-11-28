@@ -1,6 +1,7 @@
 {
   "projectName": "{{projectName}}",
   "author": "{{author}}",
+  "author_slug": "{{authorSlug}}",
   "greeting": "{{greeting}}",
   "kind": "demo-everything"
 }

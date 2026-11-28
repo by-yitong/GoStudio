@@ -80,6 +80,7 @@ object plugin_manifest_parser {
         required = optional_boolean(json, "required") ?: false,
         pattern = optional_string(json, "pattern"),
         options = object_array(json, "options") { parse_form_option(it) },
+        auto = optional_string(json, "auto"),
     )
 
     private fun parse_form_option(json: JSONObject): manifest_form_option = manifest_form_option(
@@ -98,6 +99,7 @@ object plugin_manifest_parser {
             directory = optional_string(json, "directory"),
             after_create = optional_string_list(json, "afterCreate"),
             config = optional_string_map(json, "config", "projectTemplates[\"$id\"]"),
+            project_name_field = optional_string(json, "projectNameField"),
         )
     }
 

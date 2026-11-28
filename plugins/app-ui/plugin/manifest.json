@@ -1,7 +1,7 @@
 {
   "id": "com.gostudio.appui",
   "name": "App 界面",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "用 XML 布局 + Go 语言开发 Android 应用:可视化设计、宿主内运行、打包安装",
   "author": "GoStudio",
   "category": "builtin",
@@ -43,13 +43,16 @@
       "icon": "Widgets",
       "description": "XML 布局 + Go 语言,宿主内直接运行,可打包成 APK",
       "directory": "assets/template",
+      "projectNameField": "appName",
       "fields": [
-        { "id": "appName", "title": "应用名称", "type": "text", "placeholder": "默认用项目名" },
-        { "id": "packageName", "title": "包名", "type": "text", "placeholder": "默认 com.gs.项目名" }
+        { "id": "appName", "title": "应用名称", "type": "text", "required": true, "placeholder": "显示在桌面图标下的名字，也用作项目名" },
+        { "id": "packageName", "title": "包名", "type": "text", "required": true, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "auto": "com.gs.{{slug:appName}}", "placeholder": "根据应用名称自动生成，可以改" },
+        { "id": "icon", "title": "应用图标", "type": "image", "default": "icon.png", "placeholder": "默认是安卓图标，可以换成自己的" }
       ],
       "config": {
         "app.app_name": "{{appName}}",
-        "app.package_name": "{{packageName}}"
+        "app.package_name": "{{packageName}}",
+        "app.icon_path": "{{icon}}"
       }
     }
   ],

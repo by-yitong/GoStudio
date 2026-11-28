@@ -61,6 +61,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.color.DynamicColors
+import com.gostudio.appui.host_binary_file
 import com.jmwl.gostudio.pluginapi.ProcessHandle
 import com.jmwl.gostudio.pluginapi.ProcessSpec
 import com.jmwl.gostudio.pluginapi.PluginContext
@@ -198,7 +199,7 @@ class runtime_screen_controller(
     suspend fun start() {
         if (!started.compareAndSet(false, true)) return
         if (layout_error != null) return
-        val binary = File(project_dir, "bin/${project_dir.name}")
+        val binary = host_binary_file(project_dir)
         if (!binary.isFile) {
             append_log("错误: 未找到可执行文件 ${binary.absolutePath}，请先构建项目")
             return

@@ -12,7 +12,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -107,6 +109,8 @@ object editor_task_store {
     private val tasks = LinkedHashMap<Long, plugin_task_handle>()
     private val _active = MutableStateFlow<List<editor_task>>(emptyList())
     val active: StateFlow<List<editor_task>> = _active
+    private val _started = MutableSharedFlow<editor_task>(extraBufferCapacity = 32)
+    val started: SharedFlow<editor_task> = _started
 
     private var next_id: Long = 1
 
@@ -121,12 +125,14 @@ object editor_task_store {
             sink = plugin_output_channels.task_sink(plugin_id, plugin_name),
             on_finished = { finished -> remove(finished) }
         )
-        synchronized(lock) {
+        val snapshot = synchronized(lock) {
             handle.internal_id = next_id
             next_id += 1
             tasks[handle.internal_id] = handle
             publish_locked()
+            snapshot_of(handle)
         }
+        _started.tryEmit(snapshot)
         coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause != null) {
                 remove(handle)
@@ -203,17 +209,17 @@ object editor_task_store {
     }
 
     private fun publish_locked() {
-        _active.value = tasks.values.map { handle ->
-            editor_task(
-                id = handle.internal_id,
-                plugin_id = handle.plugin_id,
-                plugin_name = handle.plugin_name,
-                title = handle.title,
-                project_root = handle.project_root,
-                running = true
-            )
-        }
+        _active.value = tasks.values.map { handle -> snapshot_of(handle) }
     }
+
+    private fun snapshot_of(handle: plugin_task_handle) = editor_task(
+        id = handle.internal_id,
+        plugin_id = handle.plugin_id,
+        plugin_name = handle.plugin_name,
+        title = handle.title,
+        project_root = handle.project_root,
+        running = true
+    )
 }
 
 class plugin_tasks_service(

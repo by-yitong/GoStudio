@@ -1,5 +1,12 @@
 package com.jmwl.gostudio.ui.dialogs.main
 
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,7 +35,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,10 +47,16 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.plugins.host.host_icon_registry
 import com.jmwl.gostudio.pluginruntime.form_field_def
 import com.jmwl.gostudio.pluginruntime.project_template_def
+import com.jmwl.gostudio.pluginruntime.template_form_rules
+import com.jmwl.gostudio.project.decode_oriented
 import com.jmwl.gostudio.project.project_template_engine
 import com.jmwl.gostudio.ui.theme.*
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val select_chip_limit = 6
+private const val image_thumb_short_side = 256
 
 data class template_item(
     val def: project_template_def,
@@ -52,7 +70,8 @@ fun new_project_dialog(
     on_create: (
         project_name: String,
         template_id: String,
-        field_values: Map<String, String>
+        field_values: Map<String, String>,
+        field_images: Map<String, String>
     ) -> Unit
 ) {
     val colors = app_theme_provider.colors
@@ -67,7 +86,27 @@ fun new_project_dialog(
             restore = { flat -> flat.chunked(2).filter { it.size == 2 }.associate { it[0] to it[1] } }
         )
     ) { mutableStateOf(emptyMap()) }
+    var field_images by rememberSaveable(
+        stateSaver = listSaver<Map<String, String>, String>(
+            save = { map -> map.entries.flatMap { listOf(it.key, it.value) } },
+            restore = { flat -> flat.chunked(2).filter { it.size == 2 }.associate { it[0] to it[1] } }
+        )
+    ) { mutableStateOf(emptyMap()) }
+    var edited_fields by rememberSaveable(
+        stateSaver = listSaver<List<String>, String>(
+            save = { fields -> fields.toList() },
+            restore = { saved -> saved.toList() }
+        )
+    ) { mutableStateOf(emptyList()) }
     var select_picker_field_id by rememberSaveable { mutableStateOf<String?>(null) }
+    var picking_image_field_id by rememberSaveable { mutableStateOf<String?>(null) }
+    val image_picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val field_id = picking_image_field_id
+        picking_image_field_id = null
+        if (field_id != null && uri != null) {
+            field_images = field_images + (field_id to uri.toString())
+        }
+    }
 
     val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
     val templates by registry.project_templates.collectAsState()
@@ -103,17 +142,36 @@ fun new_project_dialog(
             if (field.type == "select" && field.options.isNotEmpty()) field.options.first().value else ""
         }
 
-    fun field_state(field: form_field_def): String =
-        field_values[field.id] ?: default_field_value(field)
+    fun stored_field_value(field_id: String): String? =
+        selected_template?.fields?.firstOrNull { it.id == field_id }
+            ?.let { field -> field_values[field.id] ?: default_field_value(field) }
+
+    fun field_state(field: form_field_def): String = form_field_state(
+        field = field,
+        edited = field.id in edited_fields,
+        stored = field_values[field.id],
+        default = default_field_value(field)
+    ) { stored_field_value(it) }
 
     fun set_field_value(field_id: String, value: String) {
         field_values = field_values + (field_id to value)
+        edited_fields = edited_fields + field_id
     }
 
-    fun is_name_valid(): Boolean = project_name.isNotBlank() && !name_error
+    val project_name_value = if (selected_template?.project_name_field != null) {
+        selected_template?.fields?.firstOrNull { it.id == selected_template.project_name_field }
+            ?.let { field_state(it) } ?: ""
+    } else {
+        project_name
+    }
+    val project_name_error = selected_template
+        ?.let { template_form_rules.project_name_error(project_name_value, it) }
+        ?.takeIf { project_name_value.isNotBlank() }
+
+    fun is_name_valid(): Boolean = project_name_value.isNotBlank() && project_name_error == null
 
     val field_errors = selected_template?.let { template ->
-        project_template_engine.validate_fields(template, mapOf(project_template_engine.project_name_field to project_name).let { base ->
+        project_template_engine.validate_fields(template, mapOf(project_template_engine.project_name_field to project_name_value).let { base ->
             base + template.fields.associate { it.id to field_state(it) }
         })
     } ?: emptyMap()
@@ -215,6 +273,8 @@ fun new_project_dialog(
                                                 field_values = template.def.fields.associate { field ->
                                                     field.id to default_field_value(field)
                                                 }
+                                                edited_fields = emptyList()
+                                                field_images = emptyMap()
                                                 selected_template_id = template.def.id
                                                 current_step = 1
                                             },
@@ -323,37 +383,52 @@ fun new_project_dialog(
 
                             Spacer(modifier = Modifier.height(20.dp))
 
-                            OutlinedTextField(
-                                value = project_name,
-                                onValueChange = { check_project_name(it) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Edit,
-                                        contentDescription = null,
-                                        tint = if (project_name.isNotBlank() && !name_error) colors.dialog_input_icon else colors.dialog_input_icon_hint,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                label = { Text("项目名称", color = colors.dialog_input_hint) },
-                                placeholder = { Text("my_project", color = colors.dialog_input_hint) },
-                                isError = name_error,
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = text_field_colors
-                            )
+                            if (template?.project_name_field == null) {
+                                OutlinedTextField(
+                                    value = project_name,
+                                    onValueChange = { check_project_name(it) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = null,
+                                            tint = if (project_name.isNotBlank() && !name_error) colors.dialog_input_icon else colors.dialog_input_icon_hint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    label = { Text("项目名称", color = colors.dialog_input_hint) },
+                                    placeholder = { Text("my_project", color = colors.dialog_input_hint) },
+                                    isError = name_error,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = text_field_colors
+                                )
+                            }
 
                             template?.fields?.forEach { field ->
                                 Spacer(modifier = Modifier.height(14.dp))
                                 template_field_editor(
                                     field = field,
                                     value = field_state(field),
-                                    error = field_errors[field.id],
+                                    error = (field_errors[field.id]
+                                        ?: project_name_error?.takeIf { field.id == template.project_name_field })
+                                        .takeIf { field.id in edited_fields || project_name_value.isNotBlank() },
                                     text_field_colors = text_field_colors,
+                                    picked_image_uri = field_images[field.id],
+                                    default_image = field.default?.let { relative ->
+                                        template.directory?.let { File(it, relative) }
+                                    },
                                     on_text_change = { set_field_value(field.id, it) },
                                     on_select = { set_field_value(field.id, it) },
                                     on_boolean_change = { checked -> set_field_value(field.id, if (checked) "true" else "false") },
-                                    on_open_picker = { select_picker_field_id = field.id }
+                                    on_open_picker = { select_picker_field_id = field.id },
+                                    on_pick_image = {
+                                        picking_image_field_id = field.id
+                                        image_picker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    on_reset_image = { field_images = field_images - field.id }
                                 )
                             }
 
@@ -370,9 +445,10 @@ fun new_project_dialog(
                                 onClick = {
                                     val chosen = selected_template ?: return@Button
                                     on_create(
-                                        project_name,
+                                        project_name_value.trim(),
                                         chosen.id,
-                                        chosen.fields.associate { it.id to field_state(it) }
+                                        chosen.fields.associate { it.id to field_state(it) },
+                                        field_images
                                     )
                                     on_dismiss()
                                 },
@@ -457,12 +533,27 @@ private fun template_field_editor(
     value: String,
     error: String?,
     text_field_colors: TextFieldColors,
+    picked_image_uri: String?,
+    default_image: File?,
     on_text_change: (String) -> Unit,
     on_select: (String) -> Unit,
     on_boolean_change: (Boolean) -> Unit,
-    on_open_picker: () -> Unit
+    on_open_picker: () -> Unit,
+    on_pick_image: () -> Unit,
+    on_reset_image: () -> Unit
 ) {
     val colors = app_theme_provider.colors
+    if (field.type == "image") {
+        template_image_field(
+            field = field,
+            picked_image_uri = picked_image_uri,
+            default_image = default_image,
+            error = error,
+            on_pick = on_pick_image,
+            on_reset = on_reset_image
+        )
+        return
+    }
     Column {
         Text(
             text = field.title,
@@ -537,6 +628,7 @@ private fun template_field_editor(
                     value = value,
                     onValueChange = on_text_change,
                     isError = error != null,
+                    placeholder = field.placeholder?.let { hint -> { Text(hint, color = colors.dialog_input_hint) } },
                     supportingText = error?.let { message -> { Text(message, fontSize = 11.sp) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -546,4 +638,87 @@ private fun template_field_editor(
             }
         }
     }
+}
+
+@Composable
+private fun template_image_field(
+    field: form_field_def,
+    picked_image_uri: String?,
+    default_image: File?,
+    error: String?,
+    on_pick: () -> Unit,
+    on_reset: () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    val resolver = LocalContext.current.contentResolver
+    val source: Any = picked_image_uri ?: default_image?.takeIf { it.isFile } ?: ""
+    val thumbnail by produceState<ImageBitmap?>(initialValue = null, source) {
+        value = if (source == "") null else withContext(Dispatchers.IO) {
+            runCatching { decode_image_thumb(resolver, source) }.getOrNull()?.asImageBitmap()
+        }
+    }
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.dialog_icon.copy(alpha = 0.1f))
+                    .clickable(onClick = on_pick),
+                contentAlignment = Alignment.Center
+            ) {
+                val image = thumbnail
+                if (image != null) {
+                    Image(
+                        bitmap = image,
+                        contentDescription = field.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Image,
+                        contentDescription = field.title,
+                        tint = colors.dialog_icon.copy(alpha = 0.6f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = field.title, fontSize = 14.sp, color = colors.dialog_text)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = field.placeholder ?: "点左边图片可以更换",
+                    fontSize = 11.sp,
+                    color = colors.dialog_hint
+                )
+            }
+            TextButton(onClick = on_pick) {
+                Text("更换", color = colors.dialog_icon)
+            }
+            if (picked_image_uri != null) {
+                TextButton(onClick = on_reset) {
+                    Text("恢复默认", color = colors.dialog_hint)
+                }
+            }
+        }
+        if (error != null) {
+            Text(
+                text = error,
+                fontSize = 11.sp,
+                color = colors.danger,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+            )
+        }
+    }
+}
+
+private fun decode_image_thumb(resolver: ContentResolver, source: Any): Bitmap? = when (source) {
+    is String -> decode_oriented(resolver, Uri.parse(source), image_thumb_short_side)
+    is File -> BitmapFactory.decodeFile(source.path)
+    else -> null
 }

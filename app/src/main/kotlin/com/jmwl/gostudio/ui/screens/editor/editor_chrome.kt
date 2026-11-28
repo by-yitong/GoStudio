@@ -259,7 +259,8 @@ fun editor_tabs_bar(
 }
 
 /**
- * 工作区顶栏：抽屉切换 · 项目名 · 运行/停止 · 项目动作 · AI · 只读 · 更多菜单。
+ * 工作区顶栏：抽屉切换 · 项目名 · 运行/停止 · AI · 只读 · 更多菜单。
+ * 项目动作与「更多」位置的菜单项合并在更多菜单里(项目动作排最前,同一命令只出现一次)。
  * 菜单项与条件按钮一律来自注册表(builtin + 插件),点击经 run_menu_command 派发。
  */
 @Composable
@@ -288,7 +289,9 @@ fun editor_top_bar(
     val colors = app_theme_provider.colors
     val accent = MaterialTheme.colorScheme.primary
     var more_menu_open by remember { mutableStateOf(false) }
-    var actions_menu_open by remember { mutableStateOf(false) }
+    val merged_more_commands = remember(project_action_commands, more_commands) {
+        (project_action_commands + more_commands).distinctBy { it.key }
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -349,31 +352,6 @@ fun editor_top_bar(
                 )
             }
 
-            if (project_action_commands.isNotEmpty()) {
-                Box {
-                    editor_top_bar_icon_button(
-                        icon = Icons.Default.ArrowDropDown,
-                        content_description = "项目动作",
-                        tint = colors.editor_toolbar_icon,
-                        on_click = { actions_menu_open = true }
-                    )
-                    editor_dropdown_menu(
-                        expanded = actions_menu_open,
-                        on_dismiss_request = { actions_menu_open = false }
-                    ) {
-                        project_action_commands.forEach { command ->
-                            editor_menu_item(
-                                icon = editor_command_icon(command),
-                                label = command.title
-                            ) {
-                                actions_menu_open = false
-                                on_run_command(command)
-                            }
-                        }
-                    }
-                }
-            }
-
             editor_top_bar_icon_button(
                 icon = Icons.Default.AutoAwesome,
                 content_description = "AI 助手",
@@ -400,7 +378,7 @@ fun editor_top_bar(
                     expanded = more_menu_open,
                     on_dismiss_request = { more_menu_open = false }
                 ) {
-                    more_commands.forEach { command ->
+                    merged_more_commands.forEach { command ->
                         editor_menu_item(
                             icon = editor_command_icon(command),
                             label = command.title
@@ -409,7 +387,7 @@ fun editor_top_bar(
                             on_run_command(command)
                         }
                     }
-                    if (more_commands.isNotEmpty() && tools.isNotEmpty()) {
+                    if (merged_more_commands.isNotEmpty() && tools.isNotEmpty()) {
                         editor_menu_divider()
                     }
                     tools.forEach { tool ->

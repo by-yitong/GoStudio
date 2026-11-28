@@ -179,7 +179,7 @@
 | `editor.more` | 编辑器「更多」菜单 | projectKind、fileExtensions、fileNames |
 | `editor.toolbar` | 编辑器顶部工具栏(图标按钮) | 同上 |
 | `fileTree.context` | 文件树长按菜单(`file` = 被长按的文件) | 同上 |
-| `project.actions` | 编辑器运行按钮旁的动作列表 | projectKind |
+| `project.actions` | 编辑器「更多」菜单最前面的项目动作区(和项目类型的动作放在一起) | projectKind |
 | `tools.page` | 「工具」页的卡片 | 无 |
 | `settings.main` | 「设置」页的卡片 | 无 |
 
@@ -702,7 +702,7 @@ class builtin_contribution_builder {
 | 视图 | `registry.views` | `plugin_runtime.resolve_view(owner, id)` | 侧边抽屉 `editor_sidebar.kt`(枚举 + 列表 + when);输出区 `editor_output_panel.kt`;主界面导航 `main_navigation.kt`;新增通用全屏容器 Activity |
 | 工具 | `registry.tools` | `plugin_runtime.invoke_tool` | 「更多」菜单里的插件工具项 + `editor_tool_dialog.kt` |
 | 项目模板 | `registry.project_templates` | 拷目录 + 替换占位符 + `afterCreate` 命令;内置模板走 factory | `new_project_dialog.kt`(写死的 6 个模板与表单);`project_manager.create_project` / `create_go_project` |
-| 项目类型 | `registry.project_kinds` | 运行按钮与动作列表 → `invoke` | `editor_chrome.kt` 运行/构建按钮;`editor_activity.kt` 的 `handle_build_button_click` / `run_go_project`;`main_screen.kt` 项目图标 |
+| 项目类型 | `registry.project_kinds` | 运行按钮与「更多」菜单里的项目动作 → `invoke` | `editor_chrome.kt` 运行/构建按钮;`editor_activity.kt` 的 `handle_build_button_click` / `run_go_project`;`main_screen.kt` 项目图标 |
 | 语言 | `registry.languages` | 打开文件时查语言;语言服务按 `lsp` 启动 | `gostudio_application.get_language_scope_name` 与 `init_textmate`;`editor_activity` 的 `apply_textmate_language` 与 gopls 装配(`is_go_file` 各处) |
 | 工具链 | `registry.toolchains` | 安装 / 更新 / 卸载 / 状态 | `toolchain_manager.project_environment`(PATH 与环境);`toolchain_install_tasks.kt`;工具页卡片 |
 | 设置 | `registry.configurations`、`registry.settings_pages` | 读写 `settings` | 插件详情页;`main_settings_screen.kt`;`editor_settings_*` |
@@ -711,9 +711,10 @@ class builtin_contribution_builder {
 ### 7.1 运行按钮与项目动作
 
 - 运行按钮:项目类型声明了 `run` 就执行它;否则(内置类型 `go`)保持现有行为。类型既不是 `go`、又没有声明 `run` 时,不显示运行按钮和构建按钮。
-- 运行按钮旁的动作列表:该类型的 `build` / `preview` / `pack` / `design` + `project.actions` 菜单贡献;一个都没有时不显示入口。
+- 项目动作:该类型的 `build` / `preview` / `pack` / `design` + `project.actions` 菜单贡献,合并在编辑器右上角「更多」菜单的最前面(运行按钮旁边不再单独放一个下拉);一个都没有时这一组不出现。
+- 插件登记的任务(`tasks.start`)一开始,编辑器左侧日志面板自动打开到「IDE日志」页签——任务输出走的是插件输出通道的 `tasks` 通道,合并显示在这一页。
 - 有任务在跑时运行按钮变成停止;点击停止 = 对当前项目的全部活动任务执行「先停、10 秒后强制结束」。内置类型 `go` 现有的构建/停止行为不变。
-- 内置的「构建 / 测试 / tidy」命令只在**当前项目根目录有 `go.mod`** 时出现在「更多」菜单里(按文件判断,不看项目类型 id——「App 界面」项目的类型不是 `go`,但它有 `go.mod`,所以照样出现);构建 / 测试 / tidy 任一进行中,这三条都不出现(避免重复触发),结束后立即恢复。运行按钮旁的动作列表对同一命令去重,重复的只出现一次。
+- 内置的「构建 / 测试 / tidy」命令只在**当前项目根目录有 `go.mod`** 时出现在「更多」菜单里(按文件判断,不看项目类型 id——「App 界面」项目的类型不是 `go`,但它有 `go.mod`,所以照样出现);构建 / 测试 / tidy 任一进行中,这三条都不出现(避免重复触发),结束后立即恢复。「更多」菜单对同一命令去重,重复的只出现一次(比如 `pack` 既是项目动作又挂在 `editor.more`,只出现一次)。
 
 ### 7.2 语言
 

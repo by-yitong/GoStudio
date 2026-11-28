@@ -48,6 +48,7 @@ data class manifest_form_field(
     val required: Boolean,
     val pattern: String?,
     val options: List<manifest_form_option>,
+    val auto: String? = null,
 )
 
 data class manifest_tool(
@@ -68,6 +69,7 @@ data class manifest_project_template(
     val directory: String?,
     val after_create: List<String>,
     val config: Map<String, String>,
+    val project_name_field: String? = null,
 )
 
 data class manifest_project_kind(

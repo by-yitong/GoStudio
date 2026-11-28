@@ -45,6 +45,7 @@ class plugin_ui_service_test {
     @Test
     fun `installApk 无安装权限时不触发安装`() = runBlocking {
         val service = service_with_files_dir(tmp.newFolder("files"))
+        service.notify = {}
         val source = tmp.newFile("demo.apk").apply { writeBytes(byteArrayOf(9)) }
         var launched = false
         service.can_request_installs = { false }
@@ -57,6 +58,90 @@ class plugin_ui_service_test {
         assertThat(ok).isFalse()
         assertThat(launched).isFalse()
         assertThat(opened_settings).isTrue()
+        next_resume_actions.fire()
+    }
+
+    @Test
+    fun `installApk 无权限时记住暂存包，授权后回到前台自动调起安装`() = runBlocking {
+        val files_dir = tmp.newFolder("files-resume")
+        val service = service_with_files_dir(files_dir)
+        val messages = mutableListOf<String>()
+        service.notify = { messages += it }
+        val source = tmp.newFile("demo.apk").apply { writeBytes(byteArrayOf(3, 3, 3)) }
+        var granted = false
+        var launched: File? = null
+        service.can_request_installs = { granted }
+        service.launch_install = { staged -> launched = staged }
+        service.open_install_permission_settings = {}
+
+        assertThat(service.installApk(source)).isFalse()
+        assertThat(launched).isNull()
+
+        granted = true
+        next_resume_actions.fire()
+
+        assertThat(messages).containsExactly("请先允许「安装未知应用」，返回后会自动继续安装", "正在安装…")
+        assertThat(launched).isNotNull()
+        assertThat(launched!!.readBytes()).isEqualTo(byteArrayOf(3, 3, 3))
+    }
+
+    @Test
+    fun `installApk 回到前台仍未授权则丢弃暂存包，之后再授权也不会突然安装`() = runBlocking {
+        val service = service_with_files_dir(tmp.newFolder("files-deny"))
+        val messages = mutableListOf<String>()
+        service.notify = { messages += it }
+        val source = tmp.newFile("demo.apk").apply { writeBytes(byteArrayOf(4)) }
+        var granted = false
+        var launched = false
+        service.can_request_installs = { granted }
+        service.launch_install = { launched = true }
+        service.open_install_permission_settings = {}
+
+        assertThat(service.installApk(source)).isFalse()
+
+        next_resume_actions.fire()
+        granted = true
+        next_resume_actions.fire()
+
+        assertThat(messages).containsExactly("请先允许「安装未知应用」，返回后会自动继续安装", "还没有允许安装应用，可重新打包后再试")
+        assertThat(launched).isFalse()
+    }
+
+    @Test
+    fun `暂存包在回到前台前被清掉时只提示不调起安装`() = runBlocking {
+        val files_dir = tmp.newFolder("files-missing-staged")
+        val service = service_with_files_dir(files_dir)
+        val messages = mutableListOf<String>()
+        service.notify = { messages += it }
+        val source = tmp.newFile("demo.apk").apply { writeBytes(byteArrayOf(5)) }
+        var granted = false
+        var launched = false
+        service.can_request_installs = { granted }
+        service.launch_install = { launched = true }
+        service.open_install_permission_settings = {}
+
+        service.installApk(source)
+        File(files_dir, "update").deleteRecursively()
+        granted = true
+        next_resume_actions.fire()
+
+        assertThat(launched).isFalse()
+        assertThat(messages.last()).isEqualTo("安装包已不在，可重新打包后再试")
+    }
+
+    @Test
+    fun `回到前台的待办按来源各留一份，同一来源后登记的覆盖先登记的，且只执行一次`() {
+        var plugin_runs = 0
+        var update_runs = 0
+        next_resume_actions.run_on_next_resume("plugin-install:a") { plugin_runs += 1 }
+        next_resume_actions.run_on_next_resume("app-update") { update_runs += 1 }
+        next_resume_actions.run_on_next_resume("plugin-install:a") { plugin_runs += 10 }
+
+        next_resume_actions.fire()
+        next_resume_actions.fire()
+
+        assertThat(plugin_runs).isEqualTo(10)
+        assertThat(update_runs).isEqualTo(1)
     }
 
     @Test

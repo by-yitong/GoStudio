@@ -33,7 +33,7 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 
 | 你想做的 | 用哪个插槽 | 文档 |
 |---|---|---|
-| 在「更多」菜单、工具栏、文件树长按、运行按钮旁、工具页、设置页加入口 | 命令 + 菜单 | [extension-points.md](extension-points.md) |
+| 在「更多」菜单、工具栏、文件树长按、更多菜单的项目动作区、工具页、设置页加入口 | 命令 + 菜单 | [extension-points.md](extension-points.md) |
 | 弹一个底部面板 / 打开一个整页 / 全屏界面 / 编辑器侧边页签 / 输出区页签 | 视图(五种容器) | [extension-points.md](extension-points.md) |
 | 加一个带表单的小工具(如「JSON 转 Go 结构体」) | 工具 | [extension-points.md](extension-points.md) |
 | 在「新建项目」里加一个模板(带表单字段、创建后自动执行命令) | 项目模板 | [extension-points.md](extension-points.md) |

@@ -271,6 +271,102 @@ class plugin_manifest_validator_test {
         assertThat(reasons.single()).contains("包名「rm -rf /home」不是合法的 apk 包名")
     }
 
+    @Test
+    fun `工具里用 image 字段返回原因`() {
+        val reasons = validate(
+            base_json_with_extra(
+                JSONObject("""{"tools": [ { "id": "t", "name": "工具", "description": "", "fields": [ { "id": "f", "title": "图标", "type": "image", "default": "icon.png" } ] } ]}""")
+            )
+        )
+        assertThat(reasons.single()).contains("type「image」无法识别")
+        assertThat(reasons.single()).contains("projectTemplates")
+    }
+
+    @Test
+    fun `模板里的 image 字段缺 default 或不是安全相对路径返回原因`() {
+        val no_default = validate(template_json("""{ "id": "icon", "title": "图标", "type": "image" }"""))
+        assertThat(no_default.single()).contains("图片字段「icon」需要用 default")
+
+        val escaping = validate(template_json("""{ "id": "icon", "title": "图标", "type": "image", "default": "../icon.png" }"""))
+        assertThat(escaping.single()).contains("图片字段「icon」需要用 default")
+    }
+
+    @Test
+    fun `projectNameField 指向不存在或非文本字段返回原因`() {
+        val missing = validate(
+            base_json_with_extra(
+                JSONObject(
+                    """{"projectTemplates": [ { "id": "tpl", "title": "模板", "projectNameField": "ghost",
+                        "fields": [ { "id": "name", "title": "名称" } ] } ]}"""
+                )
+            )
+        )
+        assertThat(missing.single()).contains("projectNameField「ghost」在 fields 里找不到")
+
+        val not_text = validate(
+            base_json_with_extra(
+                JSONObject(
+                    """{"projectTemplates": [ { "id": "tpl", "title": "模板", "projectNameField": "flag",
+                        "fields": [ { "id": "flag", "title": "开关", "type": "boolean" } ] } ]}"""
+                )
+            )
+        )
+        assertThat(not_text.single()).contains("projectNameField「flag」只能是 text 类型的字段")
+    }
+
+    @Test
+    fun `auto 引用不存在的字段或写在非文本字段上返回原因`() {
+        val ghost = validate(template_json("""{ "id": "pkg", "title": "包名", "auto": "com.gs.{{slug:ghost}}" }"""))
+        assertThat(ghost.single()).contains("auto 引用了不存在的字段「ghost」")
+
+        val select = validate(
+            template_json(
+                """{ "id": "kind", "title": "类型", "type": "select", "auto": "{{kind}}",
+                    "options": [ { "value": "a" } ] }"""
+            )
+        )
+        assertThat(select.single()).contains("auto 只支持 text 类型")
+    }
+
+    @Test
+    fun `auto 是空串或占位符没写完整返回原因`() {
+        val blank = validate(template_json("""{ "id": "pkg", "title": "包名", "auto": "   " }"""))
+        assertThat(blank.single()).contains("不是合法的规则")
+
+        val broken = validate(template_json("""{ "id": "pkg", "title": "包名", "auto": "com.gs.{{slug:" }"""))
+        assertThat(broken.single()).contains("不是合法的规则")
+    }
+
+    @Test
+    fun `模板里的 projectNameField、auto 与 image 字段通过校验并被解析`() {
+        val json = base_json_with_extra(
+            JSONObject(
+                """
+                {
+                  "projectTemplates": [ {
+                    "id": "tpl", "title": "模板", "projectNameField": "appName",
+                    "fields": [
+                      { "id": "appName", "title": "应用名称", "required": true },
+                      { "id": "packageName", "title": "包名", "type": "text", "required": true, "auto": "com.gs.{{slug:appName}}" },
+                      { "id": "icon", "title": "图标", "type": "image", "default": "icon.png" }
+                    ] } ]
+                }
+                """.trimIndent()
+            )
+        )
+        val parsed = plugin_manifest_parser.parse(json)
+
+        assertThat(plugin_manifest_validator.validate(parsed, setOf("tpl"))).isEmpty()
+        val template = parsed.project_templates.single()
+        assertThat(template.project_name_field).isEqualTo("appName")
+        assertThat(template.fields.map { it.auto }).containsExactly(null, "com.gs.{{slug:appName}}", null)
+    }
+
+    private fun template_json(field_json: String): String =
+        base_json_with_extra(
+            JSONObject("""{"projectTemplates": [ { "id": "tpl", "title": "模板", "fields": [ $field_json ] } ]}""")
+        )
+
     private fun base_json(api: Int = 1, id: String = "com.example.demo"): JSONObject {
         val json = JSONObject()
         json.put("id", id)

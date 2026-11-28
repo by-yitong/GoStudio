@@ -151,23 +151,28 @@ context.tools.register("word-count") { input, options ->
 ```jsonc
 "projectTemplates": [
   {
-      "id": "demo-site", "title": "Demo 站点", "icon": "Link", "description": "一个演示站点",
+    "id": "demo-site", "title": "Demo 站点", "icon": "Link", "description": "一个演示站点",
     "directory": "assets/site-template",
+    "projectNameField": "appName",
     "fields": [
-      { "id": "appName", "title": "应用名称", "type": "text", "required": true,
-        "pattern": "^[a-z][a-z0-9_]*$" }
+      { "id": "appName", "title": "应用名称", "type": "text", "required": true },
+      { "id": "packageName", "title": "包名", "type": "text", "required": true,
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$", "auto": "com.gs.{{slug:appName}}" },
+      { "id": "icon", "title": "应用图标", "type": "image", "default": "icon.png" }
     ],
-    "config": { "app.app_name": "{{appName}}" },
+    "config": { "app.app_name": "{{appName}}", "app.package_name": "{{packageName}}", "app.icon_path": "{{icon}}" },
     "afterCreate": ["npm install"]
   }
 ]
 ```
 
+上面三行字段对应三种常用写法:`projectNameField` 让应用名称直接当项目名(弹窗不再问「项目名称」);`auto` 让包名跟着应用名称自动填、用户改过就不再变;`image` 让用户可选一张图当图标(不选就用模板目录里 `icon.png` 那张)。都可省略,最简单的模板一个字段都不写也行。字段与占位符的完整说明见 [manifest.md](manifest.md)。
+
 模板文件放在插件包的 `assets/site-template/`(源码里放 `plugin-assets/site-template/`,打包时映射为 `assets/`)。创建项目时:
 
 1. 整个目录拷贝到新项目根(符号链接不拷贝;二进制与非 UTF-8 文件原样拷贝、不重新编码;字段值里含 `..` 时直接拒绝创建);
 2. 文件名和 UTF-8 文本内容里的 `{{projectName}}`、`{{<字段id>}}` 被替换成真实值;
-3. `config` 里的键值写进项目配置(值同样支持占位符):键是点路径,都会写进去——`app.*` 对应配置里的 `app` 段(`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名>`),`demo.framework` 这类自造前缀写到独立的段;之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键;
+3. `config` 里的键值写进项目配置(值同样支持占位符):键是点路径,都会写进去——`app.*` 对应配置里的 `app` 段(`app.app_name` / `app.package_name` 留空时回退项目名 / `com.gs.<项目名的英文数字串>`),`demo.framework` 这类自造前缀写到独立的段;之后用户在 IDE 里保存项目配置,不会丢掉插件写进去的键;
 4. 依次执行 `afterCreate` 里的命令(在容器内、项目根目录,环境带全部已安装工具链;每条命令最多 10 分钟)。创建与执行期间主界面右下角显示「正在创建 <项目名>」浮标。
 
 失败分两种,别混:第 1–3 步(**生成模板文件**)失败 → 删除半成品目录、不写项目配置、不进入项目,提示失败原因;第 4 步 **`afterCreate` 命令失败或超时** → 项目保留、项目配置照常写入、照常进入项目,只提示「初始化命令执行失败: <那条命令>」,进项目后可以手动补跑。

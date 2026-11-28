@@ -9,12 +9,15 @@ object foreground_activity_tracker {
     @Volatile
     private var resumed: Activity? = null
     private val registered = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val resume_listeners = java.util.concurrent.CopyOnWriteArrayList<(Activity) -> Unit>()
 
     fun register(application: Application) {
         if (!registered.compareAndSet(false, true)) return
+        resume_listeners += { next_resume_actions.fire() }
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 resumed = activity
+                for (listener in resume_listeners) listener(activity)
             }
 
             override fun onActivityPaused(activity: Activity) {

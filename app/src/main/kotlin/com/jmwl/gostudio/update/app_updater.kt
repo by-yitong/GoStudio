@@ -194,21 +194,29 @@ class app_update_controller(private val context: Context) {
     }
 
     fun install(file: File) {
-        // 先确认「允许安装未知应用」权限
-        if (!context.packageManager.canRequestPackageInstalls()) {
+        val app = context.applicationContext
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            com.jmwl.gostudio.plugins.host.next_resume_actions.run_on_next_resume("app-update") {
+                if (app.packageManager.canRequestPackageInstalls()) launch_install(app, file)
+                else on_error_message = "还没有允许「安装未知应用」，到系统设置里打开后再点一次安装"
+            }
             runCatching {
-                context.startActivity(
+                app.startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
+                        Uri.parse("package:${app.packageName}")
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
             return
         }
+        launch_install(app, file)
+    }
+
+    private fun launch_install(app: android.content.Context, file: File) {
         runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.file_provider", file)
-            context.startActivity(
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.file_provider", file)
+            app.startActivity(
                 Intent(Intent.ACTION_VIEW).apply {
                     addFlags(
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or

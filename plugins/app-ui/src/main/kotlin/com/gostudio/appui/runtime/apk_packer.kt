@@ -174,13 +174,13 @@ object apk_packer {
     private fun replace_icons(input: File, output: File, icon: File) {
         val icon_bytes = icon.readBytes()
         val icon_crc = java.util.zip.CRC32().apply { update(icon_bytes) }
+        val icon_entries = resource_table.launcher_icon_entries(input)
         ZipFile(input).use { zf ->
             ZipOutputStream(FileOutputStream(output)).use { zos ->
                 val entries = zf.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
-                    val is_launcher_icon = entry.name.startsWith("res/mipmap-") &&
-                        (entry.name.endsWith("ic_launcher.png") || entry.name.endsWith("ic_launcher_round.png"))
+                    val is_launcher_icon = entry.name in icon_entries
                     val copy = ZipEntry(entry.name).apply {
                         time = FIXED_TIME
                         if (entry.method == ZipEntry.STORED) {

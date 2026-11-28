@@ -7,6 +7,8 @@ import java.io.File
 private val supported_goos = setOf("linux", "darwin", "android", "windows", "freebsd")
 private val supported_goarch = setOf("amd64", "arm64", "386", "arm")
 
+internal const val HOST_BINARY_NAME = "app"
+
 internal data class app_project_settings(
     val goos: String,
     val goarch: String,
@@ -55,6 +57,20 @@ fun shell_quote(value: String): String {
 fun valid_android_package_name(name: String): Boolean {
     return Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(name.trim())
 }
+
+internal fun effective_package_name(configured: String, project_name: String): String {
+    val trimmed = configured.trim()
+    if (valid_android_package_name(trimmed)) return trimmed
+    val ascii = project_name.filter { it.code < 128 && (it.isLetterOrDigit() || it == '_') }.lowercase()
+    val segment = when {
+        ascii.isEmpty() -> "app"
+        ascii[0].isDigit() || ascii[0] == '_' -> "app$ascii"
+        else -> ascii
+    }
+    return "com.gs.$segment"
+}
+
+internal fun host_binary_file(project_root: File): File = File(File(project_root, "bin"), HOST_BINARY_NAME)
 
 internal fun go_build_command(settings: app_project_settings): String {
     val parts = mutableListOf("go build")

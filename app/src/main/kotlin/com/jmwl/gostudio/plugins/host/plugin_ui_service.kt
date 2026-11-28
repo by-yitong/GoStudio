@@ -82,6 +82,7 @@ class plugin_ui_service(
             Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
+    internal var notify: (String) -> Unit = { toast(it) }
 
     override fun icon(name: String) = host_icon_registry.icon(name)
 
@@ -168,14 +169,28 @@ class plugin_ui_service(
 
     override suspend fun installApk(file: File): Boolean {
         if (!file.isFile) return false
-        if (!can_request_installs()) {
-            open_install_permission_settings()
-            return false
-        }
         val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of(), plugin_id) }
             ?: return false
-        return runCatching { launch_install(staged) }.isSuccess
+        if (!can_request_installs()) {
+            next_resume_actions.run_on_next_resume("plugin-install:$plugin_id") { resume_install(staged) }
+            open_install_permission_settings()
+            notify("请先允许「安装未知应用」，返回后会自动继续安装")
+            return false
+        }
+        return launch_install_safely(staged)
     }
+
+    private fun resume_install(staged: File) {
+        when {
+            !can_request_installs() -> notify("还没有允许安装应用，可重新打包后再试")
+            !staged.isFile -> notify("安装包已不在，可重新打包后再试")
+            launch_install_safely(staged) -> notify("正在安装…")
+            else -> notify("调起安装失败，可重新打包后再试")
+        }
+    }
+
+    private fun launch_install_safely(staged: File): Boolean =
+        runCatching { launch_install(staged) }.isSuccess
 
     override fun share(file: File, mimeType: String) {
         plugin_host.scope.launch {

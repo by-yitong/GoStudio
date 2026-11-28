@@ -288,8 +288,9 @@ fun validateManifest(json: JSONObject): List<String> {
             }
         }
     }
-    fun checkFormFields(fields: JSONArray, where: String) {
-        val fieldTypes = setOf("text", "select", "boolean")
+    fun checkFormFields(fields: JSONArray, where: String, allowImage: Boolean = false) {
+        val fieldTypes = setOf("text", "select", "boolean", "image")
+        val siblingIds = (0 until fields.length()).map { fields.optJSONObject(it)?.optString("id", "").orEmpty() }.toSet()
         for (i in 0 until fields.length()) {
             val field = fields.optJSONObject(i) ?: continue
             val fieldId = field.optString("id", "?")
@@ -301,7 +302,22 @@ fun validateManifest(json: JSONObject): List<String> {
             }
             val type = field.optString("type", "text")
             if (type.isNotEmpty() && type !in fieldTypes) {
-                errors.add("$where 字段「$fieldId」的 type「$type」不在允许范围(text / select / boolean)")
+                errors.add("$where 字段「$fieldId」的 type「$type」不在允许范围(text / select / boolean / image)")
+            }
+            if (type == "image" && !allowImage) {
+                errors.add("$where 字段「$fieldId」的 type「image」只能用在 projectTemplates 里")
+            }
+            val auto = field.optString("auto", "")
+            if (auto.isNotBlank()) {
+                val placeholders = Regex("\\{\\{(slug:)?([A-Za-z0-9_]+)\\}\\}").findAll(auto).count()
+                if (type != "text") errors.add("$where 字段「$fieldId」的 auto 只支持 text 类型")
+                if (auto.split("{{").size - 1 != placeholders || auto.split("}}").size - 1 != placeholders) {
+                    errors.add("$where 字段「$fieldId」的 auto「$auto」不是合法的规则(应写成 {{<字段id>}} 或 {{slug:<字段id>}})")
+                } else for (match in Regex("\\{\\{(slug:)?([A-Za-z0-9_]+)\\}\\}").findAll(auto)) {
+                    if (match.groupValues[2] !in siblingIds) {
+                        errors.add("$where 字段「$fieldId」的 auto 引用了不存在的字段「${match.groupValues[2]}」")
+                    }
+                }
             }
         }
     }
@@ -318,7 +334,14 @@ fun validateManifest(json: JSONObject): List<String> {
     json.optJSONArray("projectTemplates")?.let { array ->
         for (i in 0 until array.length()) {
             val template = array.optJSONObject(i) ?: continue
-            template.optJSONArray("fields")?.let { checkFormFields(it, "projectTemplates[$i]") }
+            template.optJSONArray("fields")?.let { checkFormFields(it, "projectTemplates[$i]", allowImage = true) }
+            val nameField = template.optString("projectNameField", "")
+            if (nameField.isNotEmpty()) {
+                val fieldIds = template.optJSONArray("fields")?.let { fields ->
+                    (0 until fields.length()).map { fields.optJSONObject(it)?.optString("id", "").orEmpty() }.toSet()
+                }.orEmpty()
+                if (nameField !in fieldIds) errors.add("projectTemplates[$i] 的 projectNameField「$nameField」在 fields 里找不到")
+            }
         }
     }
     val scopes = setOf("plugin", "editor", "project")

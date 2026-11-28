@@ -14,7 +14,8 @@ data class tool_def(val owner: String, val id: String, val name: String, val ico
                     val fields: List<form_field_def>, val timeout_millis: Long) { val key: String get() = "$owner/$id" }
 data class project_template_def(val owner: String, val id: String, val title: String, val icon: String, val description: String,
                                 val fields: List<form_field_def>, val directory: File?, val after_create: List<String>,
-                                val config: Map<String, String>, val hidden: Boolean = false) { val key: String get() = "$owner/$id" }
+                                val config: Map<String, String>, val hidden: Boolean = false,
+                                val project_name_field: String? = null) { val key: String get() = "$owner/$id" }
 data class project_kind_def(val owner: String, val id: String, val title: String, val template: String?, val icon: String?,
                             val markers: List<String>, val actions: Map<String, String>)
 data class language_def(val owner: String, val id: String, val name: String, val extensions: List<String>, val file_names: List<String>,
@@ -55,7 +56,8 @@ interface toolchain_log {
 data class configuration_def(val owner: String, val key: String, val title: String, val description: String,
                              val type: String, val default: Any?, val options: List<form_field_option>, val scope: String)
 data class form_field_def(val id: String, val title: String, val type: String, val default: String?, val placeholder: String?,
-                          val required: Boolean, val pattern: String?, val options: List<form_field_option>)
+                          val required: Boolean, val pattern: String?, val options: List<form_field_option>,
+                          val auto: String? = null)
 data class form_field_option(val value: String, val label: String)
 
 data class settings_page_def(val owner: String, val id: String, val title: String, val view: String)

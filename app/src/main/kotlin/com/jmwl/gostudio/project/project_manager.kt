@@ -1,6 +1,7 @@
 package com.jmwl.gostudio.project
 
 import com.jmwl.gostudio.pluginruntime.project_template_def
+import com.jmwl.gostudio.pluginruntime.template_form_rules
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
 import com.jmwl.gostudio.toolchain.toolchain_manager
 
@@ -26,7 +27,6 @@ object project_manager {
     private const val legacy_project_config_file_name = ".xcode-project.json"
     private const val go_mod_file_name = "go.mod"
     private val json = GsonBuilder().setPrettyPrinting().create()
-    private val valid_project_name = Regex("^[a-zA-Z_][a-zA-Z0-9_]*$")
     private val supported_goos = setOf("linux", "darwin", "android", "windows", "freebsd")
     private val supported_goarch = setOf("amd64", "arm64", "386", "arm")
     private val supported_build_types = setOf("Debug", "Release")
@@ -62,18 +62,20 @@ object project_manager {
         name: String,
         template_id: String,
         field_values: Map<String, String> = emptyMap(),
+        field_images: Map<String, String> = emptyMap(),
+        content_resolver: android.content.ContentResolver? = null,
         log: (String) -> Unit = {}
     ): Result<project_creation_result> = withContext(Dispatchers.IO) {
         try {
             val project_name = name.trim()
 
-            if (!valid_project_name.matches(project_name)) {
-                return@withContext Result.failure(IllegalArgumentException("项目名称只能包含字母、数字和下划线，且不能以数字开头"))
-            }
-
             val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
             val template = registry.project_templates.value.firstOrNull { it.id == template_id }
                 ?: return@withContext Result.failure(IllegalArgumentException("未知模板: $template_id"))
+
+            template_form_rules.project_name_error(project_name, template)?.let { reason ->
+                return@withContext Result.failure(IllegalArgumentException(reason))
+            }
 
             val values = project_template_engine.render_values(project_name, template, field_values).toMutableMap()
             val field_errors = project_template_engine.validate_fields(template, values)
@@ -104,6 +106,8 @@ object project_manager {
                 return@withContext Result.failure(IllegalStateException(render_result.message ?: "生成项目文件失败"))
             }
 
+            apply_field_images(project_dir, template, values, field_images, content_resolver, log)
+
             synchronized(project_config_lock) {
                 val config_file = project_config_file(project_dir)
                 val root = build_new_project_config_root(
@@ -132,6 +136,32 @@ object project_manager {
         }
     }
 
+    private fun apply_field_images(
+        project_dir: File,
+        template: project_template_def,
+        values: Map<String, String>,
+        field_images: Map<String, String>,
+        content_resolver: android.content.ContentResolver?,
+        log: (String) -> Unit
+    ) {
+        if (field_images.isEmpty() || content_resolver == null) return
+        for ((field_id, uri_text) in field_images) {
+            val field = template.fields.firstOrNull { it.id == field_id && it.type == "image" } ?: continue
+            val target = image_target_within(project_dir, values[field_id]?.takeIf { it.isNotBlank() } ?: field.default)
+                ?: continue
+            if (!write_square_icon_png(content_resolver, uri_text, target)) {
+                log("图标读取失败，已使用默认图标")
+            }
+        }
+    }
+
+    internal fun image_target_within(project_dir: File, relative: String?): File? {
+        if (relative.isNullOrBlank()) return null
+        val target = runCatching { File(project_dir, relative).canonicalFile }.getOrNull() ?: return null
+        val root = project_dir.canonicalPath + File.separator
+        return target.takeIf { it.path.startsWith(root) }
+    }
+
     private fun apply_template_config(
         root: JsonObject,
         config: Map<String, String>,
@@ -142,7 +172,7 @@ object project_manager {
             val value = project_template_engine.render_text(raw_value, values)
             when (path) {
                 "app.app_name" -> json_element_set(root, path, JsonPrimitive(value.ifBlank { project_name }))
-                "app.package_name" -> json_element_set(root, path, JsonPrimitive(value.ifBlank { "com.gs.$project_name" }))
+                "app.package_name" -> json_element_set(root, path, JsonPrimitive(value.ifBlank { "com.gs.${template_form_rules.slug(project_name)}" }))
                 "app.version_name" -> json_element_set(root, path, JsonPrimitive(value))
                 "app.version_code" -> value.toIntOrNull()?.let { json_element_set(root, path, JsonPrimitive(it)) }
                 "app.icon_path" -> json_element_set(root, path, JsonPrimitive(value))

@@ -10,7 +10,7 @@ object plugin_manifest_validator {
     private val known_containers = setOf("sheet", "page", "screen", "editor.panel", "editor.output")
     private val known_locations = setOf("editor.more", "editor.toolbar", "fileTree.context", "project.actions", "tools.page", "settings.main")
     private val known_toolchain_categories = setOf("core", "languageServer", "development")
-    private val known_field_types = setOf("text", "select", "boolean")
+    private val known_field_types = setOf("text", "select", "boolean", "image")
     private val known_configuration_types = setOf("boolean", "string", "number", "select")
     private val known_configuration_scopes = setOf("plugin", "editor", "project")
     private val action_keys = setOf("run", "build", "preview", "pack", "design")
@@ -83,13 +83,40 @@ object plugin_manifest_validator {
             if (tool.timeout_millis <= 0) {
                 reasons += "工具「${tool.id}」的 timeoutMs 应大于 0"
             }
-            for (reason in field_reasons_of("工具「${tool.id}」", tool.fields)) {
+            for (reason in field_reasons_of("工具「${tool.id}」", tool.fields, allow_image = false)) {
                 reasons += reason
             }
         }
         for (template in manifest.project_templates) {
-            for (reason in field_reasons_of("项目模板「${template.id}」", template.fields)) {
+            val owner = "项目模板「${template.id}」"
+            for (reason in field_reasons_of(owner, template.fields, allow_image = true)) {
                 reasons += reason
+            }
+            val field_ids = template.fields.map { it.id }.toSet()
+            val name_field = template.project_name_field
+            if (name_field != null) {
+                val named = template.fields.firstOrNull { it.id == name_field }
+                if (named == null) {
+                    reasons += "${owner}的 projectNameField「$name_field」在 fields 里找不到"
+                } else if (named.type != "text") {
+                    reasons += "${owner}的 projectNameField「$name_field」只能是 text 类型的字段"
+                }
+            }
+            for (field in template.fields) {
+                val auto = field.auto
+                if (auto != null) {
+                    if (auto.isBlank() || template_form_rules.has_malformed_placeholder(auto)) {
+                        reasons += "${owner}的字段「${field.id}」的 auto「$auto」不是合法的规则(应写成 {{<字段id>}} 或 {{slug:<字段id>}})"
+                    }
+                    for (reference in template_form_rules.references(auto)) {
+                        if (reference !in field_ids) {
+                            reasons += "${owner}的字段「${field.id}」的 auto 引用了不存在的字段「$reference」"
+                        }
+                    }
+                }
+                if (field.type == "image" && !template_form_rules.is_safe_relative_path(field.default)) {
+                    reasons += "${owner}的图片字段「${field.id}」需要用 default 指定模板里的图片相对路径(如 icon.png)"
+                }
             }
         }
         for (configuration in manifest.configurations) {
@@ -154,15 +181,20 @@ object plugin_manifest_validator {
         return reasons
     }
 
-    private fun field_reasons_of(owner: String, fields: List<manifest_form_field>): List<String> {
+    private fun field_reasons_of(owner: String, fields: List<manifest_form_field>, allow_image: Boolean): List<String> {
         val reasons = mutableListOf<String>()
         for (field in fields) {
-            if (field.type !in known_field_types) {
-                reasons += "${owner}的字段「${field.id}」的 type「${field.type}」无法识别"
+            val type_known = field.type in known_field_types && (allow_image || field.type != "image")
+            if (!type_known) {
+                val hint = if (field.type == "image") "(图片字段只能用在 projectTemplates 里)" else ""
+                reasons += "${owner}的字段「${field.id}」的 type「${field.type}」无法识别$hint"
             }
             val pattern = field.pattern
             if (pattern != null && runCatching { Regex(pattern) }.isFailure) {
                 reasons += "${owner}的字段「${field.id}」的 pattern「$pattern」不是合法正则"
+            }
+            if (field.auto != null && field.type != "text") {
+                reasons += "${owner}的字段「${field.id}」的 auto 只支持 text 类型"
             }
         }
         return reasons

@@ -89,10 +89,37 @@ class app_ui_manifest_test {
         assertThat(File(template_root, "layout.xml").isFile).isTrue()
         assertThat(File(template_root, "floats/note.xml").isFile).isTrue()
         val go_mod = File(template_root, "go.mod").readText()
-        assertThat(go_mod).contains("{{projectName}}")
+        assertThat(go_mod.lines().first()).isEqualTo("module app")
+        assertThat(go_mod).doesNotContain("{{projectName}}")
         assertThat(go_mod).contains("replace gostudio/appsdk => ./gostudio")
         assertThat(File(template_root, "gostudio/gostudio.go").isFile).isTrue()
         assertThat(File(template_root, "gostudio/sdk_version.txt").isFile).isTrue()
+    }
+
+    @Test
+    fun `template takes the app name as project name, auto fills package name and ships a default icon`() {
+        val template = manifest().project_templates.single()
+
+        assertThat(template.project_name_field).isEqualTo("appName")
+        val fields = template.fields.associateBy { it.id }
+        assertThat(fields.keys).containsExactly("appName", "packageName", "icon")
+        assertThat(fields["appName"]!!.required).isTrue()
+        assertThat(fields["packageName"]!!.required).isTrue()
+        assertThat(fields["packageName"]!!.auto).isEqualTo("com.gs.{{slug:appName}}")
+        assertThat(fields["icon"]!!.type).isEqualTo("image")
+        assertThat(fields["icon"]!!.default).isEqualTo("icon.png")
+        assertThat(template.config).containsExactly(
+            "app.app_name", "{{appName}}",
+            "app.package_name", "{{packageName}}",
+            "app.icon_path", "{{icon}}"
+        )
+
+        val template_root = module_file("plugin-assets/template")
+        assertThat(File(template_root, "icon.png").isFile).isTrue()
+        val icon = File(template_root, "icon.png").readBytes()
+        assertThat(String(icon, 1, 3, Charsets.US_ASCII)).isEqualTo("PNG")
+        assertThat(png_width(icon)).isEqualTo(192)
+        assertThat(png_height(icon)).isEqualTo(192)
     }
 
     @Test
@@ -119,6 +146,13 @@ class app_ui_manifest_test {
         val install = zig.install as com.jmwl.gostudio.pluginruntime.toolchain_recipe.apk
         assertThat(install.packages).contains("zig")
     }
+
+    private fun big_endian(bytes: ByteArray, start: Int): Int =
+        (0 until 4).fold(0) { value, index -> (value shl 8) or (bytes[start + index].toInt() and 0xFF) }
+
+    private fun png_width(bytes: ByteArray): Int = big_endian(bytes, 16)
+
+    private fun png_height(bytes: ByteArray): Int = big_endian(bytes, 20)
 
     @Test
     fun `pack auto install setting is a plugin-scoped boolean defaulting to true`() {

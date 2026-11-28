@@ -43,7 +43,7 @@ internal class app_ui_commands(private val services: PluginContext) {
             upgrade_sdk(project)
             val settings = read_app_project_settings(services.workspace, project)
             val bin_dir = File(project.root, "bin").apply { mkdirs() }
-            val output = File(bin_dir, project.root.name).absolutePath
+            val output = File(bin_dir, HOST_BINARY_NAME).absolutePath
             val ok = run_build_task(
                 title = "运行 ${project.name}",
                 project = project,
@@ -68,7 +68,7 @@ internal class app_ui_commands(private val services: PluginContext) {
             upgrade_sdk(project)
             val settings = read_app_project_settings(services.workspace, project)
             val bin_dir = File(project.root, "bin").apply { mkdirs() }
-            val output = File(bin_dir, project.root.name).absolutePath
+            val output = File(bin_dir, HOST_BINARY_NAME).absolutePath
             val ok = run_build_task(
                 title = "构建 ${project.name}",
                 project = project,
@@ -126,8 +126,7 @@ internal class app_ui_commands(private val services: PluginContext) {
                 return
             }
 
-            val package_name = settings.package_name.ifBlank { "com.gs.${project.name}" }
-            val effective_package = if (valid_android_package_name(package_name)) package_name else "com.gs.${project.name}"
+            val effective_package = effective_package_name(settings.package_name, project.name)
             val output_apk = File(bin_dir, project.name + ".apk")
             val packed = withContext(Dispatchers.IO) {
                 apk_packer.pack(
@@ -295,8 +294,6 @@ internal class app_ui_commands(private val services: PluginContext) {
         }
         if (services.ui.installApk(install_copy)) {
             services.ui.toast("正在安装…")
-        } else {
-            services.ui.toast("未授予安装权限,APK 在 ${apk_file.name}")
         }
     }
 

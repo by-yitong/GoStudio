@@ -41,7 +41,13 @@ object project_creation_runner {
     val is_running: Boolean
         get() = _state.value is project_creation_state.running
 
-    fun start(name: String, template_id: String, field_values: Map<String, String>) {
+    fun start(
+        name: String,
+        template_id: String,
+        field_values: Map<String, String>,
+        field_images: Map<String, String> = emptyMap(),
+        content_resolver: android.content.ContentResolver? = null
+    ) {
         if (is_running) return
         val sequence = sequences.incrementAndGet()
         _state.value = project_creation_state.running(project_name = name, log_tail = "", sequence = sequence)
@@ -50,6 +56,8 @@ object project_creation_runner {
                 name = name,
                 template_id = template_id,
                 field_values = field_values,
+                field_images = field_images,
+                content_resolver = content_resolver,
                 log = { line ->
                     _state.update { current ->
                         (current as? project_creation_state.running)?.copy(log_tail = line) ?: current

@@ -91,15 +91,17 @@
       "id": "demo-app",
       "title": "示例 Demo 项目",
       "icon": "Widgets",
-      "description": "官方示例模板:纯文本小项目,不依赖 Go,演示字段、占位符与 afterCreate",
+      "description": "官方示例模板:纯文本小项目,不依赖 Go,演示字段、自动填写、占位符与 afterCreate",
       "directory": "assets/demo-template",
       "fields": [
         { "id": "author", "title": "作者名", "type": "text", "required": true, "placeholder": "会写进生成的文件里" },
+        { "id": "authorSlug", "title": "作者标识", "type": "text", "auto": "{{slug:author}}", "placeholder": "根据作者名自动生成,可以改" },
         { "id": "greeting", "title": "问候语", "type": "text", "default": "你好" }
       ],
       "config": {
         "app.app_name": "{{projectName}}",
-        "demo.author": "{{author}}"
+        "demo.author": "{{author}}",
+        "demo.author_slug": "{{authorSlug}}"
       },
       "afterCreate": ["echo after-create-ok > after-create.txt"]
     }
