@@ -3131,15 +3131,41 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun current_line_comment_action(): Boolean? {
-        return current_line_comment_state()?.should_uncomment
+        val file_path = state.current_file_path ?: return null
+        return if (is_xml_file(file_path)) {
+            current_xml_block_comment_state()?.should_uncomment
+        } else {
+            current_line_comment_state()?.should_uncomment
+        }
     }
 
     private fun current_line_comment_state(): editor_line_comment_state? {
+        val line_range = comment_target_line_range() ?: return null
+        val text = editor.text
+        val target_lines = line_range.map { line -> line to text.getLineString(line) }
+        return create_line_comment_state(target_lines)
+    }
+
+    /**
+     * XML 文件的注释切换状态。判断内容是否已经在注释里要看它前面的行，
+     * 所以把整个文档的行都交给纯函数（规则见 create_xml_block_comment_state）。
+     */
+    private fun current_xml_block_comment_state(): xml_block_comment_state? {
+        val line_range = comment_target_line_range() ?: return null
+        val text = editor.text
+        val lines = List(text.lineCount) { line -> text.getLineString(line) }
+        return create_xml_block_comment_state(lines, line_range.first, line_range.last)
+    }
+
+    /**
+     * 注释切换的目标行范围（含两端）：选区覆盖的行，没有选区就是光标所在行；
+     * 选区结尾正好停在下一行行首时，那一行不算。
+     */
+    private fun comment_target_line_range(): IntRange? {
         if (state.current_file_path == null) return null
 
         val cursor = editor.cursor
-        val text = editor.text
-        val line_count = text.lineCount
+        val line_count = editor.text.lineCount
         if (line_count <= 0) return null
 
         var start_line = cursor.leftLine.coerceIn(0, line_count - 1)
@@ -3154,12 +3180,22 @@ class editor_activity : ComponentActivity() {
             end_line--
         }
 
-        val target_lines = (start_line..end_line).map { line -> line to text.getLineString(line) }
-        return create_line_comment_state(target_lines)
+        return start_line..end_line
+    }
+
+    /** 是否 XML 文件（layout.xml 等）。以语法映射为准，不另写后缀判断。 */
+    private fun is_xml_file(file_path: String): Boolean {
+        return gostudio_application.language_scope_name(file_path) == "text.xml"
     }
 
     private fun toggle_line_comment() {
-        if (state.read_only || state.current_file_path == null) return
+        if (state.read_only) return
+        val file_path = state.current_file_path ?: return
+
+        if (is_xml_file(file_path)) {
+            toggle_xml_block_comment()
+            return
+        }
 
         val comment_state = current_line_comment_state() ?: return
         val text = editor.text
@@ -3180,6 +3216,32 @@ class editor_activity : ComponentActivity() {
                     }
                 } else if (!is_line_commented(line_text)) {
                     text.insert(line, indent_length, "// ")
+                }
+            }
+        } finally {
+            text.endBatchEdit()
+        }
+
+        update_history_state()
+        editor.invalidate()
+    }
+
+    /**
+     * XML 文件的注释切换（规则见 create_xml_block_comment_state）：
+     * 两处定界符在同一个批次里改完，一次撤销就能整体还原。
+     */
+    private fun toggle_xml_block_comment() {
+        val comment_state = current_xml_block_comment_state() ?: return
+        val text = editor.text
+
+        text.beginBatchEdit()
+        try {
+            comment_state.edits.forEach { edit ->
+                val end_column = edit.column + edit.removed_length
+                when {
+                    edit.removed_length == 0 -> text.insert(edit.line, edit.column, edit.inserted_text)
+                    edit.inserted_text.isEmpty() -> text.delete(edit.line, edit.column, edit.line, end_column)
+                    else -> text.replace(edit.line, edit.column, edit.line, end_column, edit.inserted_text)
                 }
             }
         } finally {
