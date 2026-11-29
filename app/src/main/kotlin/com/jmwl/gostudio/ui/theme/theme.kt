@@ -304,8 +304,15 @@ object app_theme_provider {
         get() = local_app_theme_color.current
 }
 
+/**
+ * 全局 UI 主题。所有 Compose 页面都包在它里面。
+ *
+ * @param manage_system_bars 要不要顺手把窗口改成沉浸式系统栏（透明状态栏、按深浅设图标）。默认要；
+ * 运行界面例外——那里盖着一层 IDE 风格的日志浮层，但系统栏归被运行的项目管（status_bar_color 等接口）
+ */
 @Composable
 fun app_theme_provider(
+    manage_system_bars: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -324,7 +331,7 @@ fun app_theme_provider(
     }
     val accent = normalized_accent(seed, is_dark_theme)
     
-    setup_system_bars(is_dark_theme)
+    if (manage_system_bars) setup_system_bars(is_dark_theme)
     
     val scaled_density = LocalDensity.current.density * scale_value
     val base_colors = if (is_dark_theme) dark_app_colors else light_app_colors

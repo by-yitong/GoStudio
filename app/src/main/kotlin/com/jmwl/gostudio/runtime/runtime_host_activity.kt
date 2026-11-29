@@ -85,10 +85,8 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     private lateinit var project_dir: File
     private val views_by_id = mutableMapOf<String, View>()
     private var bridge: runtime_bridge? = null
-    private var log_view: TextView? = null
-    private var log_scroll: ScrollView? = null
-    private var log_header: TextView? = null
-    private var log_expanded = true
+    /** 运行日志：往 [runtime_log_state.append] 里写，画出来的是盖在界面上的日志浮层。 */
+    private val log_state = runtime_log_state()
     private val started = AtomicBoolean(false)
     private var layout_error: String? = null
     /** 页面栈：app.ShowPage 压入新布局，返回键出栈回到上一页。 */
@@ -96,7 +94,6 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     private lateinit var page_container: FrameLayout
     /** setContentView 的根（含背景色），主题刷新/recreate 恢复时对它 apply_tree。 */
     private var content_root: View? = null
-    private val log_lines = ArrayDeque<String>()
     private lateinit var floating_windows: floating_window_manager
     /** 底部弹窗 / 自定义布局居中弹窗；同一时刻各只保留一个。 */
     private lateinit var overlays: runtime_overlay_manager
@@ -398,9 +395,7 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
                         bridge?.send_event("", "drawer_closed", text = drawer_view_side(drawerView))
                     }
                 })
-    }
-
-    /** 业务布局 + 底部日志浮层。 */
+        }
     }
 
     /** 抽屉子 view 的 layout_gravity -> "start"/"end" 文案。 */
@@ -459,6 +454,10 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
         return scroll
     }
 
+    /**
+     * 业务布局 + 日志浮层。日志不占布局：收着时是右下角一枚悬浮按钮，点开是浮在底部的一块面板，
+     * 被运行的界面占满整屏、照常可点。
+     */
     private fun build_content(root: View): View {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(com.google.android.material.color.MaterialColors.getColor(frame, com.google.android.material.R.attr.colorSurface))
@@ -466,67 +465,13 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
             root,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-
-        val density = resources.displayMetrics.density
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#E61B1C1F"))
-        }
-        val header = TextView(this).apply {
-            text = "运行日志    ▾"
-            setTextColor(Color.parseColor("#5CCFE6"))
-            textSize = 12f
-            setPadding((density * 14).toInt(), (density * 9).toInt(), (density * 14).toInt(), (density * 9).toInt())
-            setOnClickListener {
-                log_expanded = !log_expanded
-                log_scroll?.visibility = if (log_expanded) View.VISIBLE else View.GONE
-                text = if (log_expanded) "运行日志    ▾" else "运行日志    ▸"
-            }
-        }
-        log_header = header
-        val scroll = ScrollView(this)
-        log_scroll = scroll
-        log_view = TextView(this).apply {
-            setTextIsSelectable(true)
-            setTextColor(Color.parseColor("#E6E6E6"))
-            textSize = 11f
-            setPadding((density * 14).toInt(), (density * 8).toInt(), (density * 14).toInt(), (density * 12).toInt())
-        }
-        scroll.addView(
-            log_view,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        scroll.setBackgroundColor(Color.parseColor("#F0101013"))
-        panel.addView(
-            header,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        panel.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (density * 136).toInt()
-            )
-        )
-        frame.addView(
-            panel,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            )
-        )
+        attach_runtime_log_overlay(frame, log_state)
         return frame
     }
 
+    /** 加一行日志。可以在任何线程调用。 */
     private fun append_log(line: String) {
-        val view = log_view ?: return
-        synchronized(log_lines) {
-            log_lines.addLast(line)
-            while (log_lines.size > max_log_lines) log_lines.removeFirst()
-            view.text = log_lines.joinToString("\n")
-        }
-        log_scroll?.post { log_scroll?.fullScroll(ScrollView.FOCUS_DOWN) }
+        runOnUiThread { log_state.append(line) }
     }
 
     // ---- Go -> 宿主 UI ----
@@ -1241,7 +1186,6 @@ class runtime_host_activity : AppCompatActivity(), runtime_bridge.protocol_handl
     }
 
     companion object {
-        private const val max_log_lines = 200
         private const val request_gallery_save = 7001
         const val EXTRA_PROJECT_DIR = "project_dir"
     }
