@@ -1,0 +1,118 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "XML",
+  "scopeName": "text.xml",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#cdata" },
+    { "include": "#doctype" },
+    { "include": "#processingInstruction" },
+    { "include": "#tag" },
+    { "include": "#entity" }
+  ],
+  "repository": {
+    "comment": {
+      "begin": "<!--",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.xml" } },
+      "end": "-->",
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.xml" } },
+      "name": "comment.block.xml"
+    },
+    "cdata": {
+      "begin": "<!\\[CDATA\\[",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.xml" } },
+      "end": "\\]\\]>",
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.xml" } },
+      "name": "string.unquoted.cdata.xml"
+    },
+    "doctype": {
+      "begin": "(<!)(DOCTYPE)\\b",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.xml" },
+        "2": { "name": "keyword.other.doctype.xml" }
+      },
+      "end": ">",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.xml" } },
+      "name": "meta.tag.sgml.doctype.xml",
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#internalSubset" },
+        { "match": "\\b(?i:SYSTEM|PUBLIC)\\b", "name": "keyword.other.doctype.xml" },
+        { "match": "[A-Za-z_][A-Za-z0-9_.:\\-]*", "name": "entity.name.type.xml" }
+      ]
+    },
+    "internalSubset": {
+      "begin": "\\[",
+      "beginCaptures": { "0": { "name": "punctuation.section.brackets.begin.xml" } },
+      "end": "\\]",
+      "endCaptures": { "0": { "name": "punctuation.section.brackets.end.xml" } },
+      "name": "meta.internal-subset.xml",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "match": "<!", "name": "punctuation.definition.tag.xml" },
+        { "match": ">", "name": "punctuation.definition.tag.xml" },
+        { "match": "\\b(?i:ELEMENT|ATTLIST|ENTITY|NOTATION|NDATA|INCLUDE|IGNORE)\\b", "name": "keyword.other.doctype.xml" }
+      ]
+    },
+    "processingInstruction": {
+      "begin": "(<\\?)([A-Za-z_][A-Za-z0-9_.:\\-]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.xml" },
+        "2": { "name": "entity.name.tag.xml" }
+      },
+      "end": "\\?>",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.xml" } },
+      "name": "meta.tag.preprocessor.xml",
+      "patterns": [
+        { "include": "#attribute" },
+        { "include": "#string" },
+        { "include": "#equals" }
+      ]
+    },
+    "tag": {
+      "begin": "(</?)([A-Za-z_][A-Za-z0-9_.:\\-]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.xml" },
+        "2": { "name": "entity.name.tag.xml" }
+      },
+      "end": "(/?>)",
+      "endCaptures": { "1": { "name": "punctuation.definition.tag.end.xml" } },
+      "name": "meta.tag.xml",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#attribute" },
+        { "include": "#string" },
+        { "include": "#equals" }
+      ]
+    },
+    "attribute": {
+      "match": "[A-Za-z_][A-Za-z0-9_.:\\-]*(?=\\s*=)",
+      "name": "entity.other.attribute-name.xml"
+    },
+    "equals": {
+      "match": "=",
+      "name": "punctuation.separator.key-value.xml"
+    },
+    "string": {
+      "patterns": [
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.xml",
+          "patterns": [{ "include": "#entity" }]
+        },
+        {
+          "begin": "'",
+          "end": "'",
+          "name": "string.quoted.single.xml",
+          "patterns": [{ "include": "#entity" }]
+        }
+      ]
+    },
+    "entity": {
+      "match": "&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z_][A-Za-z0-9.:\\-]*);",
+      "name": "constant.character.escape.xml"
+    }
+  }
+}

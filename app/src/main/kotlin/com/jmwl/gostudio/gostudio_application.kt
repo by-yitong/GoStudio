@@ -25,6 +25,23 @@ class gostudio_application : Application() {
 
     companion object {
         lateinit var instance: gostudio_application
+
+        /**
+         * 文件名（或路径）→ TextMate 语法 scope。与 assets/textmate/languages.json 注册的
+         * scopeName 一一对应，新增语法时两处一起改。
+         */
+        fun language_scope_name(file_name: String): String {
+            return when {
+                file_name.endsWith(".go", ignoreCase = true) -> "source.go"
+                file_name.equals("go.mod", ignoreCase = true) -> "source.go"
+                file_name.equals("go.sum", ignoreCase = true) -> "source.go"
+                file_name.endsWith(".json", ignoreCase = true) -> "source.json"
+                file_name.equals(".env", ignoreCase = true) ||
+                    file_name.startsWith(".env.", ignoreCase = true) -> "source.dotenv"
+                file_name.endsWith(".xml", ignoreCase = true) -> "text.xml"
+                else -> "source.go" // GoStudio 默认按 Go 处理
+            }
+        }
     }
 
     private var textmate_initialized = false
@@ -109,17 +126,7 @@ class gostudio_application : Application() {
         }
     }
 
-    fun get_language_scope_name(file_name: String): String {
-        return when {
-            file_name.endsWith(".go", ignoreCase = true) -> "source.go"
-            file_name.equals("go.mod", ignoreCase = true) -> "source.go"
-            file_name.equals("go.sum", ignoreCase = true) -> "source.go"
-            file_name.endsWith(".json", ignoreCase = true) -> "source.json"
-            file_name.equals(".env", ignoreCase = true) ||
-                file_name.startsWith(".env.", ignoreCase = true) -> "source.dotenv"
-            else -> "source.go" // GoStudio 默认按 Go 处理
-        }
-    }
+    fun get_language_scope_name(file_name: String): String = language_scope_name(file_name)
 
     fun create_textmate_language(file_name: String): TextMateLanguage? {
         if (!textmate_initialized) return null

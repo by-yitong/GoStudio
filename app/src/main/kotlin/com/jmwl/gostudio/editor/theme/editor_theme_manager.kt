@@ -386,6 +386,9 @@ object editor_theme_manager {
             current.put("tokenColors", defaults.optJSONArray("tokenColors"))
             changed = true
         }
+        if (merge_missing_default_token_colors(current, defaults)) {
+            changed = true
+        }
 
         if (changed) {
             write_theme_json(theme_file, current)
@@ -437,4 +440,32 @@ object editor_theme_manager {
             override fun getFilePath(): String = theme_file.absolutePath
         }
     }
+}
+
+/**
+ * 把默认主题里新增、而用户主题还没有的语法高亮规则追加到用户主题末尾。
+ *
+ * 用户主题文件是首次启动时从默认主题拷贝的副本，之后默认主题新增的规则
+ * （例如 XML 标签名）不会自动出现在已有安装里，新语法就只剩默认文字色。
+ * 规则按 name 识别：只追加缺失项，不覆盖用户改过颜色的同名规则。
+ *
+ * @return 用户主题是否有改动
+ */
+internal fun merge_missing_default_token_colors(current: JSONObject, defaults: JSONObject): Boolean {
+    val current_tokens = current.optJSONArray("tokenColors") ?: return false
+    val default_tokens = defaults.optJSONArray("tokenColors") ?: return false
+
+    val current_names = (0 until current_tokens.length())
+        .mapNotNull { current_tokens.optJSONObject(it)?.optString("name")?.trim() }
+        .filter { it.isNotEmpty() }
+        .toMutableSet()
+    var changed = false
+    for (index in 0 until default_tokens.length()) {
+        val rule = default_tokens.optJSONObject(index) ?: continue
+        val name = rule.optString("name").trim()
+        if (name.isEmpty() || !current_names.add(name)) continue
+        current_tokens.put(rule)
+        changed = true
+    }
+    return changed
 }

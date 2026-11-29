@@ -186,6 +186,11 @@
       "scope": ["entity.name.label", "variable.other.label"],
       "settings": { "foreground": "#C76B29" }
     },
+    {
+      "name": "XML 标签名",
+      "scope": ["entity.name.tag"],
+      "settings": { "foreground": "#2B62D9" }
+    },
 
     {
       "name": "无效代码",
