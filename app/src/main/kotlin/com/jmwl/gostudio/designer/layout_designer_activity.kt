@@ -1,46 +1,38 @@
 package com.jmwl.gostudio.designer
 
-import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.jmwl.gostudio.runtime.runtime_layout_loader
+import androidx.lifecycle.lifecycleScope
+import com.jmwl.gostudio.runtime.app_ui_builder
+import com.jmwl.gostudio.runtime.runtime_host_activity
 import com.jmwl.gostudio.runtime.strip_xml_comments
 import com.jmwl.gostudio.ui.toast.app_toast
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * AndLua 式布局设计器（独立页面，底部弹窗一体化交互）：
- * 中间=实时预览（点选组件弹底部属性面板，就地编辑即改即生效）/ 顶栏=组件树、条件添加按钮、保存。
- * 属性未覆盖的类型经「更多属性」走原对话框兜底；添加目录与组件树全部走底部弹窗（见 layout_designer_sheets.kt）。
- * 通过 Intent 传入项目目录，读取 layout.xml；返回时写回结果。
- * 可选 EXTRA_LAYOUT_FILE 指定编辑项目内其他 xml 布局文件（默认 layout.xml）。
+ * AndLua 式布局设计器（独立页面）：左侧组件栏、右侧实时预览、预览底部操作栏，属性在浮层里就地编辑、
+ * 即改即生效。属性类型和编辑方式见 property_spec_for；放置位置的推断、历史记录等纯逻辑见 layout_designer_editing.kt。
+ *
+ * 通过 Intent 传入项目目录，读取要编辑的布局文件（[EXTRA_LAYOUT_FILE]，默认 layout.xml）；
+ * 顶部的文件标签栏可以在项目里的各个 xml 布局之间切换。保存只写盘、不离开设计器；
+ * 返回时用结果告诉编辑器这次写过哪些文件（[EXTRA_SAVED_FILES]），要跳事件代码时再带上事件信息。
+ * 顶栏的运行键在这里构建项目、打开运行界面，退出运行回到设计器。
  */
 class layout_designer_activity : androidx.activity.ComponentActivity() {
+
+    /** 这次进设计器以来写到盘上的文件：退出时告诉编辑器刷新它们。 */
+    private val saved_paths = linkedSetOf<String>()
+    private var build_job: Job? = null
+    private val build_state = designer_build_state()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,29 +53,97 @@ class layout_designer_activity : androidx.activity.ComponentActivity() {
 
         // 沉浸式系统栏：透明状态栏 + 由主题决定图标深浅（app_theme_provider 内统一处理）
         enableEdgeToEdge()
+        val project = File(project_dir)
         setContent {
             app_theme_provider {
                 designer_screen(
-                    initial_xml = initial,
+                    initial_file = layout_file,
                     initial_tree = initial_tree,
-                    project_dir = File(project_dir),
-                    on_save = { xml ->
-                        layout_file.writeText(xml)
-                        setResult(RESULT_OK, saved_result(layout_file))
-                        finish()
-                    },
-                    on_open_event = { xml, component_id, event_type, component_tag ->
-                        layout_file.writeText(xml)
+                    project_dir = project,
+                    on_save = ::write_files,
+                    on_open_event = { saved, component_id, event_type, component_tag ->
+                        if (!write_files(listOf(saved))) return@designer_screen
                         setResult(
                             RESULT_OK,
-                            saved_result(layout_file)
+                            saved_result()
                                 .putExtra(EXTRA_EVENT_COMPONENT_ID, component_id)
                                 .putExtra(EXTRA_EVENT_TYPE, event_type)
                                 .putExtra(EXTRA_EVENT_COMPONENT_TAG, component_tag)
                         )
                         finish()
-                    }
+                    },
+                    on_exit = {
+                        if (saved_paths.isEmpty()) setResult(RESULT_CANCELED) else setResult(RESULT_OK, saved_result())
+                        finish()
+                    },
+                    on_run = { run_project(project) },
+                    on_stop_build = { build_job?.cancel() },
+                    build = build_state
                 )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        build_job?.cancel()
+        super.onDestroy()
+    }
+
+    /** 把保存下来的布局写到磁盘上；有一个写不了就停下来返回 false（后面的不再写）。 */
+    private fun write_files(files: List<designer_file_save>): Boolean {
+        files.forEach { saved ->
+            val ok = runCatching { saved.file.writeText(saved.xml) }
+                .onFailure { app_toast.show(this, "${saved.file.name} 写入失败：${it.message}", app_toast.LENGTH_LONG) }
+                .isSuccess
+            if (!ok) return false
+            saved_paths += saved.file.absolutePath
+        }
+        return true
+    }
+
+    private fun saved_result(): Intent =
+        Intent().putExtra(EXTRA_SAVED, true).putStringArrayListExtra(EXTRA_SAVED_FILES, ArrayList(saved_paths))
+
+    /**
+     * 运行项目。App 界面项目在这里构建（和编辑器的运行是同一套流程），构建好打开运行界面盖在设计器上，
+     * 退出运行回到设计器接着改；别的项目交回编辑器按普通 Go 项目运行。
+     */
+    private fun run_project(project_dir: File) {
+        if (!File(project_dir, "layout.xml").isFile) {
+            setResult(RESULT_OK, saved_result().putExtra(EXTRA_RUN_PROJECT, true))
+            finish()
+            return
+        }
+        if (build_job?.isActive == true) return
+        val missing = app_ui_builder.missing_environment(project_dir)
+        if (missing.isNotEmpty()) {
+            app_toast.show(this, missing.joinToString("；"), app_toast.LENGTH_LONG)
+            return
+        }
+        build_job = lifecycleScope.launch {
+            build_state.reset()
+            build_state.running = true
+            build_state.append("正在构建…")
+            var stopped = false
+            val success = try {
+                // 旧项目的 App SDK 可能要升级：改动了哪些文件也告诉编辑器
+                val upgraded = withContext(Dispatchers.IO) { app_ui_builder.upgrade_runtime_sdk_if_needed(project_dir) }
+                saved_paths += upgraded
+                app_ui_builder.build(project_dir) { line -> build_state.append(line) }
+            } catch (_: CancellationException) {
+                stopped = true
+                build_state.append("构建已停止")
+                false
+            }
+            // 自己按的停止不算失败：不标红，也不自动弹日志
+            build_state.finish(if (stopped) true else success)
+            if (success) {
+                startActivity(
+                    Intent(this@layout_designer_activity, runtime_host_activity::class.java)
+                        .putExtra(runtime_host_activity.EXTRA_PROJECT_DIR, project_dir.absolutePath)
+                )
+            } else if (!stopped) {
+                app_toast.show(this@layout_designer_activity, "构建失败", app_toast.LENGTH_LONG)
             }
         }
     }
@@ -92,10 +152,10 @@ class layout_designer_activity : androidx.activity.ComponentActivity() {
         const val EXTRA_PROJECT_DIR = "project_dir"
         const val EXTRA_LAYOUT_FILE = "layout_file"
         const val EXTRA_SAVED = "saved"
-
-        /** 保存成功的返回 Intent：带上实际编辑的布局文件路径，供调用方定向刷新。 */
-        private fun saved_result(layout_file: File): Intent =
-            Intent().putExtra(EXTRA_SAVED, true).putExtra(EXTRA_LAYOUT_FILE, layout_file.absolutePath)
+        /** 这次写过盘的布局文件（绝对路径）。 */
+        const val EXTRA_SAVED_FILES = "saved_files"
+        /** 设计器里点了运行、但项目不是 App 界面项目：请编辑器按普通 Go 项目运行。 */
+        const val EXTRA_RUN_PROJECT = "run_project"
         const val EXTRA_EVENT_COMPONENT_ID = "event_component_id"
         const val EXTRA_EVENT_TYPE = "event_type"
         const val EXTRA_EVENT_COMPONENT_TAG = "event_component_tag"
@@ -110,17 +170,33 @@ class layout_designer_activity : androidx.activity.ComponentActivity() {
 
 /* ---------- 组件树模型 ---------- */
 
+private var node_uid_seed = 0
+private fun next_node_uid(): Int = ++node_uid_seed
+
 internal class d_node(
     val tag: String,
     val attrs: MutableMap<String, String> = mutableMapOf(),
     val children: MutableList<d_node> = mutableListOf(),
-    var parent: d_node? = null
+    var parent: d_node? = null,
+    /**
+     * 节点在本次编辑里的稳定编号。树每改一次都会被深拷贝一份再发布，对象引用全变，
+     * 选中、撤销历史、预览里的视图映射都靠它认节点（不能按 id 认：id 可以没有，也可以重复）。
+     */
+    val uid: Int = next_node_uid()
 ) {
     val id get() = attrs["id"] ?: ""
     val is_container get() = tag in CONTAINERS
-    fun deep_copy(): d_node {
-        val copy = d_node(tag, attrs.toMutableMap())
-        children.forEach { copy.children.add(it.deep_copy().also { c -> c.parent = copy }) }
+
+    /**
+     * 深拷贝。默认保留 uid（发布新树、存历史快照）；粘贴时传 [fresh_uids]，否则副本和原件分不开。
+     */
+    fun deep_copy(fresh_uids: Boolean = false): d_node {
+        val copy = d_node(
+            tag,
+            attrs.toMutableMap(),
+            uid = if (fresh_uids) next_node_uid() else uid
+        )
+        children.forEach { copy.children.add(it.deep_copy(fresh_uids).also { c -> c.parent = copy }) }
         return copy
     }
 }
@@ -146,7 +222,7 @@ private val TAG_CN = mapOf(
     "GridLayout" to "网格布局", "TableLayout" to "表格布局", "TableRow" to "表格行",
     "RadioGroup" to "单选组", "ScrollView" to "滚动视图", "HorizontalScrollView" to "横向滚动",
     "NestedScrollView" to "嵌套滚动", "ViewFlipper" to "翻页布局",
-    "TextView" to "文本", "EditText" to "输入框", "AutoCompleteTextView" to "自动补全输入框",
+    "TextView" to "文本", "EditText" to "输入框", "AutoCompleteTextView" to "自动补全",
     "Button" to "按钮", "ImageView" to "图片", "ImageButton" to "图片按钮",
     "CheckBox" to "复选框", "RadioButton" to "单选框", "Switch" to "开关",
     "ToggleButton" to "开关按钮", "ProgressBar" to "进度条", "SeekBar" to "拖动条",
@@ -162,7 +238,6 @@ private val COMMON_ATTRS = listOf(
     "background", "visibility", "enabled", "padding"
 )
 private val TEXT_ATTRS = listOf("text", "hint", "textSize", "textColor", "textColorHint", "gravity", "singleLine", "maxLines")
-private val LAYOUT_ONLY_ATTRS = listOf("orientation", "gravity", "columnCount", "rowCount")
 private val TAG_ATTRS = mapOf(
     "ImageView" to listOf("src", "scaleType"),
     "ImageButton" to listOf("src", "scaleType"),
@@ -173,12 +248,13 @@ private val TAG_ATTRS = mapOf(
     "ProgressBar" to listOf("max", "progress"),
     "SeekBar" to listOf("max", "progress"),
     "RatingBar" to listOf("numStars", "rating", "stepSize"),
-    "DatePicker" to listOf("spinnersShown", "calendarViewShown"),
+    "GridView" to listOf("numColumns"),
     "NumberPicker" to listOf("minValue", "maxValue", "value"),
     "Chronometer" to listOf("countDown", "autoStart"),
     "TextClock" to listOf("format12Hour", "format24Hour"),
     "ViewFlipper" to listOf("autoStart", "flipInterval")
 )
+/** 容器自己的属性：只列对这个容器有意义的那几项（线性布局没有行列数可言）。 */
 private val CONTAINER_EXTRA_ATTRS = mapOf(
     "LinearLayout" to listOf("orientation", "gravity"),
     "RadioGroup" to listOf("orientation", "gravity"),
@@ -214,14 +290,14 @@ internal val ATTR_CN = mapOf(
     "rating" to "评分", "stepSize" to "步长", "columnCount" to "列数",
     "rowCount" to "行数", "layout_weight" to "权重", "checkedButton" to "选中项",
     "layout_row" to "所在行", "layout_column" to "所在列", "layout_rowSpan" to "跨行数",
-    "layout_columnSpan" to "跨列数", "layout_centerInParent" to "父容器居中",
+    "layout_columnSpan" to "跨列数", "layout_centerInParent" to "整体居中",
     "layout_centerHorizontal" to "水平居中", "layout_centerVertical" to "垂直居中",
     "layout_alignParentTop" to "贴住顶部", "layout_alignParentBottom" to "贴住底部",
     "layout_alignParentLeft" to "贴住左侧", "layout_alignParentRight" to "贴住右侧",
     "spinnersShown" to "显示滚轮", "calendarViewShown" to "显示日历",
     "minValue" to "最小值", "value" to "当前值", "countDown" to "倒计时",
     "autoStart" to "自动开始", "format12Hour" to "12小时格式", "format24Hour" to "24小时格式",
-    "flipInterval" to "切换间隔"
+    "flipInterval" to "切换间隔", "inputType" to "输入类型", "lines" to "行数", "numColumns" to "列数"
 )
 
 internal enum class property_kind { TEXT, MULTILINE_TEXT, SINGLE_CHOICE, MULTI_CHOICE, BOOLEAN, NUMBER, DIMENSION, COLOR, SIZE, IMAGE }
@@ -232,26 +308,30 @@ internal data class property_spec(
     val min: Float = 0f,
     val max: Float = 100f,
     val step: Float = 1f,
-    val unit: String = "dp"
+    val unit: String = "dp",
+    /** 属性没设置时按这个数起算（控件实际的默认值）。不填就按 0 起。 */
+    val fallback: Float? = null
 )
 
 internal val SIZE_OPTIONS = listOf("wrap_content", "match_parent")
-private val GRAVITY_OPTIONS = listOf("top", "bottom", "left", "right", "center", "center_vertical", "center_horizontal")
+private val INPUT_TYPE_OPTIONS = listOf("text", "textMultiLine", "textPassword", "number", "numberDecimal", "phone")
 
-/** 属性编辑器类型：枚举用单选/多选，数值用滑杆，尺寸/颜色/文本分别适配。 */
+/** 属性编辑方式：枚举用单选/多选，数值用步进（带滑杆），尺寸/颜色/文本分别适配。 */
 internal fun property_spec_for(attr: String): property_spec = when (attr) {
     "orientation" -> property_spec(property_kind.SINGLE_CHOICE, listOf("vertical", "horizontal"))
     "layout_width", "layout_height" -> property_spec(property_kind.SIZE, SIZE_OPTIONS)
     "gravity", "layout_gravity" -> property_spec(property_kind.MULTI_CHOICE, GRAVITY_OPTIONS)
+    "inputType" -> property_spec(property_kind.SINGLE_CHOICE, INPUT_TYPE_OPTIONS)
     "visibility" -> property_spec(property_kind.SINGLE_CHOICE, listOf("visible", "invisible", "gone"))
     "enabled", "singleLine", "checked", "spinnersShown", "calendarViewShown", "countDown",
     "autoStart", "layout_centerInParent", "layout_centerHorizontal", "layout_centerVertical",
     "layout_alignParentTop", "layout_alignParentBottom", "layout_alignParentLeft", "layout_alignParentRight"
         -> property_spec(property_kind.BOOLEAN, listOf("false", "true"))
-    "maxLines" -> property_spec(property_kind.NUMBER, min = 1f, max = 30f, step = 1f)
+    "maxLines", "lines" -> property_spec(property_kind.NUMBER, min = 1f, max = 30f, step = 1f)
     "numStars" -> property_spec(property_kind.NUMBER, min = 1f, max = 10f, step = 1f)
     "columnCount", "rowCount", "layout_row", "layout_column", "layout_rowSpan", "layout_columnSpan"
         -> property_spec(property_kind.NUMBER, min = 0f, max = 12f, step = 1f)
+    "numColumns" -> property_spec(property_kind.NUMBER, min = 1f, max = 12f, step = 1f)
     "flipInterval" -> property_spec(property_kind.NUMBER, min = 100f, max = 10000f, step = 100f)
     "max", "progress", "minValue", "maxValue", "value" -> property_spec(property_kind.NUMBER, min = 0f, max = 1000f, step = 1f)
     "rating" -> property_spec(property_kind.NUMBER, min = 0f, max = 5f, step = 0.5f)
@@ -259,72 +339,102 @@ internal fun property_spec_for(attr: String): property_spec = when (attr) {
     "layout_weight" -> property_spec(property_kind.NUMBER, min = 0f, max = 10f, step = 0.5f)
     "padding", "layout_margin", "layout_marginTop", "layout_marginBottom", "layout_marginLeft", "layout_marginRight"
         -> property_spec(property_kind.DIMENSION, max = 128f)
-    "textSize" -> property_spec(property_kind.DIMENSION, min = 8f, max = 72f, unit = "sp")
+    "textSize" -> property_spec(property_kind.DIMENSION, min = 8f, max = 72f, unit = "sp", fallback = 16f)
     "background", "textColor", "textColorHint" -> property_spec(property_kind.COLOR)
     "text", "hint", "textOn", "textOff" -> property_spec(property_kind.MULTILINE_TEXT)
     "src" -> property_spec(property_kind.IMAGE)
-    "scaleType" -> property_spec(
-        property_kind.SINGLE_CHOICE,
-        listOf("fitCenter", "center", "centerCrop", "centerInside", "fitStart", "fitEnd", "fitXY")
-    )
+    "scaleType" -> property_spec(property_kind.SINGLE_CHOICE, SCALE_TYPE_OPTIONS)
     "format12Hour", "format24Hour" -> property_spec(property_kind.TEXT)
     else -> property_spec(property_kind.TEXT)
+}
+
+/** 对齐方式的取值（gravity / layout_gravity），可以组合。 */
+internal val GRAVITY_OPTIONS = listOf("top", "bottom", "left", "right", "center", "center_vertical", "center_horizontal")
+
+/** 缩放方式的取值（scaleType）。 */
+private val SCALE_TYPE_OPTIONS = listOf("fitCenter", "center", "centerCrop", "centerInside", "fitStart", "fitEnd", "fitXY")
+
+/**
+ * 枚举选项在属性面板里显示的中文名。同一个取值在不同属性里意思不同
+ * （scaleType 的 center 是「原图居中」，gravity 的 center 是「居中」），所以按属性区分。
+ */
+internal fun option_label(attr: String, value: String): String = when (attr) {
+    "scaleType" -> when (value) {
+        "fitCenter" -> "完整居中"; "center" -> "原图居中"
+        "centerCrop" -> "裁剪填满"; "centerInside" -> "完整显示"
+        "fitStart" -> "靠上/左"; "fitEnd" -> "靠下/右"; "fitXY" -> "拉伸"
+        else -> value
+    }
+    "gravity", "layout_gravity" -> when (value) {
+        "top" -> "顶部"; "bottom" -> "底部"; "left" -> "左侧"; "right" -> "右侧"
+        "center" -> "居中"; "center_vertical" -> "垂直居中"; "center_horizontal" -> "水平居中"
+        else -> value
+    }
+    else -> choice_label(value)
+}
+
+/** 和属性无关的枚举值的中文名。 */
+internal fun choice_label(value: String): String = when (value) {
+    "vertical" -> "垂直"; "horizontal" -> "水平"
+    "wrap_content" -> "自适应"; "match_parent" -> "填满"
+    "visible" -> "可见"; "invisible" -> "隐藏"; "gone" -> "不占位"
+    "text" -> "文本"; "textMultiLine" -> "多行"; "textPassword" -> "密码"
+    "number" -> "整数"; "numberDecimal" -> "小数"; "phone" -> "电话"
+    else -> value
 }
 
 internal fun property_display(attr: String, value: String): String {
     if (value.isBlank()) return "未设置"
     return when (property_spec_for(attr).kind) {
         property_kind.BOOLEAN -> if (value.equals("true", true) || value == "1") "是" else "否"
-        property_kind.SINGLE_CHOICE -> when (value) {
-            "vertical" -> "垂直"; "horizontal" -> "水平"
-            "fitCenter" -> "完整显示居中"; "center" -> "原图居中"
-            "centerCrop" -> "裁剪填满"; "centerInside" -> "完整显示"
-            "fitStart" -> "靠上/左适配"; "fitEnd" -> "靠下/右适配"; "fitXY" -> "拉伸填满"
-            "wrap_content" -> "自适应内容"; "match_parent" -> "填满父容器"
-            "visible" -> "可见"; "invisible" -> "不可见"; "gone" -> "移除占位"
-            else -> value
-        }
+        property_kind.SINGLE_CHOICE, property_kind.SIZE -> option_label(attr, value)
         property_kind.IMAGE -> value.substringAfterLast('/')
-        property_kind.MULTI_CHOICE -> value.split("|", ",", " ").filter { it.isNotBlank() }.joinToString(" / ") {
-            when (it) { "top" -> "顶部"; "bottom" -> "底部"; "left" -> "左侧"; "right" -> "右侧";
-                "center" -> "居中"; "center_vertical" -> "垂直居中"; "center_horizontal" -> "水平居中"; else -> it }
-        }
+        property_kind.MULTI_CHOICE ->
+            value.split("|", ",", " ").filter { it.isNotBlank() }.joinToString(" / ") { option_label(attr, it) }
         else -> value
     }
 }
 internal data class property_group(val title: String, val attrs: List<String>)
 
+/** 属性面板里各段的标题；[property_groups_for] 按这个顺序把属性归到第一段命中的分组里。 */
+internal val PROPERTY_GROUP_ORDER = listOf("内容", "外观", "尺寸与位置", "行为", "其他属性")
+
+private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
+    "内容" to setOf("text", "hint", "textOn", "textOff", "src", "format12Hour", "format24Hour"),
+    "外观" to setOf(
+        "textSize", "textColor", "textColorHint", "background", "gravity", "scaleType",
+        "orientation", "columnCount", "rowCount", "numColumns"
+    ),
+    "尺寸与位置" to setOf(
+        "layout_width", "layout_height", "layout_margin", "layout_marginTop", "layout_marginBottom",
+        "layout_marginLeft", "layout_marginRight", "layout_gravity", "layout_weight", "padding",
+        "layout_row", "layout_column", "layout_rowSpan", "layout_columnSpan",
+        "layout_centerInParent", "layout_centerHorizontal", "layout_centerVertical",
+        "layout_alignParentTop", "layout_alignParentBottom", "layout_alignParentLeft", "layout_alignParentRight"
+    ),
+    "行为" to setOf(
+        "visibility", "enabled", "singleLine", "maxLines", "lines", "inputType", "checked",
+        "max", "progress", "numStars", "rating", "stepSize", "minValue", "maxValue", "value",
+        "autoStart", "flipInterval", "spinnersShown", "calendarViewShown", "countDown"
+    )
+)
+
+/**
+ * 把一个组件的属性分成几段，段的先后固定（最常改的「内容」在最上面），空段不出。
+ * 不在 [attrs] 里的 id 不参与：它在面板头部单独占一行。认不出来的属性都落到「其他属性」。
+ */
 internal fun property_groups_for(attrs: List<String>): List<property_group> {
-    val consumed = mutableSetOf<String>()
-    fun take(predicate: (String) -> Boolean): List<String> {
-        val values = attrs.filter { it !in consumed && predicate(it) }
-        consumed += values
-        return values
-    }
-    val basic = take {
-        it in setOf("id", "layout_width", "layout_height", "visibility", "enabled", "background", "padding")
-    }
-    val layout = take {
-        it.startsWith("layout_") || it in setOf(
-            "orientation", "gravity", "columnCount", "rowCount"
-        )
-    }
-    val text = take {
-        it in setOf(
-            "text", "hint", "textSize", "textColor", "textColorHint",
-            "singleLine", "maxLines"
-        )
-    }
-    val component = attrs.filter { it !in consumed }
-    return listOf(
-        "基础属性" to basic,
-        "布局属性" to layout,
-        "文本属性" to text,
-        "组件属性" to component
-    ).mapNotNull { (title, values) ->
-        if (values.isEmpty()) null else property_group(title, values)
-    }
+    val rest = attrs.filter { it != "id" }.toMutableList()
+    return PROPERTY_GROUP_ORDER.map { title ->
+        // 最后一段没有固定名单：前面几段都没认领的属性全归它
+        val values = if (title == PROPERTY_GROUP_ORDER.last()) rest.toList() else rest.filter { it in member_set_of(title) }
+        rest.removeAll(values.toSet())
+        property_group(title, values)
+    }.filter { it.attrs.isNotEmpty() }
 }
+
+private fun member_set_of(title: String): Set<String> =
+    PROPERTY_GROUP_MEMBERS.firstOrNull { it.first == title }?.second ?: emptySet()
 
 private val ADAPTER_TAGS = setOf("Spinner", "ListView", "GridView")
 
@@ -357,13 +467,15 @@ internal fun attrs_for(tag: String, parent_tag: String? = null): List<String> {
     if (tag == "TextView" || tag == "EditText" || tag == "AutoCompleteTextView" ||
         tag in setOf("Button", "CheckBox", "RadioButton", "Switch", "ToggleButton", "Chronometer", "TextClock")
     ) result.addAll(TEXT_ATTRS)
-    if (tag in CONTAINERS) result.addAll(LAYOUT_ONLY_ATTRS + (CONTAINER_EXTRA_ATTRS[tag] ?: emptyList()))
+    if (tag == "EditText" || tag == "AutoCompleteTextView") result.addAll(listOf("inputType", "lines"))
+    if (tag == "TextView") result.add("lines")
+    if (tag in CONTAINERS) result.addAll(CONTAINER_EXTRA_ATTRS[tag] ?: emptyList())
     parent_tag?.let { result.addAll(PARENT_ATTRS[it] ?: emptyList()) }
     TAG_ATTRS[tag]?.let { result.addAll(it) }
     return result.distinct()
 }
 
-private fun parse_xml(xml: String): d_node? {
+internal fun parse_xml(xml: String): d_node? {
     val parser = android.util.Xml.newPullParser()
     parser.setInput(strip_xml_comments(xml).reader())
     var event = parser.eventType
@@ -385,11 +497,30 @@ private fun parse_xml(xml: String): d_node? {
     return root
 }
 
-private fun serialize(node: d_node): String {
+/**
+ * 属性值写进 XML 时的转义。XML 解析器读回来是原文：& < > " 必须转义，换行和制表符不转义会被解析器压成空格。
+ * 只转义引号的话，用户在文本里输入一个 & 保存出来就是坏 XML，运行时直接解析失败。
+ */
+internal fun escape_xml_attr(value: String): String = buildString(value.length + 8) {
+    for (ch in value) {
+        when (ch) {
+            '&' -> append("&amp;")
+            '<' -> append("&lt;")
+            '>' -> append("&gt;")
+            '"' -> append("&quot;")
+            '\n' -> append("&#10;")
+            '\r' -> append("&#13;")
+            '\t' -> append("&#9;")
+            else -> append(ch)
+        }
+    }
+}
+
+internal fun serialize(node: d_node): String {
     val sb = StringBuilder()
     fun write(n: d_node, indent: Int) {
         sb.append("  ".repeat(indent)).append('<').append(n.tag)
-        n.attrs.forEach { (k, v) -> sb.append(' ').append(k).append("=\"").append(v.replace("\"", "&quot;")).append('"') }
+        n.attrs.forEach { (k, v) -> sb.append(' ').append(k).append("=\"").append(escape_xml_attr(v)).append('"') }
         if (n.children.isEmpty()) { sb.append("/>\n"); return }
         sb.append(">\n")
         n.children.forEach { write(it, indent + 1) }
@@ -399,14 +530,45 @@ private fun serialize(node: d_node): String {
     return sb.toString()
 }
 
-private fun next_id(root: d_node, tag: String): String {
-    var count = 0
-    fun walk(n: d_node) { if (n.tag == tag) count++; n.children.forEach(::walk) }
-    walk(root)
-    return "${tag.lowercase()}${count + 1}"
+/**
+ * 给新组件起一个没被占用的 id：textview1、textview2……
+ * 按「同类组件数 + 1」编号的话，删掉一个再加一个就会和现有的重名，生成控件声明时会直接报错。
+ */
+private fun next_id(root: d_node, tag: String): String = unused_id(used_ids(root), tag)
+
+private fun used_ids(root: d_node?): MutableSet<String> {
+    val used = mutableSetOf<String>()
+    fun walk(n: d_node) { n.attrs["id"]?.let(used::add); n.children.forEach(::walk) }
+    root?.let(::walk)
+    return used
 }
 
-private fun default_attrs(tag: String, root: d_node): MutableMap<String, String> {
+private fun unused_id(used: Set<String>, tag: String): String {
+    val base = tag.lowercase()
+    var number = 1
+    while ("$base$number" in used) number++
+    return "$base$number"
+}
+
+/**
+ * 粘贴、复制一组组件后给它们换一套不重名的 id（子组件一起换，否则复制一个容器进去，里面全是重名）；
+ * 原来没有 id 的保持没有。[root] 是要贴进去的那棵树，副本贴进去之前或之后调用都可以。
+ */
+internal fun reassign_ids(node: d_node, root: d_node) {
+    val used = used_ids(root)
+    fun walk(n: d_node) {
+        if (n.attrs.containsKey("id")) {
+            val fresh = unused_id(used, n.tag)
+            used += fresh
+            n.attrs["id"] = fresh
+        }
+        n.children.forEach(::walk)
+    }
+    walk(node)
+}
+
+/** 新建某种类型的组件时自带的属性。root 为空占位节点时 id 从 1 开始编号。 */
+internal fun default_attrs(tag: String, root: d_node): MutableMap<String, String> {
     val m = mutableMapOf(
         "layout_width" to "wrap_content",
         "layout_height" to "wrap_content",
@@ -453,539 +615,8 @@ private fun default_attrs(tag: String, root: d_node): MutableMap<String, String>
     return m
 }
 
-private fun remove_node(root: d_node, target: d_node): Boolean {
-    fun walk(n: d_node): Boolean {
-        if (n.children.remove(target)) return true
-        return n.children.any(::walk)
-    }
-    return walk(root)
-}
-
-// internal：designer_reorder_sheet 也要按内容定位重建树中的存活节点
-internal fun find_node(root: d_node, target: d_node): d_node? {
-    if (root === target) return root
-    // deep_copy 后引用不同，按内容匹配：tag + id + 子节点数
-    fun match(n: d_node): d_node? {
-        if (n.tag == target.tag && n.id == target.id && n.children.size == target.children.size) return n
-        n.children.forEach { c -> match(c)?.let { return it } }
-        return null
-    }
-    return match(root)
-}
-
-private fun find_by_id(root: d_node, id: String): d_node? {
-    if (root.id == id) return root
-    root.children.forEach { c -> find_by_id(c, id)?.let { return it } }
-    return null
-}
-
-/* ---------- 设计器界面 ---------- */
-
-@Composable
-private fun designer_screen(
-    initial_xml: String,
-    initial_tree: d_node?,
-    project_dir: File,
-    on_save: (String) -> Unit,
-    on_open_event: (String, String, String, String) -> Unit
-) {
-    var xml by remember { mutableStateOf(initial_xml) }
-    // tree 为 null 表示根布局已删除、布局被清空，此时添加的第一个组件将成为新根
-    var tree by remember { mutableStateOf(initial_tree) }
-    var selected by remember { mutableStateOf<d_node?>(null) }
-    var preview_revision by remember { mutableIntStateOf(0) }
-    var clipboard by remember { mutableStateOf<d_node?>(null) }
-    var has_unsaved_changes by remember { mutableStateOf(false) }
-    var show_exit_confirm by remember { mutableStateOf(false) }
-    // 底部弹窗：属性面板 / 组件树 / 拖拽排序 / 添加目录（0=组件 1=布局，null=关）
-    var show_property_sheet by remember { mutableStateOf(false) }
-    var show_tree_sheet by remember { mutableStateOf(false) }
-    var show_reorder_sheet by remember { mutableStateOf(false) }
-    var catalog_section by remember { mutableStateOf<Int?>(null) }
-    // 组件树里点选后让预览滚动到该组件可见
-    var scroll_token by remember { mutableIntStateOf(0) }
-    val context = LocalContext.current
-    val colors = app_theme_provider.colors
-
-    fun current_xml(): String = tree?.let { serialize(it) } ?: ""
-
-    fun rebuild_from_tree() {
-        xml = current_xml()
-        preview_revision++
-        has_unsaved_changes = true
-    }
-
-    fun select(node: d_node?) {
-        selected = node
-    }
-
-    /** 添加组件/布局；target 为空时落到选中容器（无则根节点），布局为空时创建新根。 */
-    fun add_component(tag: String, target: d_node?, select_new: Boolean = true) {
-        val cur = tree
-        val node: d_node
-        if (cur == null) {
-            // 布局已清空：第一个添加的组件/布局直接作为新根节点（空占位树使 id 从 1 编号）
-            node = d_node(tag, default_attrs(tag, d_node("")))
-            tree = node
-        } else {
-            val t = target?.takeIf { it.is_container } ?: cur
-            node = d_node(tag, default_attrs(tag, cur))
-            node.parent = t
-            t.children.add(node)
-            tree = cur.deep_copy()
-        }
-        val copy = tree!!
-        if (select_new) {
-            select(find_node(copy, node))
-        } else {
-            // 保持当前选中（容器）指向重建后的新对象
-            selected?.let { keep -> selected = find_node(copy, keep) }
-        }
-        rebuild_from_tree()
-    }
-
-    fun delete_component(node: d_node) {
-        val cur = tree ?: return
-        if (node === cur) {
-            // 删除根布局：清空整个布局，之后添加的第一个组件成为新根
-            tree = null
-            select(null)
-            show_property_sheet = false
-        } else {
-            remove_node(cur, node)
-            tree = cur.deep_copy()
-            if (selected === node) {
-                select(null)
-                show_property_sheet = false
-            } else {
-                selected?.let { keep -> selected = find_node(tree!!, keep) }
-            }
-        }
-        rebuild_from_tree()
-    }
-
-    fun move_node(node: d_node, direction: Int) {
-        val cur = tree ?: return
-        val parent = node.parent ?: return
-        val index = parent.children.indexOf(node)
-        val new_index = index + direction
-        if (new_index !in parent.children.indices) return
-        parent.children.removeAt(index)
-        parent.children.add(new_index, node)
-        tree = cur.deep_copy()
-        selected?.let { keep -> selected = find_node(tree!!, keep) }
-        rebuild_from_tree()
-    }
-
-    /** 拖拽排序落位：整组按新顺序写回 parent，长度不一致视为过期事件直接丢弃。 */
-    fun reorder_children(parent: d_node, ordered: List<d_node>) {
-        val cur = tree ?: return
-        if (ordered.size != parent.children.size) return
-        parent.children.clear()
-        parent.children.addAll(ordered)
-        ordered.forEach { it.parent = parent }
-        tree = cur.deep_copy()
-        selected?.let { keep -> selected = find_node(tree!!, keep) }
-        rebuild_from_tree()
-    }
-
-    fun paste_into(container: d_node) {
-        val clip = clipboard ?: return
-        val cur = tree ?: return
-        val copy = clip.deep_copy()
-        // 重置复制的 id 避免冲突
-        if (copy.attrs.containsKey("id")) {
-            copy.attrs["id"] = next_id(cur, copy.tag)
-        }
-        copy.parent = container
-        container.children.add(copy)
-        tree = cur.deep_copy()
-        select(find_node(tree!!, copy))
-        rebuild_from_tree()
-    }
-
-    BackHandler(enabled = has_unsaved_changes && !show_exit_confirm) {
-        show_exit_confirm = true
-    }
-    // 弹窗分层返回：目录 > 属性面板 > 排序 > 组件树，返回键只关最上层（下层不动）
-    val sheet_open = show_property_sheet || show_tree_sheet || show_reorder_sheet || catalog_section != null
-    BackHandler(enabled = sheet_open) {
-        when {
-            catalog_section != null -> catalog_section = null
-            show_property_sheet -> show_property_sheet = false
-            show_reorder_sheet -> show_reorder_sheet = false
-            show_tree_sheet -> show_tree_sheet = false
-        }
-    }
-
-    if (show_exit_confirm) {
-        AlertDialog(
-            onDismissRequest = { show_exit_confirm = false },
-            title = { Text("保存修改", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("布局尚未保存，要保存后退出吗？", fontSize = 13.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    show_exit_confirm = false
-                    on_save(current_xml())
-                }) { Text("保存", color = colors.editor_icon) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    show_exit_confirm = false
-                    has_unsaved_changes = false
-                    (context as? Activity)?.finish()
-                }) { Text("丢弃", color = colors.danger) }
-            },
-            containerColor = colors.editor_bg,
-            titleContentColor = colors.editor_text,
-            textContentColor = colors.editor_hint
-        )
-    }
-
-    Column(Modifier.fillMaxSize().background(colors.editor_bg)) {
-        // 顶栏：组件树 / 条件添加按钮 / 保存
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                onClick = { show_tree_sheet = true },
-                shape = RoundedCornerShape(50),
-                color = colors.editor_button_bg,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    Icons.Default.AccountTree,
-                    contentDescription = "组件树",
-                    tint = if (show_tree_sheet) colors.editor_icon else colors.editor_toolbar_icon,
-                    modifier = Modifier.padding(10.dp).size(20.dp)
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            // 仅空布局时顶栏保留添加入口（创建第一个根节点）；非空布局的添加在属性面板头部
-            androidx.compose.animation.AnimatedVisibility(
-                visible = tree == null
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    top_bar_add_button("添加组件") { catalog_section = 0 }
-                    Spacer(Modifier.width(8.dp))
-                    top_bar_add_button("添加布局") { catalog_section = 1 }
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                onClick = {
-                    has_unsaved_changes = false
-                    on_save(current_xml())
-                },
-                shape = RoundedCornerShape(50),
-                color = colors.editor_button_bg,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    Icons.Default.Save,
-                    contentDescription = "保存",
-                    tint = colors.editor_toolbar_icon,
-                    modifier = Modifier.padding(10.dp).size(20.dp)
-                )
-            }
-        }
-
-        // 中间：实时预览（点选组件 → 弹底部属性面板）
-        Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()) {
-            RealtimePreview(
-                xml = xml,
-                project_dir = project_dir,
-                revision = preview_revision,
-                selected_id = selected?.id,
-                scroll_token = scroll_token,
-                on_select = { id ->
-                    // 空串=根布局空白处（根无 id 时没有 views 条目），直接定位根节点
-                    tree?.let { t ->
-                        val node = if (id.isBlank()) t else find_by_id(t, id)
-                        node?.let {
-                            select(it)
-                            show_property_sheet = true
-                        }
-                    }
-                },
-                on_long_select = { id ->
-                    // 长按=选中所在容器：布局被子控件盖住时也能直接选布局；根节点选自己
-                    tree?.let { t ->
-                        val node = if (id.isBlank()) t else find_by_id(t, id)
-                        val target = node?.parent ?: node
-                        target?.let {
-                            select(it)
-                            show_property_sheet = true
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-
-    // 组件树：常驻导航层（点选组件后不关闭，属性面板叠在其上，来回切换节点不用重开）
-    if (show_tree_sheet) {
-        designer_tree_sheet(
-            root = tree,
-            selected = selected,
-            has_clipboard = clipboard != null,
-            clipboard_tag = clipboard?.tag,
-            on_select = { node ->
-                select(node)
-                scroll_token++
-                show_property_sheet = true
-            },
-            on_copy = { node -> clipboard = node.deep_copy() },
-            on_paste = { container -> paste_into(container) },
-            on_delete = { node -> delete_component(node) },
-            on_move = { node, direction -> move_node(node, direction) },
-            on_open_reorder = { show_reorder_sheet = true },
-            on_dismiss = { show_tree_sheet = false }
-        )
-    }
-
-    // 属性面板：选中组件的属性行式列表（点行弹窗编辑）；目录叠加其上时保持不关
-    if (show_property_sheet && selected != null) {
-        val node = selected!!
-        designer_property_sheet(
-            node = node,
-            is_root = node === tree,
-            project_dir = project_dir,
-            on_attr_change = { attr, value ->
-                val cur = tree
-                val live = selected
-                if (cur != null && live != null) {
-                    if (value.isBlank()) live.attrs.remove(attr) else live.attrs[attr] = value
-                    tree = cur.deep_copy()
-                    selected = find_node(tree!!, live)
-                    rebuild_from_tree()
-                }
-            },
-            on_delete = { selected?.let { delete_component(it) } },
-            on_open_catalog = { section -> catalog_section = section },
-            on_open_event = { component_id, event_type ->
-                val cur = tree
-                if (cur != null) {
-                    on_open_event(serialize(cur), component_id, event_type, node.tag)
-                }
-            },
-            on_dismiss = { show_property_sheet = false }
-        )
-    }
-
-    // 添加目录（最上层）：选完即关，属性面板在下面自动切到新组件
-    catalog_section?.let { section ->
-        designer_catalog_sheet(
-            initial_section = section,
-            has_root = tree != null,
-            on_add = { tag ->
-                catalog_section = null
-                add_component(tag, target = selected?.takeIf { it.is_container })
-                // 加完自动打开新组件的属性面板（空布局建根后同样直接进面板）
-                show_property_sheet = selected != null
-            },
-            on_dismiss = { catalog_section = null }
-        )
-    }
-
-    // 拖拽排序：叠在组件树之上，关掉即露出下面的组件树
-    if (show_reorder_sheet) {
-        designer_reorder_sheet(
-            root = tree,
-            initial_parent = selected?.takeIf { it.is_container } ?: tree,
-            on_reorder = ::reorder_children,
-            on_dismiss = { show_reorder_sheet = false }
-        )
-    }
-}
-
-/** 顶栏「添加组件 / 添加布局」胶囊按钮（仅空布局时出现，用于创建根节点） */
-@Composable
-private fun top_bar_add_button(text: String, on_click: () -> Unit) {
-    val colors = app_theme_provider.colors
-    Surface(
-        onClick = on_click,
-        shape = RoundedCornerShape(50),
-        color = colors.editor_icon.copy(alpha = 0.14f),
-        modifier = Modifier.heightIn(min = 40.dp)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp).heightIn(min = 40.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Add,
-                contentDescription = null,
-                tint = colors.editor_icon,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(text, fontSize = 12.sp, color = colors.editor_icon)
-        }
-    }
-}
-
-/* 中间：实时预览（原生渲染 + 点选 + overlay 选中描边） */
-@Composable
-private fun RealtimePreview(
-    xml: String,
-    project_dir: File,
-    revision: Int,
-    selected_id: String?,
-    scroll_token: Int,
-    on_select: (String) -> Unit,
-    on_long_select: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    var result by remember { mutableStateOf<runtime_layout_loader.Result?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val colors = app_theme_provider.colors
-    val canvas_bg = colors.editor_bg.toArgb()
-    val stroke_color = colors.editor_icon.toArgb()
-    val fill_color = colors.editor_icon.copy(alpha = 0.16f).toArgb()
-
-    LaunchedEffect(xml, revision) {
-        error = null
-        result = null
-        // 布局被清空时不解析，显示空状态占位
-        if (xml.isBlank()) return@LaunchedEffect
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val tmp = File.createTempFile("design", ".xml", context.cacheDir)
-                tmp.writeText(xml)
-                val r = runtime_layout_loader(context).load(tmp, project_dir)
-                tmp.delete()
-                r
-            }
-        }.fold(onSuccess = { result = it }, onFailure = { error = it.message })
-    }
-
-    // 从组件树选中时把预览滚动到该组件可见（无滚动父容器时无副作用）
-    LaunchedEffect(scroll_token, selected_id) {
-        if (scroll_token > 0 && !selected_id.isNullOrBlank()) {
-            val view = result?.views?.get(selected_id) ?: return@LaunchedEffect
-            view.post {
-                view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height))
-            }
-        }
-    }
-
-    Box(modifier.fillMaxSize().background(colors.editor_button_bg.copy(alpha = 0.3f))) {
-        if (xml.isBlank()) {
-            // 空布局占位提示
-            Text(
-                "布局为空\n点顶部「添加组件 / 添加布局」创建根节点",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-        error?.let {
-            Text("解析错误: $it", color = MaterialTheme.colorScheme.error, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
-        }
-        result?.let { r ->
-            AndroidView(
-                factory = { ctx ->
-                    val frame = FrameLayout(ctx)
-                    frame.setBackgroundColor(canvas_bg)
-                    frame
-                },
-                update = { frame ->
-                    frame.removeAllViews()
-                    (r.root.parent as? ViewGroup)?.removeView(r.root)
-                    frame.addView(r.root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                    r.views.forEach { (id, view) ->
-                        // 所有可点控件：点击=选中自身，不触发输入；长按=选中其所在容器
-                        view.isFocusable = false
-                        view.isFocusableInTouchMode = false
-                        if (view is android.widget.EditText) {
-                            view.isCursorVisible = false
-                            view.setInputType(android.text.InputType.TYPE_NULL)
-                            view.keyListener = null
-                        }
-                        // 布局常被 match_parent 的子控件整片盖住，单击只能选中最上层的子控件；
-                        // 长按任意子控件（含列表等 AdapterView）= 直接选中它所在的布局
-                        view.setOnLongClickListener { on_long_select(id); true }
-                        // AdapterView 禁止 setOnClickListener（系统会抛异常），改用触摸选中；
-                        // 抬起才触发，避免触摸即弹面板与长按手势打架
-                        if (view is android.widget.AdapterView<*>) {
-                            view.setOnTouchListener { _, e ->
-                                if (e.actionMasked == android.view.MotionEvent.ACTION_UP) on_select(id)
-                                false
-                            }
-                        } else {
-                            view.setOnClickListener { on_select(id) }
-                        }
-                    }
-                    // 根布局空白处（未被子控件消费的点击）也要能选中：
-                    // 根无 id 时不在 views 里，用空串作 key，由上层定位根节点
-                    if (r.root !is android.widget.AdapterView<*>) {
-                        val root_key = r.views.entries.firstOrNull { it.value === r.root }?.key ?: ""
-                        r.root.setOnClickListener { on_select(root_key) }
-                        r.root.setOnLongClickListener { on_long_select(root_key); true }
-                    }
-                    // 选中高亮：前景 overlay 描边 + 半透明填充，不改控件背景
-                    r.views.values.forEach { it.overlay.clear() }
-                    selected_id?.takeIf { it.isNotBlank() }?.let { id ->
-                        r.views[id]?.let { v ->
-                            v.overlay.add(
-                                selection_highlight_drawable(
-                                    stroke_color = stroke_color,
-                                    fill_color = fill_color,
-                                    density = v.resources.displayMetrics.density
-                                )
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-}
-
-/** 选中描边 Drawable：画在 ViewOverlay 之上，不污染控件自身背景 */
-private class selection_highlight_drawable(
-    private val stroke_color: Int,
-    private val fill_color: Int,
-    private val density: Float
-) : android.graphics.drawable.Drawable() {
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-
-    override fun draw(canvas: android.graphics.Canvas) {
-        val w = bounds.width().toFloat()
-        val h = bounds.height().toFloat()
-        if (w <= 0f || h <= 0f) return
-        val radius = density * 4f
-        paint.style = android.graphics.Paint.Style.FILL
-        paint.color = fill_color
-        canvas.drawRoundRect(0f, 0f, w, h, radius, radius, paint)
-        val stroke = density * 2f
-        val half = stroke / 2f
-        paint.style = android.graphics.Paint.Style.STROKE
-        paint.color = stroke_color
-        paint.strokeWidth = stroke
-        canvas.drawRoundRect(half, half, w - half, h - half, radius, radius, paint)
-    }
-
-    override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha
-    }
-
-    override fun setColorFilter(color_filter: android.graphics.ColorFilter?) {
-        paint.colorFilter = color_filter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-}
+/** 树被深拷贝后按 uid 找回同一个节点；designer_reorder_sheet 切换层级时也靠它。 */
+internal fun find_node(root: d_node, target: d_node): d_node? = find_by_uid(root, target.uid)
 
 internal fun format_number(value: Float): String =
     if (value % 1f == 0f) value.roundToInt().toString() else {

@@ -184,30 +184,26 @@ class editor_activity : ComponentActivity() {
             import_editor_font_from_uri(uri)
         }
     }
+    /**
+     * 设计器返回：这次在里面保存过哪些布局文件就刷新哪些（标签栏里可以切着改好几个文件）；
+     * 点了事件就跳到对应的处理代码；点了运行而项目不是 App 界面项目，就按普通 Go 项目运行。
+     */
     private val layout_designer_launcher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
-        refresh_files_after_ai_edit(
-            listOf(
-                result.data?.getStringExtra(
-                    com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_LAYOUT_FILE
-                ) ?: File(project_dir, "layout.xml").absolutePath,
-                File(project_dir, "images").absolutePath
-            )
-        )
         val data = result.data ?: return@registerForActivityResult
-        val component_id = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_COMPONENT_ID
-        )
-        val event_type = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_TYPE
-        )
-        val component_tag = data.getStringExtra(
-            com.jmwl.gostudio.designer.layout_designer_activity.EXTRA_EVENT_COMPONENT_TAG
-        )
+        val designer = com.jmwl.gostudio.designer.layout_designer_activity
+        data.getStringArrayListExtra(designer.EXTRA_SAVED_FILES)?.takeIf { it.isNotEmpty() }?.let { saved ->
+            refresh_files_after_ai_edit(saved + File(project_dir, "images").absolutePath)
+        }
+        val component_id = data.getStringExtra(designer.EXTRA_EVENT_COMPONENT_ID)
+        val event_type = data.getStringExtra(designer.EXTRA_EVENT_TYPE)
+        val component_tag = data.getStringExtra(designer.EXTRA_EVENT_COMPONENT_TAG)
         if (!component_id.isNullOrBlank() && !event_type.isNullOrBlank()) {
             open_component_event(component_id, event_type, component_tag ?: "")
+        } else if (data.getBooleanExtra(designer.EXTRA_RUN_PROJECT, false)) {
+            run_go_project()
         }
     }
 
@@ -1735,78 +1731,9 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    /**
-     * 旧项目 App SDK 缺新 API 或仍使用旧导入名时，自动升级并迁移。
-     * 判定两层：文件存在性（老迁移）+ sdk_version.txt 版本号（模板改动递增，
-     * 老项目没有版本文件或版本落后时重拷，让 page.go 等文件级新增 API 生效）。
-     */
-    private fun upgrade_app_ui_runtime_sdk_if_needed(): List<String> {
-        if (!File(project_dir, "layout.xml").isFile) return emptyList()
-        val changed_paths = mutableListOf<String>()
-        val sdk_dir = File(project_dir, "gostudio")
-        val sdk_file = File(sdk_dir, "gostudio.go")
-        val root_mod = File(project_dir, "go.mod")
-        val template_version = runCatching {
-            gostudio_application.instance.assets.open("templates/app-ui/gostudio/sdk_version.txt")
-                .bufferedReader().use { it.readText().trim() }
-        }.getOrNull()
-        val version_is_current = template_version == null ||
-            File(sdk_dir, "sdk_version.txt").takeIf { it.isFile }?.readText()?.trim() == template_version
-        val sdk_is_current = version_is_current &&
-            sdk_file.isFile &&
-            sdk_file.readText().contains("package appsdk") &&
-            File(sdk_dir, "view.go").isFile &&
-            File(sdk_dir, "image.go").isFile &&
-            File(sdk_dir, "collection.go").isFile &&
-            File(sdk_dir, "float.go").isFile &&
-            File(sdk_dir, "netdns.go").isFile
-        val mod_is_current = root_mod.isFile && root_mod.readText().contains(
-            "replace gostudio/appsdk => ./gostudio"
-        )
-        if (sdk_is_current && mod_is_current) return emptyList()
-
-        sdk_dir.mkdirs()
-        val asset_dir = "templates/app-ui/gostudio"
-        gostudio_application.instance.assets.list(asset_dir)?.forEach { file_name ->
-            gostudio_application.instance.assets.open("$asset_dir/$file_name").use { input ->
-                File(sdk_dir, file_name).outputStream().use { output -> input.copyTo(output) }
-                changed_paths += File(sdk_dir, file_name).absolutePath
-            }
-        }
-
-        if (root_mod.isFile) {
-            val old_mod = root_mod.readText()
-            val new_mod = old_mod
-                .replace("require gostudio v0.0.0", "require gostudio/appsdk v0.0.0")
-                .replace("replace gostudio => ./gostudio", "replace gostudio/appsdk => ./gostudio")
-            if (new_mod != old_mod) {
-                root_mod.writeText(new_mod)
-                changed_paths += root_mod.absolutePath
-            }
-        }
-
-        project_dir.walkTopDown()
-            .filter {
-                it.isFile && it.extension == "go" &&
-                    it.absolutePath != sdk_file.absolutePath &&
-                    !it.absolutePath.contains("/gostudio/") &&
-                    !it.absolutePath.contains("/bin/") &&
-                    !it.absolutePath.contains("/vendor/") &&
-                    !it.absolutePath.contains("/.git/")
-            }
-            .forEach { file ->
-                val old = file.readText()
-                val updated = old
-                    .replace("\"gostudio\"", "\"gostudio/appsdk\"")
-                    .replace("gostudio.Start()", "appsdk.Start()")
-                    .replace(Regex("""\bgostudio\."""), "appsdk.")
-                if (updated != old) {
-                    file.writeText(updated)
-                    changed_paths += file.absolutePath
-                }
-            }
-        return changed_paths
-    }
+    /** 旧项目 App SDK 缺新 API 或仍使用旧导入名时自动升级；和设计器共用同一份实现，见 [com.jmwl.gostudio.runtime.app_ui_builder]。 */
+    private fun upgrade_app_ui_runtime_sdk_if_needed(): List<String> =
+        com.jmwl.gostudio.runtime.app_ui_builder.upgrade_runtime_sdk_if_needed(project_dir)
 
     /**
      * 构建并运行 AndLua 式 App 项目：go build 产出二进制后，
@@ -1873,34 +1800,9 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    /**
-     * 拼接 `go build` 命令：根据项目配置加入 -tags / -ldflags / -trimpath / -p / 调试符号。
-     */
-    private fun build_go_build_command(build: project_build_config): String {
-        val parts = mutableListOf("go build")
-        if (build.build_tags.isNotBlank()) parts.add("-tags ${shell_quote(build.build_tags)}")
-        val ldflags = effective_build_ldflags(build)
-        if (ldflags.isNotBlank()) parts.add("-ldflags ${shell_quote(ldflags)}")
-        if (build.trimpath) parts.add("-trimpath")
-        if (build.parallel_jobs > 0) parts.add("-p ${build.parallel_jobs}")
-        if (build.build_type == "Debug") parts.add("-gcflags=\"all=-N -l\"")
-        return parts.joinToString(" ")
-    }
-
-    /**
-     * Release 构建默认补齐 -s -w（剥离符号表与 DWARF，运行行为不变，
-     * 打包出的 APK 二进制约小 25~30%）；用户 ldflags 已写的不重复附加。
-     */
-    private fun effective_build_ldflags(build: project_build_config): String {
-        val user = build.ldflags.trim()
-        if (build.build_type != "Release") return user
-        val tokens = user.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val extra = listOfNotNull(
-            "-s".takeUnless { "-s" in tokens },
-            "-w".takeUnless { "-w" in tokens }
-        )
-        return (listOf(user) + extra).filter { it.isNotBlank() }.joinToString(" ")
-    }
+    /** 拼接 `go build` 命令；和设计器共用同一份实现，见 [com.jmwl.gostudio.runtime.app_ui_builder]。 */
+    private fun build_go_build_command(build: project_build_config): String =
+        com.jmwl.gostudio.runtime.app_ui_builder.build_command(build)
 
     /**
      * 拼接 `go run` 命令：复用 -tags / -ldflags（运行态参数）。

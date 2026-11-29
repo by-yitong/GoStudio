@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
+import com.jmwl.gostudio.designer.designer_settings
 import com.jmwl.gostudio.plugins.plugin_instance
 import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.plugins.tool_defs
@@ -74,6 +75,9 @@ import kotlinx.coroutines.withContext
  *
  * 数据包插件（不执行代码）：一个含 manifest.json 的目录，
  * 通过 ZIP 导入安装。当前支持 skills 能力目录。
+ *
+ * 页面最底下还有可视化设计器的开关型偏好（「添加组件后打开属性」）：它和插件一样是全局的开关设置，
+ * 设计器第一次打开时问过一次，之后就只在这里改。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,18 +199,18 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
         },
         containerColor = Color.Transparent
     ) { padding ->
-        if (plugins.isEmpty()) {
-            plugins_empty_state(Modifier.padding(padding))
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            if (plugins.isEmpty()) {
+                plugins_empty_state(Modifier.fillMaxWidth())
+            } else {
                 // 内置插件（随 APK 发布）排前面单独分组，其余为用户安装的
                 val builtin_plugins = plugins.filter { it.builtin }
                 val installed_plugins = plugins.filter { !it.builtin }
@@ -238,8 +242,10 @@ fun plugins_screen(on_back: () -> Unit, on_browse: () -> Unit) {
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
             }
+            Spacer(Modifier.height(8.dp))
+            designer_preferences()
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -411,11 +417,58 @@ private fun plugin_card(
     }
 }
 
+/** 可视化设计器的偏好。只有开关型的全局设置放这儿，和插件开关长得一样。 */
+@Composable
+private fun designer_preferences() {
+    val colors = app_theme_provider.colors
+    val context = LocalContext.current
+    val settings = remember { designer_settings(context) }
+    var open_properties_after_add by remember { mutableStateOf(settings.open_properties_after_add) }
+
+    plugin_section_header("可视化设计")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.card_bg)
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                "添加组件后打开属性",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.card_text_title
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "在设计器里每添加一个组件，就自动弹出它的属性面板",
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = colors.card_text_subtitle
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = open_properties_after_add,
+            onCheckedChange = { enabled ->
+                open_properties_after_add = enabled
+                settings.open_properties_after_add = enabled
+            },
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = colors.title_highlight,
+                checkedThumbColor = Color.White
+            )
+        )
+    }
+}
+
 @Composable
 private fun plugins_empty_state(modifier: Modifier = Modifier) {
     val colors = app_theme_provider.colors
     Box(
-        modifier = modifier.fillMaxSize().padding(horizontal = 32.dp),
+        modifier = modifier.padding(horizontal = 32.dp, vertical = 36.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
