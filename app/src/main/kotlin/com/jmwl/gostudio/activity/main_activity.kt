@@ -16,7 +16,6 @@ import com.jmwl.gostudio.project.project_creation_runner
 import com.jmwl.gostudio.project.project_creation_state
 import com.jmwl.gostudio.project.project_manager
 import com.jmwl.gostudio.project.recent_project_info
-import com.jmwl.gostudio.toolchain.git_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.ui.screens.main.main_navigation
 import com.jmwl.gostudio.ui.screens.main.recent_project
@@ -93,7 +92,6 @@ class main_activity : ComponentActivity() {
                     on_import_project = ::import_project,
                     on_import_project_zip = ::import_project_zip,
                     initial_import_zip = external_zip,
-                    on_clone_project = ::clone_github_project,
                     on_toolchain_trigger_change = { trigger ->
                         toolchain_tasks = if (trigger != null) {
                             toolchain_tasks + trigger
@@ -118,9 +116,15 @@ class main_activity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.jmwl.gostudio.plugins.host.project_import_opener.register { path -> import_project_dir(path) }
         // 从编辑器返回时刷新最近项目（项目图标等配置可能已变化）
         lifecycleScope.launch { reload_recent_projects() }
         surface_pending_creation_notice()
+    }
+
+    override fun onDestroy() {
+        com.jmwl.gostudio.plugins.host.project_import_opener.unregister()
+        super.onDestroy()
     }
 
     private fun surface_pending_creation_notice() {
@@ -343,96 +347,6 @@ class main_activity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private suspend fun clone_github_project(
-        repository_url: String,
-        on_log: (String) -> Unit,
-        on_progress: (Int) -> Unit
-    ): Boolean {
-        if (!toolchain_manager.is_git_installed()) {
-            on_log("Git 未安装，请先到「工具」页安装 Git")
-            return false
-        }
-
-        val url = repository_url.trim()
-        val https_pattern = Regex(
-            """^https?://([\w.-]+)(?::\d+)?/(?:[\w.-]+/)*([\w.-]+?)(?:\.git)?/?$""",
-            RegexOption.IGNORE_CASE
-        )
-        val ssh_pattern = Regex(
-            """^(?:ssh://)?git@([\w.-]+)(?::\d+)?[/:](?:[\w.-]+/)*([\w.-]+?)(?:\.git)?$""",
-            RegexOption.IGNORE_CASE
-        )
-        val match = https_pattern.find(url) ?: ssh_pattern.find(url)
-        if (match == null) {
-            on_log("仓库地址无效：$url")
-            return false
-        }
-
-        val raw_name = match.groupValues[2].ifBlank { "github-project" }
-        val base_name = raw_name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .replace(Regex("^[.]*"), "")
-            .ifBlank { "github-project" }
-        val projects_root = project_manager.default_projects_dir()
-        val project_dir = withContext(Dispatchers.IO) {
-            var candidate = File(projects_root, base_name)
-            var index = 1
-            while (candidate.exists()) {
-                candidate = File(projects_root, "${base_name}-${index++}")
-            }
-            candidate
-        }
-
-        on_log("仓库：$url")
-        on_log("目标：${project_dir.name}")
-        on_progress(8)
-        val (clone_ok, clone_output) = git_manager.clone_repository(
-            projects_root = projects_root.absolutePath,
-            repository_url = url,
-            destination_name = project_dir.name,
-            on_command_log = on_log
-        )
-        if (!clone_ok) {
-            on_progress(100)
-            on_log(clone_output.ifBlank { "克隆失败" })
-            withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
-            return false
-        }
-
-        val cloned_has_go_mod = withContext(Dispatchers.IO) { File(project_dir, "go.mod").isFile }
-        if (!cloned_has_go_mod) {
-            on_progress(100)
-            on_log("仓库根目录缺少 go.mod，不是可打开的 Go 项目")
-            withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
-            return false
-        }
-
-        on_progress(70)
-        val configured = withContext(Dispatchers.IO) {
-            project_manager.ensure_project_config(project_dir.absolutePath)
-        }
-        configured.onFailure { error ->
-            on_progress(100)
-            on_log(error.message ?: "仓库根目录缺少 go.mod，不是可打开的 Go 项目")
-            withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
-            return false
-        }
-
-        on_progress(88)
-        val recent = project_manager.add_recent_project(project_dir.absolutePath)
-        recent.onFailure { error ->
-            on_progress(100)
-            on_log("项目加入最近列表失败: ${error.message}")
-            return false
-        }
-
-        on_progress(100)
-        reload_recent_projects()
-        on_log("克隆完成：${project_dir.name}")
-        app_toast.show(this, "项目已克隆: ${project_dir.name}", app_toast.LENGTH_SHORT)
-        open_editor(project_dir.name, project_dir.absolutePath, auto_tidy = true)
-        return true
     }
 
     /**
@@ -690,6 +604,21 @@ class main_activity : ComponentActivity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
+
+    /** 把外部传入的项目目录直接登记打开：加入最近列表并补齐项目配置后进编辑器；登记失败时提示原因并返回 false。 */
+    private suspend fun import_project_dir(path: String): Boolean {
+        val project_dir = File(path)
+        val recent = project_manager.add_recent_project(path)
+        val failure = recent.exceptionOrNull()
+        if (failure != null) {
+            app_toast.show(this, failure.message ?: "不是 GoStudio 项目目录", app_toast.LENGTH_LONG)
+            return false
+        }
+        withContext(Dispatchers.IO) { project_manager.ensure_project_config(path) }
+        reload_recent_projects()
+        open_editor(project_dir.name, path, auto_tidy = true)
+        return true
+    }
 
     private fun open_editor(project_name: String, project_path: String, auto_tidy: Boolean = false) {
         project_manager.ensure_project_clang_format(project_path)

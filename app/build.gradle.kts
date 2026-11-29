@@ -7,22 +7,56 @@ plugins {
     kotlin("kapt")
 }
 
+val builtin_code_plugin_modules = listOf(
+    "app-ui" to "com.gostudio.appui",
+    "ai-assistant" to "com.gostudio.ai",
+    "git" to "com.gostudio.git",
+    "learn" to "com.gostudio.learn",
+    "json-to-go" to "com.gostudio.jsontogo"
+)
+
+fun builtin_zip_version(name: String, plugin_id: String): List<Int> =
+    name.removePrefix("$plugin_id-").removeSuffix(".zip").split(".").map { part ->
+        part.toIntOrNull() ?: 0
+    }
+
+fun builtin_zip_newer(left: List<Int>, right: List<Int>): Boolean {
+    for (index in left.indices) {
+        val a = left[index]
+        val b = right.getOrElse(index) { 0 }
+        if (a != b) return a > b
+    }
+    return left.size > right.size
+}
+
 val prepareBuiltinPluginAssets = tasks.register("prepareBuiltinPluginAssets") {
-    dependsOn(":plugins:app-ui:buildPluginZip")
     val outputDir = layout.buildDirectory.dir("generated/pluginsAssets/plugins-code")
-    val pluginDist = rootProject.projectDir.resolve("plugins/app-ui/build/plugin-dist")
-    inputs.dir(pluginDist)
+    val plugin_dists = builtin_code_plugin_modules.map { (module, plugin_id) ->
+        dependsOn(":plugins:$module:buildPluginZip")
+        val dist = rootProject.projectDir.resolve("plugins/$module/build/plugin-dist")
+        inputs.dir(dist)
+        Triple(module, plugin_id, dist)
+    }
     outputs.dir(outputDir)
     doLast {
-        val dist = pluginDist
-        val zip = dist.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("com.gostudio.appui-") && it.name.endsWith(".zip") }
-            ?.maxByOrNull { it.name }
-            ?: throw GradleException("找不到插件包:先构建 :plugins:app-ui:buildPluginZip(${dist.absolutePath})")
         val target = outputDir.get().asFile
         target.deleteRecursively()
         target.mkdirs()
-        zip.copyTo(File(target, "com.gostudio.appui.zip"), overwrite = true)
+        for ((module, plugin_id, dist) in plugin_dists) {
+            var zip: File? = null
+            var zip_version: List<Int> = emptyList()
+            for (file in dist.listFiles()?.filter { it.isFile && it.name.startsWith("$plugin_id-") && it.name.endsWith(".zip") } ?: emptyList()) {
+                val version = builtin_zip_version(file.name, plugin_id)
+                if (zip == null || builtin_zip_newer(version, zip_version)) {
+                    zip = file
+                    zip_version = version
+                }
+            }
+            val picked = zip ?: throw GradleException(
+                "找不到内置插件 $plugin_id 的插件包:先构建 :plugins:$module:buildPluginZip(${dist.absolutePath})"
+            )
+            picked.copyTo(File(target, "$plugin_id.zip"), overwrite = true)
+        }
     }
 }
 
@@ -177,6 +211,7 @@ dependencies {
     implementation(project(":modules:sora-editor"))
     implementation(project(":modules:sora-language-textmate"))
     implementation(project(":modules:sora-oniguruma-native"))
+    implementation(project(":modules:ui-kit"))
     
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.retrofit2:retrofit:2.9.0")

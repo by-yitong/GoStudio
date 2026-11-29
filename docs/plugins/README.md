@@ -18,6 +18,16 @@ GoStudio 是一个「底座 + 插件」的 App:
 - **激活(activate)**:底座加载你的 `code.jar`、创建你的入口类、调用 `onLoad`。这是**懒加载**——用户点到你某个功能时才激活,不是 App 一启动就全部跑起来。
 - **内置功能也是插件**:Go 语言支持、内置模板、内置命令,和你的插件走同一套插槽接入。所以界面上插件项排在宿主内置项后面,是正常的。
 
+随 App 发布的内置代码插件有五个,与外装插件同一套机制(停用即消失,数据独立保存):
+
+| 内置插件 | id | 一句话 |
+|---|---|---|
+| App 界面 | `com.gostudio.appui` | 「App 界面」项目类型、可视化设计器与构建 / 运行 / 打包链路 |
+| AI 助手 | `com.gostudio.ai` | 编辑器对话、选中「问 AI」、错误面板「AI 修复」与 AI 设置 |
+| Git | `com.gostudio.git` | 查看改动、分支与提交历史,提交 / 拉取 / 推送,克隆仓库 |
+| Go 学习 | `com.gostudio.learn` | 首页「学习」标签里的 Go 语言教程与练习 |
+| JSON → Go 结构体 | `com.gostudio.jsontogo` | 粘贴 JSON,生成带 json tag 的 Go 结构体定义 |
+
 ## 一个插件包长什么样
 
 ```text
@@ -34,7 +44,11 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 | 你想做的 | 用哪个插槽 | 文档 |
 |---|---|---|
 | 在「更多」菜单、工具栏、文件树长按、更多菜单的项目动作区、工具页、设置页加入口 | 命令 + 菜单 | [extension-points.md](extension-points.md) |
-| 弹一个底部面板 / 打开一个整页 / 全屏界面 / 编辑器侧边页签 / 输出区页签 | 视图(五种容器) | [extension-points.md](extension-points.md) |
+| 弹一个底部面板 / 打开一个整页 / 全屏界面 / 编辑器侧边页签 / 输出区页签 | 视图(六种容器) | [extension-points.md](extension-points.md) |
+| 在编辑器里从右侧滑入自己的面板(如 AI 助手对话区) | 视图(`editor.side` + `ui.openSide`) | [extension-points.md](extension-points.md) |
+| 注册成宿主的 AI 助手(工具栏 AI 按钮、选中解释、错误修复等入口) | AI 助手(assistant) | [extension-points.md](extension-points.md) |
+| 在首页底部加自己的标签页 | 首页标签(homeTabs) | [extension-points.md](extension-points.md) |
+| 在首页「项目」标签加快捷卡片 | 首页卡片(homeCards) | [extension-points.md](extension-points.md) |
 | 加一个带表单的小工具(如「JSON 转 Go 结构体」) | 工具 | [extension-points.md](extension-points.md) |
 | 在「新建项目」里加一个模板(带表单字段、创建后自动执行命令) | 项目模板 | [extension-points.md](extension-points.md) |
 | 定义一种新项目类型(自己的运行 / 构建 / 打包动作) | 项目类型 | [extension-points.md](extension-points.md) |
@@ -44,6 +58,9 @@ com.example.demo/            目录名必须等于 manifest 里的 id
 | 在编辑器输出区有自己的输出页 | 输出通道 | [extension-points.md](extension-points.md) |
 | 在项目打开、文件保存等时机执行代码 | 事件 | [extension-points.md](extension-points.md) |
 | 显示系统悬浮窗 | 悬浮窗 | [extension-points.md](extension-points.md) |
+| 读取编辑器现场(光标、选区)与错误诊断 | editor 服务 | [services.md](services.md) |
+| 加密保存 API Key、访问令牌 | secrets 服务 | [services.md](services.md) |
+| 界面风格与宿主一致(色板、动效、顶栏、代码高亮、代码编辑器) | 界面工具包(ui-kit) | [compatibility.md](compatibility.md) |
 
 所有可调用的服务(执行命令、界面、存储、剪贴板……)见 [services.md](services.md);`manifest.json` 每个字段见 [manifest.md](manifest.md)。
 

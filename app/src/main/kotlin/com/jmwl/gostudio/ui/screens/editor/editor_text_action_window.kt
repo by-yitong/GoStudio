@@ -18,6 +18,7 @@ class editor_text_action_window(
     private val current_comment_action: () -> Boolean?,
     private val on_toggle_comment: () -> Unit,
     private val on_ai_action: ((String, String) -> Unit)? = null,
+    private val can_show_ai: () -> Boolean = { false },
     private val can_show_details: () -> Boolean = { false },
     private val on_show_details: () -> Unit = {},
     private val can_show_goto: () -> Boolean = { false },
@@ -68,7 +69,7 @@ class editor_text_action_window(
             View.GONE
         }
         // AI 按钮：仅在选中文本且配置了回调时显示
-        ai_button?.visibility = if (editor.cursor.isSelected && on_ai_action != null) {
+        ai_button?.visibility = if (editor.cursor.isSelected && on_ai_action != null && can_show_ai()) {
             View.VISIBLE
         } else {
             View.GONE

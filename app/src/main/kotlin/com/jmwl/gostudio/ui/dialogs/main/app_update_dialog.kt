@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.update.app_update_controller
 import com.jmwl.gostudio.update.app_update_step
-import com.jmwl.gostudio.ui.screens.ai.ai_markdown_text
+import com.jmwl.gostudio.ui.components.markdown_text
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 private fun format_mb(bytes: Long): String {
@@ -111,7 +111,7 @@ fun app_update_dialog(
                                     .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
                             ) {
-                                ai_markdown_text(
+                                markdown_text(
                                     text = current.info.release_notes,
                                     color = colors.dialog_text
                                 )

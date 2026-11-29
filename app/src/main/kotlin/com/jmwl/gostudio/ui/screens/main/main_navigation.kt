@@ -3,14 +3,9 @@ package com.jmwl.gostudio.ui.screens.main
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContentScope
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -52,77 +47,25 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import com.jmwl.gostudio.ai.ai_environment_context
-import com.jmwl.gostudio.ai.ai_agent_loop
-import com.jmwl.gostudio.ai.ai_provider
-import com.jmwl.gostudio.ai.tools.ai_tool_registry
-import com.jmwl.gostudio.ai.load_ai_settings
-import com.jmwl.gostudio.ai.save_ai_settings
+import com.jmwl.gostudio.plugins.host.ai_entry_action
+import com.jmwl.gostudio.plugins.host.ai_entry_route_of
+import com.jmwl.gostudio.plugins.host.assistant_registry
+import com.jmwl.gostudio.plugins.host.plugin_command_launcher
 import com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog
-import com.jmwl.gostudio.ui.dialogs.main.clone_project_dialog
+import com.jmwl.gostudio.ui.toast.app_toast
 import com.jmwl.gostudio.ui.dialogs.main.import_source_dialog
 import com.jmwl.gostudio.ui.dialogs.main.new_project_dialog
 import com.jmwl.gostudio.ui.dialogs.main.toolchain_custom_install_dialog
-import com.jmwl.gostudio.ui.screens.ai.ai_chat_screen
-import com.jmwl.gostudio.ui.screens.ai.ai_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_symbol_settings_screen
 import com.jmwl.gostudio.ui.screens.editor.editor_theme_settings_screen
 import com.jmwl.gostudio.plugins.host.main_plugin_navigator
 import com.jmwl.gostudio.plugins.host.plugin_ui_navigator_holder
-import com.jmwl.gostudio.ui.screens.main.git_settings_screen
+import com.jmwl.gostudio.ui.components.page_motion
 import com.jmwl.gostudio.ui.theme.app_theme_preset
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.app_theme_type
-import com.jmwl.gostudio.ui.theme.motion
 import kotlinx.coroutines.launch
-
-/** 路由层级表：数字越大越「深」。页面过渡按层级判断前进/后退方向。 */
-private val route_levels = mapOf(
-    "main" to 0,
-    "tools" to 1,
-    "plugins" to 1,
-    "plugin_market" to 2,
-    "settings" to 1,
-    "agent" to 1,
-    "learn" to 1,
-    "about" to 2,
-    "feedback" to 2,
-    "theme_settings" to 2,
-    "editor_settings" to 2,
-    "ai_settings" to 2,
-    "git_settings" to 2,
-    "editor_theme_settings" to 3,
-    "editor_symbol_settings" to 3,
-    "learn_track" to 2,
-    "learn_lesson" to 3,
-    "plugin_page/{token}" to 2,
-    "plugin_detail/{id}" to 2,
-    "plugin_log/{id}" to 3,
-    "plugin_market_detail/{id}" to 3
-)
-
-private fun route_level(route: String?): Int = route_levels[route] ?: 1
-
-/**
- * 方向感知 shared-axis X 过渡（移植自 CodeAssist ScreenTransition.mobileSharedAxis）：
- * 前进 = 新页从右侧 1/4 屏宽滑入 + 淡入、旧页左滑淡出；后退反向。
- * 空间感明确，符合手机原生导航直觉。
- */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.shared_axis_forward(): Boolean =
-    route_level(targetState.destination.route) >= route_level(initialState.destination.route)
-
-private fun shared_axis_enter(forward: Boolean): EnterTransition {
-    val dir = if (forward) 1 else -1
-    return slideInHorizontally(tween(motion.BASE, easing = motion.quiet)) { dir * it / 4 } +
-        fadeIn(tween(motion.BASE, easing = motion.soft))
-}
-
-private fun shared_axis_exit(forward: Boolean): ExitTransition {
-    val dir = if (forward) 1 else -1
-    return slideOutHorizontally(tween(motion.BASE, easing = motion.quiet)) { -dir * it / 4 } +
-        fadeOut(tween(motion.BASE, easing = motion.soft))
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,7 +87,6 @@ fun main_navigation(
     on_import_project: suspend (android.net.Uri, (String) -> Unit, (Int) -> Unit) -> Boolean,
     on_import_project_zip: suspend (android.net.Uri, (String) -> Unit, (Int) -> Unit) -> Boolean,
     initial_import_zip: android.net.Uri? = null,
-    on_clone_project: suspend (String, (String) -> Unit, (Int) -> Unit) -> Boolean,
     on_toolchain_trigger_change: (toolchain_trigger?) -> Unit,
     on_custom_toolchain_dialog_change: (toolchain_custom_install_request?) -> Unit,
     on_theme_change: (app_theme_type) -> Unit,
@@ -169,51 +111,19 @@ fun main_navigation(
         }
     }
 
-    // 会话级模型选择 override（null=跟随全局设置）
-    var ai_session_choice by remember { mutableStateOf<com.jmwl.gostudio.ai.ai_model_choice?>(null) }
-
-    // AI agent：主界面用通用问答（无项目上下文，不带文件工具）
-    val ai_agent = remember {
-        val home_dir = com.jmwl.gostudio.toolchain.toolchain_runtime_provider.paths().home_dir
-        val ai_root = java.io.File(home_dir, ".ai").apply { mkdirs() }
-        val global_skills_dir = java.io.File(ai_root, "skills")
-        val global_prompts_dir = java.io.File(ai_root, "prompts")
-        runCatching { com.jmwl.gostudio.ai.skills.release_builtin_skills(context, global_skills_dir) }
-        val skill_mgr = com.jmwl.gostudio.ai.skills.ai_skill_manager(global_skills_dir, null, plugin_skill_dirs_provider = { com.jmwl.gostudio.plugins.plugin_manager.skill_dirs() })
-        ai_agent_loop(
-            settings_provider = {
-                // 会话选择优先（快照含 base_url/key）；用内存缓存避免每轮 Keystore I/O
-                val base = com.jmwl.gostudio.ai.cached_ai_settings(context)
-                ai_session_choice?.let { c ->
-                    base.copy(
-                        provider = c.provider,
-                        model = c.model,
-                        base_url = c.base_url.ifBlank { base.base_url },
-                        api_key = c.api_key.ifBlank { base.api_key }
-                    )
-                } ?: base
-            },
-            env_provider = { ai_environment_context() },
-            tool_registry = ai_tool_registry(),
-            scope_launcher = { block -> coroutine_scope.launch { block() } },
-            input_processor = com.jmwl.gostudio.ai.ai_input_processor(
-                project_dir = null,
-                skill_manager = skill_mgr,
-                global_prompts_dir = global_prompts_dir,
-                project_prompts_dir = null
-            ),
-            session_store = com.jmwl.gostudio.ai.ai_session_store(java.io.File(ai_root, "sessions")),
-            session_id = "global",
-            skill_manager = skill_mgr
-        )
-    }
-    var ai_settings_state by remember { mutableStateOf(load_ai_settings(context)) }
-
     var show_new_project_dialog by remember { mutableStateOf(false) }
-    var github_clone_url by remember { mutableStateOf<String?>(null) }
-    var show_clone_project_dialog by remember { mutableStateOf(false) }
     val active_toolchain_trigger = toolchain_tasks.firstOrNull()
     var toolchain_dialog_visible by remember(active_toolchain_trigger) { mutableStateOf(true) }
+
+    fun open_ai_settings_entry() {
+        val route = ai_entry_route_of(ai_entry_action.settings, assistant_registry.default()) ?: return
+        coroutine_scope.launch {
+            val launched = plugin_command_launcher.launch(route.owner, route.command_id, null, null, mapOf("source" to "settings"))
+            if (!launched) {
+                app_toast.show(context, "AI 助手未就绪", app_toast.LENGTH_SHORT)
+            }
+        }
+    }
 
     // 首页双击返回退出：第一次提示，2 秒内再按才退到后台
     var last_back_press_at by remember { mutableStateOf(0L) }
@@ -238,7 +148,20 @@ fun main_navigation(
                 on_back_to_background()
             } else {
                 last_back_press_at = now
-                android.widget.Toast.makeText(context, "再按一次返回键退出", android.widget.Toast.LENGTH_SHORT).show()
+                app_toast.show(context, "再按一次返回键退出", app_toast.LENGTH_SHORT)
+            }
+        }
+    }
+
+    /** 注册一个主界面页面路由,并把页面内容包进一层不透明底色——页面转场不带淡入淡出,新页滑入时必须盖住旧页,否则会透出上一页。 */
+    fun NavGraphBuilder.page(
+        route: String,
+        arguments: List<NamedNavArgument> = emptyList(),
+        content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit
+    ) {
+        composable(route = route, arguments = arguments) { entry ->
+            Box(modifier = Modifier.fillMaxSize().background(colors.gradient_start)) {
+                content(entry)
             }
         }
     }
@@ -251,31 +174,24 @@ fun main_navigation(
         NavHost(
             navController = nav_controller,
             startDestination = "main",
-            enterTransition = { shared_axis_enter(shared_axis_forward()) },
-            exitTransition = { shared_axis_exit(shared_axis_forward()) },
-            popEnterTransition = { shared_axis_enter(forward = false) },
-            popExitTransition = { shared_axis_exit(forward = false) }
+            enterTransition = { page_motion.push_enter() },
+            exitTransition = { page_motion.push_exit() },
+            popEnterTransition = { page_motion.pop_enter() },
+            popExitTransition = { page_motion.pop_exit() }
         ) {
-            composable("main") {
+            page("main") {
                 main_screen(
                     on_new_project = { show_new_project_dialog = true },
                     on_open_project = { show_import_choice = true },
-                    on_clone_project = { show_clone_project_dialog = true },
                     recent_projects = recent_projects,
                     on_tools = { nav_controller.navigate("tools") },
                     on_plugins = { nav_controller.navigate("plugins") },
                     on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") },
                     on_terminal = on_terminal,
-                    on_ai = { nav_controller.navigate("agent") },
-                    on_learn_open_track = { track_id -> nav_controller.navigate("learn_track/$track_id") },
-                    on_learn_resume = { lesson_id, step_index ->
-                        nav_controller.navigate("learn_lesson/$lesson_id?step=$step_index")
-                    },
                     on_theme_click = { nav_controller.navigate("theme_settings") },
                     on_editor_theme_click = { nav_controller.navigate("editor_theme_settings") },
                     on_editor_click = { nav_controller.navigate("editor_settings") },
-                    on_ai_settings_click = { nav_controller.navigate("ai_settings") },
-                    on_git_settings_click = { nav_controller.navigate("git_settings") },
+                    on_ai_settings_click = { open_ai_settings_entry() },
                     on_about_click = { nav_controller.navigate("about") },
                     on_feedback_click = { nav_controller.navigate("feedback") },
                     on_project_click = on_project_click,
@@ -285,14 +201,14 @@ fun main_navigation(
                 )
             }
 
-            composable("tools") {
+            page("tools") {
                 main_tools_screen(
                     on_back = { nav_controller.popBackStack() },
                     on_toolchain_trigger = { trigger -> on_toolchain_trigger_change(trigger) }
                 )
             }
 
-            composable("plugins") {
+            page("plugins") {
                 plugins_screen(
                     on_back = { nav_controller.popBackStack() },
                     on_browse = { nav_controller.navigate("plugin_market") },
@@ -300,13 +216,13 @@ fun main_navigation(
                     on_open_log = { plugin_id -> nav_controller.navigate("plugin_log/$plugin_id") }
                 )
             }
-            composable("plugin_market") {
+            page("plugin_market") {
                 plugin_market_screen(
                     on_back = { nav_controller.popBackStack() },
                     on_open_detail = { entry_id -> nav_controller.navigate("plugin_market_detail/$entry_id") }
                 )
             }
-            composable(
+            page(
                 route = "plugin_detail/{id}",
                 arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
             ) { entry ->
@@ -317,7 +233,7 @@ fun main_navigation(
                     on_open_log = { nav_controller.navigate("plugin_log/$plugin_id") }
                 )
             }
-            composable(
+            page(
                 route = "plugin_log/{id}",
                 arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
             ) { entry ->
@@ -327,7 +243,7 @@ fun main_navigation(
                     on_back = { nav_controller.popBackStack() }
                 )
             }
-            composable(
+            page(
                 route = "plugin_market_detail/{id}",
                 arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
             ) { entry ->
@@ -337,29 +253,28 @@ fun main_navigation(
                     on_back = { nav_controller.popBackStack() }
                 )
             }
-            composable("settings") {
+            page("settings") {
                 main_settings_screen(
                     on_back = { nav_controller.popBackStack() },
                     on_theme_click = { nav_controller.navigate("theme_settings") },
                     on_editor_theme_click = { nav_controller.navigate("editor_theme_settings") },
                     on_editor_click = { nav_controller.navigate("editor_settings") },
-                    on_ai_click = { nav_controller.navigate("ai_settings") },
-                    on_git_click = { nav_controller.navigate("git_settings") },
+                    on_ai_click = { open_ai_settings_entry() },
                     on_about_click = { nav_controller.navigate("about") },
                     on_feedback_click = { nav_controller.navigate("feedback") },
                     on_plugins_click = { nav_controller.navigate("plugins") },
                     on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") }
                 )
             }
-            composable("about") {
+            page("about") {
                 main_about_screen(
                     on_back = { nav_controller.popBackStack() }
                 )
             }
-            composable("feedback") {
+            page("feedback") {
                 feedback_history_screen(on_back = { nav_controller.popBackStack() })
             }
-            composable("theme_settings") {
+            page("theme_settings") {
                 main_theme_settings_screen(
                     current_theme = current_theme,
                     current_preset = current_theme_preset,
@@ -372,92 +287,30 @@ fun main_navigation(
                     on_back = { nav_controller.popBackStack() }
                 )
             }
-            composable("editor_settings") {
+            page("editor_settings") {
                 editor_settings_screen(
                     on_back = { nav_controller.popBackStack() },
                     on_theme_click = { nav_controller.navigate("editor_theme_settings") },
                     on_symbol_bar_click = { nav_controller.navigate("editor_symbol_settings") }
                 )
             }
-            composable("editor_theme_settings") { editor_theme_settings_screen(on_back = { nav_controller.popBackStack() }) }
-            composable("editor_symbol_settings") { editor_symbol_settings_screen(on_back = { nav_controller.popBackStack() }) }
-            composable("agent") {
-                androidx.compose.runtime.LaunchedEffect(Unit) { ai_agent.initialize() }
-                ai_chat_screen(
-                    agent = ai_agent,
-                    on_back = { nav_controller.popBackStack() },
-                    on_open_settings = { nav_controller.navigate("ai_settings") },
-                    current_choice = ai_session_choice ?: com.jmwl.gostudio.ai.ai_model_choice.from_settings(ai_settings_state),
-                    instances = ai_settings_state.instances,
-                    on_model_choice = { choice -> ai_session_choice = choice }
-                )
-            }
-            composable("learn") {
-                com.jmwl.gostudio.ui.screens.learn.learn_home_screen(
-                    on_back = { nav_controller.popBackStack() },
-                    on_open_track = { track_id -> nav_controller.navigate("learn_track/$track_id") },
-                    on_resume = { lesson_id, step_index ->
-                        nav_controller.navigate("learn_lesson/$lesson_id?step=$step_index")
-                    }
-                )
-            }
-            composable(
-                route = "learn_track/{track_id}",
-                arguments = listOf(androidx.navigation.navArgument("track_id") { type = androidx.navigation.NavType.StringType })
-            ) { entry ->
-                val track_id = entry.arguments?.getString("track_id").orEmpty()
-                com.jmwl.gostudio.ui.screens.learn.learn_track_screen(
-                    track_id = track_id,
-                    on_back = { nav_controller.popBackStack() },
-                    on_open_lesson = { lesson_id, step_index ->
-                        nav_controller.navigate("learn_lesson/$lesson_id?step=$step_index")
-                    }
-                )
-            }
-            composable(
-                route = "learn_lesson/{lesson_id}?step={step}",
-                arguments = listOf(
-                    androidx.navigation.navArgument("lesson_id") { type = androidx.navigation.NavType.StringType },
-                    androidx.navigation.navArgument("step") {
-                        type = androidx.navigation.NavType.IntType
-                        defaultValue = 0
-                    }
-                )
-            ) { entry ->
-                val lesson_id = entry.arguments?.getString("lesson_id").orEmpty()
-                val step = entry.arguments?.getInt("step") ?: 0
-                com.jmwl.gostudio.ui.screens.learn.learn_player_screen(
-                    lesson_id = lesson_id,
-                    initial_step = step,
-                    on_exit = { nav_controller.popBackStack() }
-                )
-            }
-            composable("git_settings") {
-                git_settings_screen(on_back = { nav_controller.popBackStack() })
-            }
-
-            composable(
+            page("editor_theme_settings") { editor_theme_settings_screen(on_back = { nav_controller.popBackStack() }) }
+            page("editor_symbol_settings") { editor_symbol_settings_screen(on_back = { nav_controller.popBackStack() }) }
+            page(
                 route = "plugin_page/{token}",
                 arguments = listOf(androidx.navigation.navArgument("token") { type = androidx.navigation.NavType.StringType })
             ) { entry ->
                 val token = entry.arguments?.getString("token").orEmpty()
-                plugin_page_screen(token = token, on_close = { nav_controller.popBackStack(entry.id, true) })
-            }
-
-            composable("ai_settings") {
-                ai_settings_screen(
-                    initial = ai_settings_state,
-                    on_back = { nav_controller.popBackStack() },
-                    on_save = { new_settings ->
-                        save_ai_settings(context, new_settings)
-                        ai_settings_state = new_settings
+                plugin_page_screen(token = token, on_close = {
+                    val on_top = nav_controller.currentBackStackEntry?.id == entry.id
+                    val popped = if (on_top) {
                         nav_controller.popBackStack()
-                    },
-                    on_change = { new_settings ->
-                        save_ai_settings(context, new_settings)
-                        ai_settings_state = new_settings
+                    } else {
+                        nav_controller.popBackStack(route = "plugin_page/{token}", inclusive = true)
                     }
-                )
+                    android.util.Log.i("plugin_page", "返回上一页: 本页在最上层=$on_top 结果=$popped")
+                    popped
+                })
             }
         }
 
@@ -520,27 +373,6 @@ fun main_navigation(
             task = { on_log, on_progress -> on_import_project_zip(uri, on_log, on_progress) },
             on_dismiss = { pending_import_zip_uri = null },
             on_success = { pending_import_zip_uri = null },
-        )
-    }
-
-    if (show_clone_project_dialog) {
-        clone_project_dialog(
-            on_dismiss = { show_clone_project_dialog = false },
-            on_clone = { repository_url ->
-                show_clone_project_dialog = false
-                github_clone_url = repository_url
-            }
-        )
-    }
-
-    github_clone_url?.let { repository_url ->
-        install_progress_dialog(
-            title = "克隆 Git 项目",
-            task = { on_log, on_progress ->
-                on_clone_project(repository_url, on_log, on_progress)
-            },
-            on_dismiss = { github_clone_url = null },
-            on_success = { github_clone_url = null },
         )
     }
 

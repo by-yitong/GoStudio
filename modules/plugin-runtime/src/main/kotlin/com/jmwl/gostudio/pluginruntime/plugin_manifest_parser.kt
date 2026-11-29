@@ -35,6 +35,9 @@ object plugin_manifest_parser {
             toolchains = object_array(root, "toolchains") { parse_toolchain(it) },
             configurations = object_array(root, "configuration") { parse_configuration(it) },
             settings_pages = object_array(root, "settingsPages") { parse_settings_page(it) },
+            assistant = optional_object(root, "assistant")?.let { parse_assistant(it) },
+            home_tabs = object_array(root, "homeTabs") { parse_home_tab(it) },
+            home_cards = object_array(root, "homeCards") { parse_home_card(it) },
         )
     }
 
@@ -198,6 +201,32 @@ object plugin_manifest_parser {
         id = required_string(json, "id"),
         title = required_string(json, "title"),
         view = required_string(json, "view"),
+    )
+
+    /** 解析清单的 assistant 节:open 必填,name/explain/fix/settings 可选。 */
+    private fun parse_assistant(json: JSONObject) = manifest_assistant(
+        name = optional_string(json, "name"),
+        open = required_string(json, "open"),
+        explain = optional_string(json, "explain"),
+        fix = optional_string(json, "fix"),
+        settings = optional_string(json, "settings"),
+    )
+
+    /** 解析清单 homeTabs 数组的一项:id、title、view 必填,icon 省略时为空串。 */
+    private fun parse_home_tab(json: JSONObject) = manifest_home_tab(
+        id = required_string(json, "id"),
+        title = required_string(json, "title"),
+        icon = optional_string(json, "icon") ?: "",
+        view = required_string(json, "view"),
+    )
+
+    /** 解析清单 homeCards 数组的一项:id、title、command 必填,description 与 icon 省略时为空串。 */
+    private fun parse_home_card(json: JSONObject) = manifest_home_card(
+        id = required_string(json, "id"),
+        title = required_string(json, "title"),
+        description = optional_string(json, "description") ?: "",
+        icon = optional_string(json, "icon") ?: "",
+        command = required_string(json, "command"),
     )
 
     private fun required_string(json: JSONObject, key: String): String {

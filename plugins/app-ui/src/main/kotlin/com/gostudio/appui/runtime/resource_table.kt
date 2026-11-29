@@ -17,15 +17,18 @@ private const val max_entries = 1_000_000
 
 internal object resource_table {
 
+    /** 从 resources.arsc 二进制解析启动图标(mipmap/drawable 下 ic_launcher 与 ic_launcher_round)的 res 文件路径集合。 */
     fun launcher_icon_paths(arsc: ByteArray): Set<String> =
         file_paths_of(arsc, "mipmap", "ic_launcher") +
             file_paths_of(arsc, "mipmap", "ic_launcher_round") +
             file_paths_of(arsc, "drawable", "ic_launcher") +
             file_paths_of(arsc, "drawable", "ic_launcher_round")
 
+    /** 按类型名 + 资源名查 arsc 里对应的 res 文件路径;格式不符或解析异常时返回空集。 */
     fun file_paths_of(arsc: ByteArray, type_name: String, key_name: String): Set<String> =
         runCatching { resource_table_reader(arsc).file_paths(type_name, key_name) }.getOrDefault(emptySet())
 
+    /** 定位 APK 内的启动图标条目名:优先按 resources.arsc 解析,拿不到再按旧版 mipmap 路径约定兜底匹配。 */
     fun launcher_icon_entries(apk: File): Set<String> {
         val arsc = ZipFile(apk).use { zip ->
             zip.getEntry("resources.arsc")?.let { zip.getInputStream(it).readBytes() }
@@ -37,6 +40,7 @@ internal object resource_table {
         }
     }
 
+    /** 旧版模板的图标路径约定:res/mipmap-* 下的 ic_launcher(.round).png。 */
     private fun legacy_launcher_icon_name(name: String): Boolean =
         name.startsWith("res/mipmap-") &&
             (name.endsWith("/ic_launcher.png") || name.endsWith("/ic_launcher_round.png"))
@@ -44,6 +48,7 @@ internal object resource_table {
 
 private class resource_table_reader(private val data: ByteArray) {
 
+    /** 解析入口:校验表块头后读全局字符串池,遍历各 package 块汇总匹配的路径。 */
     fun file_paths(type_name: String, key_name: String): Set<String> {
         if (u16(0) != chunk_table) return emptySet()
         val table_header = u16(2)
@@ -62,6 +67,7 @@ private class resource_table_reader(private val data: ByteArray) {
         return paths
     }
 
+    /** 遍历单个 package 块内的 type 块:类型名匹配 [type_name] 时收集该类型下 key 匹配的路径。 */
     private fun package_paths(
         start: Int,
         global_strings: List<String>,
@@ -89,6 +95,7 @@ private class resource_table_reader(private val data: ByteArray) {
         return paths
     }
 
+    /** 解析单个 type 块的条目数组(支持 16/32 位偏移),筛出 key 匹配且值为字符串的条目,返回其字符串值即 res 路径。 */
     private fun type_paths(
         start: Int,
         header_size: Int,
@@ -123,6 +130,7 @@ private class resource_table_reader(private val data: ByteArray) {
         return paths
     }
 
+    /** 解析字符串池块,按池头标志区分 UTF-8 与 UTF-16LE 两种编码,逐条读出。 */
     private fun string_pool(start: Int): List<String> {
         if (u16(start) != chunk_string_pool) return emptyList()
         val header_size = u16(start + 2)
@@ -136,6 +144,7 @@ private class resource_table_reader(private val data: ByteArray) {
         }
     }
 
+    /** 从偏移处读单个字符串:UTF-8 走变长长度头,UTF-16LE 支持 32 位扩展长度。 */
     private fun read_string(start: Int, utf8: Boolean): String {
         var position = start
         if (utf8) {
@@ -156,6 +165,7 @@ private class resource_table_reader(private val data: ByteArray) {
         return String(bytes, Charsets.UTF_16LE)
     }
 
+    /** 读 UTF-8 变长长度字段,返回 (长度值, 该字段自身占的字节数)。 */
     private fun utf8_length(position: Int): Pair<Int, Int> {
         val first = u8(position)
         return if (first and 0x80 != 0) {
@@ -165,10 +175,13 @@ private class resource_table_reader(private val data: ByteArray) {
         }
     }
 
+    /** 读无符号单字节。 */
     private fun u8(offset: Int): Int = data[offset].toInt() and 0xFF
 
+    /** 小端读无符号 16 位。 */
     private fun u16(offset: Int): Int = u8(offset) or (u8(offset + 1) shl 8)
 
+    /** 小端读无符号 32 位。 */
     private fun u32(offset: Int): Long =
         (u16(offset).toLong() or (u16(offset + 2).toLong() shl 16)) and 0xFFFFFFFFL
 }

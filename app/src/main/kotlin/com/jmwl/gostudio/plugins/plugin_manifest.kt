@@ -9,7 +9,6 @@ import java.io.File
  * 一个插件是 plugins/<id>/ 目录，目录内必须含 manifest.json。
  * 其余目录按能力可选存在：
  * - skills/    AI 技能（每个子目录一个 SKILL.md）
- * - tools/     工作区小工具（每个子目录一个 tool.json，逻辑由宿主内置引擎实现）
  * - templates/ 项目模板（预留）
  * - themes/    编辑器主题（预留）
  */
@@ -92,12 +91,6 @@ data class plugin_instance(
             skills_dir.listFiles()?.any { File(it, "SKILL.md").isFile } == true
         ) {
             caps.add("AI 技能")
-        }
-        val tools_dir = File(dir, "tools")
-        if (tools_dir.isDirectory &&
-            tools_dir.listFiles()?.any { plugin_tool_def.from_file(File(it, "tool.json"), manifest.id) != null } == true
-        ) {
-            caps.add("工具")
         }
         if (File(dir, "templates").isDirectory) caps.add("项目模板")
         if (File(dir, "themes").isDirectory) caps.add("主题")

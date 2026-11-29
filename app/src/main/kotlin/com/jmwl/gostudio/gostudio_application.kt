@@ -14,6 +14,7 @@ import com.jmwl.gostudio.ui.theme.theme_manager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.jmwl.gostudio.ui.components.install_host_code_editor_factory
 import com.jmwl.gostudio.utils.app_lifecycle_observer
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
 import io.github.rosemoe.sora.langs.textmate.registry.FileProviderRegistry
@@ -67,6 +68,7 @@ class gostudio_application : Application() {
         plugin_manager.release_builtin_plugins(this)
 
         init_textmate()
+        install_host_code_editor_factory()
 
         com.jmwl.gostudio.plugins.host.plugin_host.init(this)
         com.jmwl.gostudio.plugins.host.builtin_editor_commands.register()

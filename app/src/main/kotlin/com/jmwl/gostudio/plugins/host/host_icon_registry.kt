@@ -7,22 +7,33 @@ import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Download
@@ -39,49 +50,67 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.ModelTraining
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Rocket
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.TableChart
@@ -94,7 +123,6 @@ object host_icon_registry {
 
     @Suppress("DEPRECATION")
     fun icon(name: String): ImageVector? = when (name.lowercase()) {
-        "dataobject" -> Icons.Default.DataObject
         "code" -> Icons.Default.Code
         "build" -> Icons.Default.Build
         "extension" -> Icons.Default.Extension
@@ -105,19 +133,31 @@ object host_icon_registry {
         "arrowback" -> Icons.Default.ArrowBack
         "arrowdropdown" -> Icons.Default.ArrowDropDown
         "arrowforward" -> Icons.Default.ArrowForward
+        "arrowupward" -> Icons.Default.ArrowUpward
+        "article" -> Icons.Default.Article
+        "autoawesome" -> Icons.Default.AutoAwesome
+        "bolt" -> Icons.Default.Bolt
         "bugreport" -> Icons.Default.BugReport
+        "callsplit" -> Icons.Default.CallSplit
+        "cancel" -> Icons.Default.Cancel
         "check" -> Icons.Default.Check
         "checkcircle" -> Icons.Default.CheckCircle
         "chevronleft" -> Icons.Default.ChevronLeft
         "chevronright" -> Icons.Default.ChevronRight
         "clear" -> Icons.Default.Clear
         "close" -> Icons.Default.Close
+        "cloud" -> Icons.Default.Cloud
+        "clouddownload" -> Icons.Default.CloudDownload
         "contentcopy" -> Icons.Default.ContentCopy
         "contentcut" -> Icons.Default.ContentCut
         "contentpaste" -> Icons.Default.ContentPaste
+        "compress" -> Icons.Default.Compress
         "create" -> Icons.Default.Create
+        "darkmode" -> Icons.Default.DarkMode
         "dashboard" -> Icons.Default.Dashboard
+        "dataobject" -> Icons.Default.DataObject
         "daterange" -> Icons.Default.DateRange
+        "datausage" -> Icons.Default.DataUsage
         "delete" -> Icons.Default.Delete
         "done" -> Icons.Default.Done
         "download" -> Icons.Default.Download
@@ -133,48 +173,66 @@ object host_icon_registry {
         "fullscreen" -> Icons.Default.Fullscreen
         "fullscreenexit" -> Icons.Default.FullscreenExit
         "home" -> Icons.Default.Home
+        "hourglassempty" -> Icons.Default.HourglassEmpty
+        "history" -> Icons.Default.History
+        "hub" -> Icons.Default.Hub
+        "image" -> Icons.Default.Image
         "info" -> Icons.Default.Info
+        "insertdrivefile" -> Icons.Default.InsertDriveFile
         "keyboardarrowdown" -> Icons.Default.KeyboardArrowDown
         "keyboardarrowleft" -> Icons.Default.KeyboardArrowLeft
         "keyboardarrowright" -> Icons.Default.KeyboardArrowRight
         "keyboardarrowup" -> Icons.Default.KeyboardArrowUp
+        "key" -> Icons.Default.Key
+        "label" -> Icons.Default.Label
         "list" -> Icons.Default.List
         "lock" -> Icons.Default.Lock
         "menu" -> Icons.Default.Menu
+        "modeltraining" -> Icons.Default.ModelTraining
         "morevert" -> Icons.Default.MoreVert
         "morehoriz" -> Icons.Default.MoreHoriz
         "openinnew" -> Icons.Default.OpenInNew
         "pause" -> Icons.Default.Pause
+        "pausecircle" -> Icons.Default.PauseCircle
         "playarrow" -> Icons.Default.PlayArrow
+        "playcircle" -> Icons.Default.PlayCircle
+        "psychology" -> Icons.Default.Psychology
+        "public" -> Icons.Default.Public
         "refresh" -> Icons.Default.Refresh
+        "recordvoiceover" -> Icons.Default.RecordVoiceOver
         "removeredeye" -> Icons.Default.RemoveRedEye
         "save" -> Icons.Default.Save
         "search" -> Icons.Default.Search
+        "security" -> Icons.Default.Security
         "send" -> Icons.Default.Send
         "settings" -> Icons.Default.Settings
         "share" -> Icons.Default.Share
+        "smarttoy" -> Icons.Default.SmartToy
         "sort" -> Icons.Default.Sort
         "star" -> Icons.Default.Star
         "stop" -> Icons.Default.Stop
         "storage" -> Icons.Default.Storage
+        "swaphoriz" -> Icons.Default.SwapHoriz
         "sync" -> Icons.Default.Sync
         "terminal" -> Icons.Default.Terminal
         "touchapp" -> Icons.Default.TouchApp
         "undo" -> Icons.Default.Undo
+        "unfoldmore" -> Icons.Default.UnfoldMore
         "redo" -> Icons.Default.Redo
         "upload" -> Icons.Default.Upload
         "visibility" -> Icons.Default.Visibility
         "visibilityoff" -> Icons.Default.VisibilityOff
+        "waves" -> Icons.Default.Waves
         "warning" -> Icons.Default.Warning
         "tune" -> Icons.Default.Tune
         "flag" -> Icons.Default.Flag
-        "history" -> Icons.Default.History
         "layers" -> Icons.Default.Layers
         "link" -> Icons.Default.Link
         "palette" -> Icons.Default.Palette
         "pushpin" -> Icons.Default.PushPin
         "rocket" -> Icons.Default.Rocket
         "schedule" -> Icons.Default.Schedule
+        "school" -> Icons.Default.School
         "selectall" -> Icons.Default.SelectAll
         "smartphone" -> Icons.Default.Smartphone
         "tablechart" -> Icons.Default.TableChart
@@ -196,6 +254,11 @@ object host_icon_registry {
         "RemoveRedEye", "Save", "Search", "Send", "Settings", "Share", "Sort", "Star", "Stop",
         "Storage", "Sync", "Terminal", "TouchApp", "Undo", "Redo", "Upload", "Visibility",
         "VisibilityOff", "Warning", "Tune", "Flag", "History", "Layers", "Link", "Palette",
-        "PushPin", "Rocket", "Schedule", "SelectAll", "Smartphone", "TableChart", "TextFields", "ViewList", "Widgets"
+        "PushPin", "Rocket", "Schedule", "School", "SelectAll", "Smartphone", "TableChart", "TextFields", "ViewList", "Widgets",
+        "ArrowUpward", "Article", "AutoAwesome", "Bolt", "CallSplit", "Cancel", "Cloud",
+        "CloudDownload", "Compress", "DarkMode", "DataUsage", "HourglassEmpty", "Hub", "Image",
+        "InsertDriveFile", "Key", "Label", "ModelTraining", "PauseCircle", "PlayCircle",
+        "Psychology", "Public", "RecordVoiceOver", "Security", "SmartToy", "SwapHoriz",
+        "UnfoldMore", "Waves"
     )
 }

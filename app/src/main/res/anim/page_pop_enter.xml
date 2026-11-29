@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Activity 返回：底下的页从 -30% 滑回原位，无淡入淡出 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate
+        android:fromXDelta="-30%p"
+        android:toXDelta="0"
+        android:duration="360"
+        android:interpolator="@android:interpolator/accelerate_decelerate" />
+</set>

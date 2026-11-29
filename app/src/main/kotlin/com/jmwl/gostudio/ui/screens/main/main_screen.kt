@@ -1,5 +1,6 @@
 package com.jmwl.gostudio.ui.screens.main
 
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import com.jmwl.gostudio.ui.toast.app_toast
 import com.jmwl.gostudio.ui.components.press_scale
 import com.jmwl.gostudio.ui.components.entrance_slide_up
 import com.jmwl.gostudio.ui.components.remember_project_icon_bitmap
@@ -35,8 +38,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.R
+import com.jmwl.gostudio.pluginruntime.home_card_def
+import com.jmwl.gostudio.pluginruntime.home_tab_def
+import com.jmwl.gostudio.plugins.host.displayed_home_tabs
+import com.jmwl.gostudio.plugins.host.editor_project_holder
+import com.jmwl.gostudio.plugins.host.host_icon_registry
+import com.jmwl.gostudio.plugins.host.home_tab_key_projects
+import com.jmwl.gostudio.plugins.host.home_tab_key_settings
+import com.jmwl.gostudio.plugins.host.plugin_command_launcher
+import com.jmwl.gostudio.plugins.host.plugin_home_tab_key
+import com.jmwl.gostudio.plugins.host.plugin_host
+import com.jmwl.gostudio.plugins.host.plugin_self_of
+import com.jmwl.gostudio.plugins.host.plugin_view_host
+import com.jmwl.gostudio.plugins.host.plugin_view_scope
+import com.jmwl.gostudio.plugins.host.resolved_home_tab
 import com.jmwl.gostudio.ui.theme.*
 import com.jmwl.gostudio.ui.theme.motion
+import kotlinx.coroutines.launch
 
 data class recent_project(
     val name: String,
@@ -47,31 +65,19 @@ data class recent_project(
     val icon_path: String = ""
 )
 
-/** 首页底部导航的三个页签（参考 CodeAssist HomeTab）。 */
-internal enum class main_home_tab(val title: String) {
-    PROJECTS("项目"),
-    LEARN("学习"),
-    SETTINGS("设置")
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
 @Composable
 fun main_screen(
     on_new_project: () -> Unit = {},
     on_open_project: () -> Unit = {},
-    on_clone_project: () -> Unit = {},
     on_tools: () -> Unit = {},
     on_plugins: () -> Unit = {},
     on_open_plugin_detail: (String) -> Unit = {},
     on_terminal: () -> Unit = {},
-    on_ai: () -> Unit = {},
-    on_learn_open_track: (String) -> Unit = {},
-    on_learn_resume: (String, Int) -> Unit = { _, _ -> },
     on_theme_click: () -> Unit = {},
     on_editor_theme_click: () -> Unit = {},
     on_editor_click: () -> Unit = {},
     on_ai_settings_click: () -> Unit = {},
-    on_git_settings_click: () -> Unit = {},
     on_about_click: () -> Unit = {},
     on_feedback_click: () -> Unit = {},
     recent_projects: List<recent_project> = emptyList(),
@@ -81,8 +87,14 @@ fun main_screen(
     on_project_export: (recent_project, Uri) -> Unit = { _, _ -> }
 ) {
     val colors = app_theme_provider.colors
+    val plugin_tabs by plugin_host.runtime.registry.home_tabs.collectAsState()
+    val plugin_cards by plugin_host.runtime.registry.home_cards.collectAsState()
     // rememberSaveable：从二级页返回时恢复页签，不再跳回「项目」
-    var selected_tab by rememberSaveable { mutableStateOf(main_home_tab.PROJECTS) }
+    var selected_tab_key by rememberSaveable { mutableStateOf(home_tab_key_projects) }
+    val current_tab_key = resolved_home_tab(selected_tab_key, plugin_tabs)
+    LaunchedEffect(current_tab_key) {
+        if (selected_tab_key != current_tab_key) selected_tab_key = current_tab_key
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -92,68 +104,74 @@ fun main_screen(
                 containerColor = colors.card_bg,
                 tonalElevation = 0.dp
             ) {
-                main_home_tab.entries.forEach { tab ->
+                val item_colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = colors.title_highlight,
+                    selectedTextColor = colors.title_highlight,
+                    unselectedIconColor = colors.subtitle,
+                    unselectedTextColor = colors.subtitle,
+                    indicatorColor = colors.title_highlight.copy(alpha = 0.14f)
+                )
+                NavigationBarItem(
+                    selected = current_tab_key == home_tab_key_projects,
+                    onClick = { selected_tab_key = home_tab_key_projects },
+                    icon = { Icon(Icons.Default.Folder, contentDescription = "项目") },
+                    label = { Text("项目") },
+                    alwaysShowLabel = true,
+                    colors = item_colors
+                )
+                displayed_home_tabs(plugin_tabs).forEach { tab ->
                     NavigationBarItem(
-                        selected = selected_tab == tab,
-                        onClick = { selected_tab = tab },
+                        selected = current_tab_key == plugin_home_tab_key(tab),
+                        onClick = { selected_tab_key = plugin_home_tab_key(tab) },
                         icon = {
                             Icon(
-                                imageVector = when (tab) {
-                                    main_home_tab.PROJECTS -> Icons.Default.Folder
-                                    main_home_tab.LEARN -> Icons.Default.School
-                                    main_home_tab.SETTINGS -> Icons.Default.Settings
-                                },
+                                imageVector = host_icon_registry.icon(tab.icon) ?: Icons.Default.Extension,
                                 contentDescription = tab.title
                             )
                         },
                         label = { Text(tab.title) },
                         alwaysShowLabel = true,
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = colors.title_highlight,
-                            selectedTextColor = colors.title_highlight,
-                            unselectedIconColor = colors.subtitle,
-                            unselectedTextColor = colors.subtitle,
-                            indicatorColor = colors.title_highlight.copy(alpha = 0.14f)
-                        )
+                        colors = item_colors
                     )
                 }
+                NavigationBarItem(
+                    selected = current_tab_key == home_tab_key_settings,
+                    onClick = { selected_tab_key = home_tab_key_settings },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
+                    label = { Text("设置") },
+                    alwaysShowLabel = true,
+                    colors = item_colors
+                )
             }
         }
     ) { padding_values ->
         // 页签交叉淡入（CodeAssist HomeScreen 原样：Crossfade + Motion.BASE/soft）
         Crossfade(
-            targetState = selected_tab,
+            targetState = current_tab_key,
             animationSpec = tween(motion.BASE, easing = motion.soft),
             label = "homeTab",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = padding_values.calculateBottomPadding())
         ) { tab ->
-            when (tab) {
-                main_home_tab.PROJECTS -> projects_page(
+            when {
+                tab == home_tab_key_projects -> projects_page(
                     on_new_project = on_new_project,
                     on_open_project = on_open_project,
-                    on_clone_project = on_clone_project,
                     on_terminal = on_terminal,
                     recent_projects = recent_projects,
                     on_project_click = on_project_click,
                     on_project_copy = on_project_copy,
                     on_project_delete = on_project_delete,
-                    on_project_export = on_project_export
+                    on_project_export = on_project_export,
+                    plugin_cards = plugin_cards
                 )
-                main_home_tab.LEARN -> Box(Modifier.statusBarsPadding()) {
-                    learn_tab_page(
-                        on_open_track = on_learn_open_track,
-                        on_resume = on_learn_resume
-                    )
-                }
-                main_home_tab.SETTINGS -> Box(Modifier.statusBarsPadding()) {
+                tab == home_tab_key_settings -> Box(Modifier.statusBarsPadding()) {
                     settings_tab_page(
                         on_theme_click = on_theme_click,
                         on_editor_theme_click = on_editor_theme_click,
                         on_editor_click = on_editor_click,
                         on_ai_settings_click = on_ai_settings_click,
-                        on_git_settings_click = on_git_settings_click,
                         on_about_click = on_about_click,
                         on_feedback_click = on_feedback_click,
                         on_tools_click = on_tools,
@@ -161,8 +179,38 @@ fun main_screen(
                         on_open_plugin_detail = on_open_plugin_detail
                     )
                 }
+                else -> {
+                    val tab_def = plugin_tabs.firstOrNull { plugin_home_tab_key(it) == tab }
+                    if (tab_def != null) {
+                        Box(Modifier.statusBarsPadding()) {
+                            plugin_home_tab_content(tab_def)
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+/** 渲染插件注册的首页页签：为页签所属插件构建 HOME_TAB 容器的视图作用域并挂载其插件视图。 */
+@Composable
+private fun plugin_home_tab_content(tab: home_tab_def) {
+    val context = LocalContext.current
+    val scope = remember(tab.key) {
+        plugin_self_of(tab.owner)?.let { plugin ->
+            plugin_view_scope(
+                plugin = plugin,
+                project = editor_project_holder.current,
+                input = null,
+                activity = context as? Activity,
+                container = com.jmwl.gostudio.pluginapi.UiContainers.HOME_TAB,
+                on_title = {},
+                on_close = {}
+            )
+        }
+    }
+    if (scope != null) {
+        plugin_view_host(tab.owner, tab.view, scope, on_unavailable = {})
     }
 }
 
@@ -172,15 +220,17 @@ fun main_screen(
 private fun projects_page(
     on_new_project: () -> Unit,
     on_open_project: () -> Unit,
-    on_clone_project: () -> Unit,
     on_terminal: () -> Unit,
     recent_projects: List<recent_project>,
     on_project_click: (recent_project) -> Unit,
     on_project_copy: (recent_project) -> Unit,
     on_project_delete: (recent_project) -> Unit,
-    on_project_export: (recent_project, Uri) -> Unit
+    on_project_export: (recent_project, Uri) -> Unit,
+    plugin_cards: List<home_card_def>
 ) {
+    val context = LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val coroutine_scope = rememberCoroutineScope()
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
@@ -214,7 +264,20 @@ private fun projects_page(
                 new_project_card(on_click = on_new_project)
                 // 导入项目（CodeAssist ImportGradleCard 同款描边卡）
                 outlined_action_card(Icons.Default.FolderOpen, "导入项目", "从文件管理器导入项目目录或 ZIP 压缩包", on_open_project)
-                outlined_action_card(Icons.Default.CloudDownload, "克隆 Git 项目", "从 GitHub 等仓库地址导入 Go 项目", on_clone_project)
+                plugin_cards.forEach { card ->
+                    outlined_action_card(
+                        icon = host_icon_registry.icon(card.icon) ?: Icons.Default.Extension,
+                        title = card.title,
+                        subtitle = card.description
+                    ) {
+                        coroutine_scope.launch {
+                            val launched = plugin_command_launcher.launch(card.owner, card.command, editor_project_holder.current)
+                            if (!launched) {
+                                app_toast.show(context, "插件未就绪", app_toast.LENGTH_SHORT)
+                            }
+                        }
+                    }
+                }
 
                 if (recent_projects.isEmpty()) {
                     // 空状态：图标 + 双行引导（替代单行灰字）
@@ -530,20 +593,6 @@ private fun project_card(
     }
 }
 
-/** 「学习」页：课程目录（CodeAssist Learn 位）。标题在 catalog 的 header item 里，避免滚动嵌套。 */
-@Composable
-private fun learn_tab_page(
-    on_open_track: (String) -> Unit,
-    on_resume: (String, Int) -> Unit
-) {
-    com.jmwl.gostudio.ui.screens.learn.learn_catalog_content(
-        on_open_track = on_open_track,
-        on_resume = on_resume,
-        modifier = Modifier.fillMaxSize(),
-        show_header = true
-    )
-}
-
 /** 「设置」页：设置列表主体。 */
 @Composable
 private fun settings_tab_page(
@@ -551,7 +600,6 @@ private fun settings_tab_page(
     on_editor_theme_click: () -> Unit,
     on_editor_click: () -> Unit,
     on_ai_settings_click: () -> Unit,
-    on_git_settings_click: () -> Unit,
     on_about_click: () -> Unit,
     on_feedback_click: () -> Unit,
     on_tools_click: () -> Unit,
@@ -563,7 +611,6 @@ private fun settings_tab_page(
         on_editor_theme_click = on_editor_theme_click,
         on_editor_click = on_editor_click,
         on_ai_click = on_ai_settings_click,
-        on_git_click = on_git_settings_click,
         on_about_click = on_about_click,
         on_feedback_click = on_feedback_click,
         on_tools_click = on_tools_click,

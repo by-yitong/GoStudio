@@ -136,6 +136,7 @@ object project_manager {
         }
     }
 
+    /** 把用户为模板 image 字段挑选的图片写到项目内对应图标位置；没有图片字段或读取失败时跳过并沿用默认图标。 */
     private fun apply_field_images(
         project_dir: File,
         template: project_template_def,
@@ -155,6 +156,7 @@ object project_manager {
         }
     }
 
+    /** 解析 image 字段在项目内的目标文件路径，并确保其落在项目目录内（防路径穿越）；相对路径为空或越界时返回 null。 */
     internal fun image_target_within(project_dir: File, relative: String?): File? {
         if (relative.isNullOrBlank()) return null
         val target = runCatching { File(project_dir, relative).canonicalFile }.getOrNull() ?: return null

@@ -4,14 +4,17 @@ import androidx.compose.runtime.Composable
 import com.jmwl.gostudio.pluginapi.Clipboard
 import com.jmwl.gostudio.pluginapi.CommandArgs
 import com.jmwl.gostudio.pluginapi.Commands
+import com.jmwl.gostudio.pluginapi.Editor
 import com.jmwl.gostudio.pluginapi.Events
 import com.jmwl.gostudio.pluginapi.HostInfo
 import com.jmwl.gostudio.pluginapi.Output
+import com.jmwl.gostudio.pluginapi.Peers
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.PluginEvent
 import com.jmwl.gostudio.pluginapi.PluginLogger
 import com.jmwl.gostudio.pluginapi.PluginSelf
 import com.jmwl.gostudio.pluginapi.Processes
+import com.jmwl.gostudio.pluginapi.Secrets
 import com.jmwl.gostudio.pluginapi.Settings
 import com.jmwl.gostudio.pluginapi.Storage
 import com.jmwl.gostudio.pluginapi.Tasks
@@ -59,6 +62,9 @@ internal class fake_plugin_context(
     override val settings: Settings get() = unsupported()
     override val output: Output get() = unsupported()
     override val clipboard: Clipboard get() = unsupported()
+    override val editor: Editor get() = unsupported()
+    override val secrets: Secrets get() = unsupported()
+    override val peers: Peers get() = unsupported()
 
     override val commands: Commands = object : Commands {
         override fun register(id: String, handler: suspend (CommandArgs) -> Unit) {

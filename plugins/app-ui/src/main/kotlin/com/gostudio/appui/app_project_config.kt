@@ -58,6 +58,7 @@ fun valid_android_package_name(name: String): Boolean {
     return Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(name.trim())
 }
 
+/** 决定打包用的 Android 包名:用户配置合法就用配置,否则按项目名生成 com.gs.<segment> 兜底(中文项目名也能出合法包名)。 */
 internal fun effective_package_name(configured: String, project_name: String): String {
     val trimmed = configured.trim()
     if (valid_android_package_name(trimmed)) return trimmed
@@ -70,6 +71,7 @@ internal fun effective_package_name(configured: String, project_name: String): S
     return "com.gs.$segment"
 }
 
+/** 项目内宿主二进制的固定位置:<项目根>/bin/app,构建输出与运行启动都用它,不再随项目目录名变化。 */
 internal fun host_binary_file(project_root: File): File = File(File(project_root, "bin"), HOST_BINARY_NAME)
 
 internal fun go_build_command(settings: app_project_settings): String {

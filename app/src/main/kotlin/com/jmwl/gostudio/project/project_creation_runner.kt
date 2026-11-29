@@ -41,6 +41,7 @@ object project_creation_runner {
     val is_running: Boolean
         get() = _state.value is project_creation_state.running
 
+    /** 异步启动一次项目创建（同一时刻仅允许一个任务，进行中调用直接忽略），进度与结果经 state 流对外广播。 */
     fun start(
         name: String,
         template_id: String,

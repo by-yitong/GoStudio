@@ -41,8 +41,28 @@ class host_icon_registry_test {
         assertThat(host_icon_registry.icon("")).isNull()
     }
 
+    private val scanned_required_names = listOf(
+        "Add", "ArrowBack", "ArrowDropDown", "ArrowForward", "ArrowUpward",
+        "Article", "AutoAwesome", "Bolt", "CallSplit", "Cancel", "Check", "CheckCircle",
+        "Close", "Cloud", "CloudDownload", "Code", "Compress", "ContentCopy", "DarkMode",
+        "DataUsage", "Delete", "Edit", "ErrorOutline", "ExpandLess", "ExpandMore", "History",
+        "HourglassEmpty", "Hub", "Image", "Info", "InsertDriveFile", "Key",
+        "KeyboardArrowRight", "Label", "Menu", "ModelTraining", "PauseCircle", "PlayArrow",
+        "PlayCircle", "Psychology", "Public", "RecordVoiceOver", "Refresh", "Schedule",
+        "Search", "Security", "Settings", "Share", "SmartToy", "Star", "SwapHoriz", "Terminal",
+        "Tune", "UnfoldMore", "Visibility", "VisibilityOff", "Waves"
+    )
+
     @Test
-    fun `图标集去重后共 87 个名字`() {
-        assertThat(host_icon_registry.names).hasSize(87)
+    fun `界面扫描出的图标名字全部能解析成非空图标`() {
+        for (name in scanned_required_names) {
+            assertThat(host_icon_registry.icon(name)).isNotNull()
+            assertThat(host_icon_registry.names).contains(name)
+        }
+    }
+
+    @Test
+    fun `图标集去重后共 116 个名字`() {
+        assertThat(host_icon_registry.names).hasSize(116)
     }
 }

@@ -6,7 +6,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.res.ResourcesCompat
-import com.jmwl.gostudio.R
+import com.jmwl.gostudio.uikit.R as UIKitR
 import java.io.File
 
 internal fun load_editor_typeface(context: Context, settings: editor_settings_state): Typeface {
@@ -19,8 +19,8 @@ internal fun load_editor_typeface(context: Context, settings: editor_settings_st
     }
 
     val font_res = when (settings.font_family) {
-        "roboto" -> R.font.roboto_regular
-        "jetbrains_mono" -> R.font.jetbrains_mono_regular
+        "roboto" -> UIKitR.font.roboto_regular
+        "jetbrains_mono" -> UIKitR.font.jetbrains_mono_regular
         else -> return Typeface.MONOSPACE
     }
     return ResourcesCompat.getFont(context, font_res) ?: Typeface.MONOSPACE

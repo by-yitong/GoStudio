@@ -27,14 +27,19 @@ bash scripts/check_plugin_abi.sh app/build/outputs/mapping/release/mapping.txt
 ```
 app/                         宿主(App 本体)
   src/main/kotlin/com/jmwl/gostudio/
-    plugins/                 插件安装、启停、市场、数据包工具
+    plugins/                 插件安装、启停、市场
     plugins/host/            插件服务在宿主侧的实现、事件总线、内置贡献登记
     toolchain/               工具链注册、安装器、环境合并
     runtime/build_exporter.kt   导出到「下载」(ui.saveToDownloads 复用)
 modules/plugin-api/          插件公开契约:只有接口和数据类
 modules/plugin-runtime/      清单解析、注册表、懒激活、崩溃归属
 modules/toolchain-runtime/   proot 命令、进程会话
+modules/ui-kit/              宿主与插件共用的界面工具包(主题、动效、通用组件)
 plugins/app-ui/              「App 界面」内置代码插件(产物是插件 zip)
+plugins/ai-assistant/        「AI 助手」内置代码插件
+plugins/git/                 「Git」内置代码插件
+plugins/learn/               「Go 学习」内置代码插件
+plugins/json-to-go/          「JSON → Go 结构体」内置代码插件
 examples/plugins-kotlin/     面向外部开发者的插件模板与官方示例
 docs/superpowers/specs/      设计文档
 docs/superpowers/plans/      实施计划
@@ -48,7 +53,7 @@ scripts/                     发版检查脚本
 - 插件平台技术设计(清单格式、公开接口、运行时接口、生命周期、兼容性):`docs/superpowers/specs/2026-11-26-plugin-platform-design.md`
 - 界面与交互:`docs/superpowers/specs/2026-11-26-plugin-platform-ux.md`
 
-`modules/plugin-api` 是对外的插件接口:**只增不改**。改它之前先改设计文档;新增成员必须带默认实现;改完更新 `modules/plugin-api/api/plugin-api.dump`(由接口快照测试比对,快照包含参数与返回值的可空性、参数默认值)。
+`modules/plugin-api` 是对外的插件接口:**只增不改**。改它之前先改设计文档;新增成员必须带默认实现;改完更新 `modules/plugin-api/api/plugin-api.dump`(由接口快照测试比对,快照包含参数与返回值的可空性、参数默认值)。重新生成快照:`PLUGIN_API_DUMP_UPDATE=1 ./gradlew :modules:plugin-api:testDebugUnitTest --tests "*plugin_api_snapshot_test"`,然后去掉环境变量再跑一遍确认一致,并执行 `:modules:plugin-api:exportSdk` 更新示例工程里的 `libs/plugin-api.jar`。
 
 ## 命名
 

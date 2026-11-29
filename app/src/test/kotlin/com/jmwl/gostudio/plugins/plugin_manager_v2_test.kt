@@ -216,7 +216,6 @@ class plugin_manager_v2_test {
 
         assertThat(plugin_manager.source_of(fixture_id)).isEqualTo(plugin_install_source.LOCAL)
         assertThat(plugin_manager.all().single().enabled).isFalse()
-        assertThat(plugin_manager.skill_dirs()).isEmpty()
     }
 
     @Test

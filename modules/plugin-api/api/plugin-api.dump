@@ -1,5 +1,8 @@
 class com.jmwl.gostudio.pluginapi.CommandArgs
+class com.jmwl.gostudio.pluginapi.Diagnostic
+class com.jmwl.gostudio.pluginapi.EditorSnapshot
 class com.jmwl.gostudio.pluginapi.HostInfo
+class com.jmwl.gostudio.pluginapi.PeerPlugin
 class com.jmwl.gostudio.pluginapi.PluginApi
 class com.jmwl.gostudio.pluginapi.PluginEvent
 class com.jmwl.gostudio.pluginapi.PluginEvents
@@ -12,7 +15,8 @@ class com.jmwl.gostudio.pluginapi.TaskSpec
 class com.jmwl.gostudio.pluginapi.TerminalSpec
 class com.jmwl.gostudio.pluginapi.ToolchainState
 class com.jmwl.gostudio.pluginapi.Ui.Choice
-const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 1
+class com.jmwl.gostudio.pluginapi.UiContainers
+const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 2
 const val com.jmwl.gostudio.pluginapi.PluginEvents.APP_STARTED: String = app.started
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_CLOSED: String = editor.file.closed
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_OPENED: String = editor.file.opened
@@ -20,8 +24,19 @@ const val com.jmwl.gostudio.pluginapi.PluginEvents.FILES_CHANGED: String = files
 const val com.jmwl.gostudio.pluginapi.PluginEvents.FILE_SAVED: String = file.saved
 const val com.jmwl.gostudio.pluginapi.PluginEvents.PROJECT_CLOSED: String = project.closed
 const val com.jmwl.gostudio.pluginapi.PluginEvents.PROJECT_OPENED: String = project.opened
+const val com.jmwl.gostudio.pluginapi.UiContainers.EDITOR_OUTPUT: String = editor.output
+const val com.jmwl.gostudio.pluginapi.UiContainers.EDITOR_PANEL: String = editor.panel
+const val com.jmwl.gostudio.pluginapi.UiContainers.EDITOR_SIDE: String = editor.side
+const val com.jmwl.gostudio.pluginapi.UiContainers.FLOATING: String = floating
+const val com.jmwl.gostudio.pluginapi.UiContainers.HOME_TAB: String = home.tab
+const val com.jmwl.gostudio.pluginapi.UiContainers.PAGE: String = page
+const val com.jmwl.gostudio.pluginapi.UiContainers.SCREEN: String = screen
+const val com.jmwl.gostudio.pluginapi.UiContainers.SHEET: String = sheet
 constructor com.jmwl.gostudio.pluginapi.CommandArgs(project: ProjectHandle?, file: String?, params: Map<String, String>)
+constructor com.jmwl.gostudio.pluginapi.Diagnostic(file: String, line: Int, column: Int, severity: DiagnosticSeverity, message: String, source: String?)
+constructor com.jmwl.gostudio.pluginapi.EditorSnapshot(project: ProjectHandle, file: String, line: Int, column: Int, selection: String)
 constructor com.jmwl.gostudio.pluginapi.HostInfo(appVersionName: String, appVersionCode: Int, apiLevel: Int)
+constructor com.jmwl.gostudio.pluginapi.PeerPlugin(id: String, name: String, version: String, dir: File, skillsDir: File?)
 constructor com.jmwl.gostudio.pluginapi.PluginEvent(name: String, project: ProjectHandle?, data: Map<String, ?>)
 constructor com.jmwl.gostudio.pluginapi.PluginSelf(id: String, version: String, dir: File, assetsDir: File, dataDir: File)
 constructor com.jmwl.gostudio.pluginapi.ProcessResult(exitCode: Int, stdout: String, stderr: String, timedOut: Boolean)
@@ -32,7 +47,11 @@ constructor com.jmwl.gostudio.pluginapi.TaskSpec(title: String, project: Project
 constructor com.jmwl.gostudio.pluginapi.TerminalSpec(command: String, workingDir: String? =..., env: Map<String, String> =..., title: String? =...)
 constructor com.jmwl.gostudio.pluginapi.ToolchainState(id: String, name: String, installedVersion: String?, status: ToolchainStatus)
 constructor com.jmwl.gostudio.pluginapi.Ui.Choice(id: String, label: String)
+enum class com.jmwl.gostudio.pluginapi.DiagnosticSeverity
 enum class com.jmwl.gostudio.pluginapi.ToolchainStatus
+enum entry com.jmwl.gostudio.pluginapi.DiagnosticSeverity.ERROR
+enum entry com.jmwl.gostudio.pluginapi.DiagnosticSeverity.INFO
+enum entry com.jmwl.gostudio.pluginapi.DiagnosticSeverity.WARNING
 enum entry com.jmwl.gostudio.pluginapi.ToolchainStatus.FAILED
 enum entry com.jmwl.gostudio.pluginapi.ToolchainStatus.INSTALLED
 enum entry com.jmwl.gostudio.pluginapi.ToolchainStatus.INSTALLING
@@ -53,6 +72,10 @@ fun com.jmwl.gostudio.pluginapi.Processes.guestPath(hostPath: String): String?
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.get(key: String): Object?
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.save(): Boolean
 fun com.jmwl.gostudio.pluginapi.ProjectConfig.set(key: String, value: Object?): Unit
+fun com.jmwl.gostudio.pluginapi.Secrets.get(key: String): String?
+fun com.jmwl.gostudio.pluginapi.Secrets.keys(): Set<String>
+fun com.jmwl.gostudio.pluginapi.Secrets.remove(key: String): Unit
+fun com.jmwl.gostudio.pluginapi.Secrets.set(key: String, value: String): Unit
 fun com.jmwl.gostudio.pluginapi.Settings.changes(key: String): Flow<Object>
 fun com.jmwl.gostudio.pluginapi.Settings.forProject(project: ProjectHandle): Settings
 fun com.jmwl.gostudio.pluginapi.Settings.get(key: String): Object?
@@ -81,16 +104,19 @@ fun com.jmwl.gostudio.pluginapi.Workspace.readFile(project: ProjectHandle, relat
 fun com.jmwl.gostudio.pluginapi.Workspace.writeFile(project: ProjectHandle, relativePath: String, content: String): Boolean
 interface com.jmwl.gostudio.pluginapi.Clipboard
 interface com.jmwl.gostudio.pluginapi.Commands
+interface com.jmwl.gostudio.pluginapi.Editor
 interface com.jmwl.gostudio.pluginapi.Events
 interface com.jmwl.gostudio.pluginapi.FloatingHandle
 interface com.jmwl.gostudio.pluginapi.GostudioPlugin
 interface com.jmwl.gostudio.pluginapi.Output
 interface com.jmwl.gostudio.pluginapi.OutputSink
+interface com.jmwl.gostudio.pluginapi.Peers
 interface com.jmwl.gostudio.pluginapi.PluginContext
 interface com.jmwl.gostudio.pluginapi.PluginLogger
 interface com.jmwl.gostudio.pluginapi.ProcessHandle
 interface com.jmwl.gostudio.pluginapi.Processes
 interface com.jmwl.gostudio.pluginapi.ProjectConfig
+interface com.jmwl.gostudio.pluginapi.Secrets
 interface com.jmwl.gostudio.pluginapi.Settings
 interface com.jmwl.gostudio.pluginapi.Storage
 interface com.jmwl.gostudio.pluginapi.TaskHandle : OutputSink
@@ -104,6 +130,8 @@ interface com.jmwl.gostudio.pluginapi.UiScope
 interface com.jmwl.gostudio.pluginapi.Views
 interface com.jmwl.gostudio.pluginapi.Workspace
 suspend fun <T> com.jmwl.gostudio.pluginapi.Ui.withProgress(title: String, block: Function2<? super Progress, ? super Continuation<? super T>, ?>): T
+suspend fun com.jmwl.gostudio.pluginapi.Editor.diagnostics(project: ProjectHandle, relativePath: String? =...): List<Diagnostic>
+suspend fun com.jmwl.gostudio.pluginapi.Editor.snapshot(): EditorSnapshot?
 suspend fun com.jmwl.gostudio.pluginapi.GostudioPlugin.onLoad(context: PluginContext): Unit
 suspend fun com.jmwl.gostudio.pluginapi.GostudioPlugin.onUnload(): Unit
 suspend fun com.jmwl.gostudio.pluginapi.ProcessHandle.awaitExit(): Integer
@@ -113,27 +141,49 @@ suspend fun com.jmwl.gostudio.pluginapi.Tasks.start(spec: TaskSpec): TaskHandle
 suspend fun com.jmwl.gostudio.pluginapi.Toolchains.ensureInstalled(id: String): Boolean
 suspend fun com.jmwl.gostudio.pluginapi.Ui.choose(title: String, options: List<Choice>): Choice?
 suspend fun com.jmwl.gostudio.pluginapi.Ui.confirm(title: String, message: String, confirmText: String =..., cancelText: String? =...): Boolean
+suspend fun com.jmwl.gostudio.pluginapi.Ui.importProject(dir: String): Boolean
 suspend fun com.jmwl.gostudio.pluginapi.Ui.installApk(file: File): Boolean
 suspend fun com.jmwl.gostudio.pluginapi.Ui.openPage(viewId: String, input: Object? =...): Object?
 suspend fun com.jmwl.gostudio.pluginapi.Ui.openScreen(viewId: String, input: Object? =...): Object?
 suspend fun com.jmwl.gostudio.pluginapi.Ui.openSheet(viewId: String, title: String? =..., input: Object? =...): Object?
+suspend fun com.jmwl.gostudio.pluginapi.Ui.openSide(viewId: String, input: Object? =...): Object?
 suspend fun com.jmwl.gostudio.pluginapi.Ui.openWeb(url: String, title: String? =...): Unit
 suspend fun com.jmwl.gostudio.pluginapi.Ui.prompt(title: String, message: String =..., initial: String =...): String?
 val com.jmwl.gostudio.pluginapi.CommandArgs.file: String
 val com.jmwl.gostudio.pluginapi.CommandArgs.params: Map<String, String>
 val com.jmwl.gostudio.pluginapi.CommandArgs.project: ProjectHandle
+val com.jmwl.gostudio.pluginapi.Diagnostic.column: Int
+val com.jmwl.gostudio.pluginapi.Diagnostic.file: String
+val com.jmwl.gostudio.pluginapi.Diagnostic.line: Int
+val com.jmwl.gostudio.pluginapi.Diagnostic.message: String
+val com.jmwl.gostudio.pluginapi.Diagnostic.severity: DiagnosticSeverity
+val com.jmwl.gostudio.pluginapi.Diagnostic.source: String
+val com.jmwl.gostudio.pluginapi.EditorSnapshot.column: Int
+val com.jmwl.gostudio.pluginapi.EditorSnapshot.file: String
+val com.jmwl.gostudio.pluginapi.EditorSnapshot.line: Int
+val com.jmwl.gostudio.pluginapi.EditorSnapshot.project: ProjectHandle
+val com.jmwl.gostudio.pluginapi.EditorSnapshot.selection: String
 val com.jmwl.gostudio.pluginapi.HostInfo.apiLevel: Int
 val com.jmwl.gostudio.pluginapi.HostInfo.appVersionCode: Int
 val com.jmwl.gostudio.pluginapi.HostInfo.appVersionName: String
+val com.jmwl.gostudio.pluginapi.PeerPlugin.dir: File
+val com.jmwl.gostudio.pluginapi.PeerPlugin.id: String
+val com.jmwl.gostudio.pluginapi.PeerPlugin.name: String
+val com.jmwl.gostudio.pluginapi.PeerPlugin.skillsDir: File
+val com.jmwl.gostudio.pluginapi.PeerPlugin.version: String
+val com.jmwl.gostudio.pluginapi.Peers.installed: List<PeerPlugin>
 val com.jmwl.gostudio.pluginapi.PluginContext.clipboard: Clipboard
 val com.jmwl.gostudio.pluginapi.PluginContext.commands: Commands
+val com.jmwl.gostudio.pluginapi.PluginContext.editor: Editor
 val com.jmwl.gostudio.pluginapi.PluginContext.events: Events
 val com.jmwl.gostudio.pluginapi.PluginContext.host: HostInfo
 val com.jmwl.gostudio.pluginapi.PluginContext.logger: PluginLogger
 val com.jmwl.gostudio.pluginapi.PluginContext.output: Output
+val com.jmwl.gostudio.pluginapi.PluginContext.peers: Peers
 val com.jmwl.gostudio.pluginapi.PluginContext.plugin: PluginSelf
 val com.jmwl.gostudio.pluginapi.PluginContext.processes: Processes
 val com.jmwl.gostudio.pluginapi.PluginContext.scope: CoroutineScope
+val com.jmwl.gostudio.pluginapi.PluginContext.secrets: Secrets
 val com.jmwl.gostudio.pluginapi.PluginContext.settings: Settings
 val com.jmwl.gostudio.pluginapi.PluginContext.storage: Storage
 val com.jmwl.gostudio.pluginapi.PluginContext.tasks: Tasks
@@ -185,7 +235,9 @@ val com.jmwl.gostudio.pluginapi.Toolchains.states: StateFlow<List<ToolchainState
 val com.jmwl.gostudio.pluginapi.Ui.Choice.id: String
 val com.jmwl.gostudio.pluginapi.Ui.Choice.label: String
 val com.jmwl.gostudio.pluginapi.UiScope.activity: Activity
+val com.jmwl.gostudio.pluginapi.UiScope.container: String
 val com.jmwl.gostudio.pluginapi.UiScope.input: Object
 val com.jmwl.gostudio.pluginapi.UiScope.plugin: PluginSelf
 val com.jmwl.gostudio.pluginapi.UiScope.project: ProjectHandle
 val com.jmwl.gostudio.pluginapi.Workspace.currentProject: ProjectHandle
+val com.jmwl.gostudio.pluginapi.Workspace.projectsRoot: File

@@ -140,6 +140,11 @@ class plugin_ui_service(
         return navigator.open_screen(plugin_id, viewId, input)
     }
 
+    override suspend fun openSide(viewId: String, input: Any?): Any? {
+        val navigator = navigator_of("openSide", viewId) ?: return null
+        return navigator.open_side(plugin_id, viewId, input)
+    }
+
     override suspend fun openWeb(url: String, title: String?) {
         val navigator = navigator_of("openWeb", url) ?: return
         navigator.open_web(url, title)
@@ -152,6 +157,11 @@ class plugin_ui_service(
             return
         }
         navigator.open_file(file, symbol)
+    }
+
+    override suspend fun importProject(dir: String): Boolean {
+        val navigator = navigator_of("importProject", dir) ?: return false
+        return navigator.import_project(dir)
     }
 
     override fun showFloating(viewId: String, input: Any?): FloatingHandle {
@@ -180,6 +190,7 @@ class plugin_ui_service(
         return launch_install_safely(staged)
     }
 
+    /** 用户授权回到前台后的续装:权限还没给、暂存包已不在或调起失败时各自提示一句,调起成功提示「正在安装」。 */
     private fun resume_install(staged: File) {
         when {
             !can_request_installs() -> notify("还没有允许安装应用，可重新打包后再试")
@@ -189,6 +200,7 @@ class plugin_ui_service(
         }
     }
 
+    /** 调起系统安装,任何异常都吞掉并按失败处理。 */
     private fun launch_install_safely(staged: File): Boolean =
         runCatching { launch_install(staged) }.isSuccess
 

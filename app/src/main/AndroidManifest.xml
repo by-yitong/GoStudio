@@ -108,7 +108,7 @@
             android:name=".activity.plugin_screen_activity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.GoStudio.MaterialSharedAxis"
+            android:theme="@style/Theme.GoStudio.MaterialPage"
             android:configChanges="orientation|screenSize|keyboardHidden" />
             
         <service

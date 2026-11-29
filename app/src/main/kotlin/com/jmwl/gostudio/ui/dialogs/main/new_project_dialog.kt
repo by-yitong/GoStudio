@@ -640,6 +640,7 @@ private fun template_field_editor(
     }
 }
 
+/** 模板表单中的图片字段（如应用图标）：展示已选图片或模板默认图的缩略，支持点击更换与恢复默认。 */
 @Composable
 private fun template_image_field(
     field: form_field_def,
@@ -717,6 +718,7 @@ private fun template_image_field(
     }
 }
 
+/** 按来源类型解码缩略图：字符串按 URI 走带 EXIF 纠偏的解码，文件直接读盘，其余来源返回 null。 */
 private fun decode_image_thumb(resolver: ContentResolver, source: Any): Bitmap? = when (source) {
     is String -> decode_oriented(resolver, Uri.parse(source), image_thumb_short_side)
     is File -> BitmapFactory.decodeFile(source.path)

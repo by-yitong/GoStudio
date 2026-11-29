@@ -27,6 +27,31 @@ interface PluginContext {
     val output: Output
     val logger: PluginLogger
     val clipboard: Clipboard
+    /** 编辑器服务(光标快照与诊断);宿主不支持时回退为 [unavailable_editor],查询返回 null / 空列表。 */
+    val editor: Editor get() = unavailable_editor
+    /** 本插件专属的加密键值存储;宿主不支持时回退为 [unavailable_secrets],读写为空操作。 */
+    val secrets: Secrets get() = unavailable_secrets
+    /** 其他已启用插件的列表;宿主不支持时回退为 [unavailable_peers],列表恒为空。 */
+    val peers: Peers get() = unavailable_peers
+}
+
+/** editor 服务在宿主不支持(接口等级低于 2)时的兜底实现:所有查询返回空。 */
+private object unavailable_editor : Editor {
+    override suspend fun snapshot(): EditorSnapshot? = null
+    override suspend fun diagnostics(project: ProjectHandle, relativePath: String?): List<Diagnostic> = emptyList()
+}
+
+/** secrets 服务在宿主不支持时的兜底实现:读返回 null、写为空操作。 */
+private object unavailable_secrets : Secrets {
+    override fun get(key: String): String? = null
+    override fun set(key: String, value: String) = Unit
+    override fun remove(key: String) = Unit
+    override fun keys(): Set<String> = emptySet()
+}
+
+/** peers 服务在宿主不支持时的兜底实现:列表恒为空。 */
+private object unavailable_peers : Peers {
+    override val installed: List<PeerPlugin> = emptyList()
 }
 
 data class PluginSelf(val id: String, val version: String, val dir: File, val assetsDir: File, val dataDir: File)

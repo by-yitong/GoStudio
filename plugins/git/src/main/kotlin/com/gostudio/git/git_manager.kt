@@ -1,0 +1,320 @@
+package com.gostudio.git
+
+/** 一条命令的执行结果:ok = 正常退出且未超时;output 为两路输出合并的原文。 */
+data class git_execution(val ok: Boolean, val output: String)
+
+/** 执行容器内命令的抽象:真实实现走 Processes.run,测试注入假执行器。 */
+fun interface git_executor {
+    suspend fun execute(
+        command: String,
+        working_dir: String?,
+        env: Map<String, String>,
+        timeout_ms: Long
+    ): git_execution
+}
+
+/** 边执行边输出日志的执行抽象:真实实现走 Processes.start,克隆用它拿实时日志。 */
+fun interface git_stream_executor {
+    suspend fun execute(
+        command: String,
+        working_dir: String?,
+        env: Map<String, String>,
+        timeout_ms: Long,
+        on_log: (String) -> Unit
+    ): git_execution
+}
+
+/** git 变更条目:path 相对项目根。 */
+data class git_change_entry(
+    val path: String,
+    val staged_status: Char,
+    val worktree_status: Char
+) {
+    val is_untracked: Boolean get() = worktree_status == '?'
+    val is_staged: Boolean get() = staged_status != ' ' && staged_status != '?'
+    val is_modified: Boolean get() = worktree_status != ' ' && worktree_status != '?'
+}
+
+data class git_status_result(
+    val branch: String,
+    val entries: List<git_change_entry>,
+    val ahead_count: Int = 0,
+    val behind_count: Int = 0
+)
+
+/** 规整单行输出：去掉行首回车，空行返回 null。 */
+internal fun normalize_line(raw: String): String? =
+    raw.trimStart('\r').takeUnless { it.isBlank() }
+
+/** 输出规整：逐行去回车、丢空行后重新合并，并去掉首尾空白。 */
+internal fun normalize_output(output: String): String = output
+    .lines()
+    .mapNotNull { raw -> normalize_line(raw) }
+    .joinToString("\n")
+    .trim()
+
+class git_manager(
+    private val executor: git_executor,
+    private val auth: git_auth_manager,
+    private val log: (ok: Boolean, message: String) -> Unit = { _, _ -> }
+) {
+
+    /** git 是否可用（容器内已安装）。 */
+    suspend fun is_git_available(): Boolean =
+        executor.execute("git --version", null, emptyMap(), 10_000L).ok
+
+    suspend fun run_git(
+        project_root: String,
+        args: String,
+        timeout_ms: Long = COMMAND_TIMEOUT_MS,
+        on_command_log: ((String) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val environment = auth.authentication_environment()
+        val command = "git -c core.quotepath=false -c color.ui=never $args"
+        val execution = executor.execute(command, project_root, environment, timeout_ms)
+        val clean_output = normalize_output(execution.output)
+        if (on_command_log != null) {
+            clean_output.lineSequence().forEach { line -> on_command_log(line) }
+        }
+        log_command(args, execution.ok, clean_output)
+        return execution.ok to clean_output
+    }
+
+    /** 测试当前登录配置；SSH 使用 ssh -T，HTTPS Token 走 GitHub API，其他方式可传入测试仓库。 */
+    suspend fun test_authentication(
+        config: git_auth_config,
+        test_repository_url: String = ""
+    ): Pair<Boolean, String> {
+        if (config.method == git_auth_method.NONE ||
+            config.method == git_auth_method.SYSTEM ||
+            config.method == git_auth_method.HTTPS_PASSWORD
+        ) {
+            if (test_repository_url.isBlank()) return false to "请先填写测试仓库地址"
+            val execution = executor.execute(
+                "git ls-remote --heads -- ${shell_quote(test_repository_url.trim())}",
+                "/home",
+                auth.authentication_environment(config),
+                COMMAND_TIMEOUT_MS
+            )
+            val clean_output = normalize_output(execution.output)
+            return execution.ok to clean_output.ifBlank { if (execution.ok) "认证成功" else "认证失败" }
+        }
+
+        if (config.method == git_auth_method.HTTPS_TOKEN || config.method == git_auth_method.GITHUB_OAUTH) {
+            val user = auth.github_username(config.token)
+            return if (user.isSuccess) true to "GitHub 登录成功：${user.getOrDefault("")}"
+            else false to user.exceptionOrNull()?.message.orEmpty()
+        }
+
+        val execution = executor.execute(
+            "${auth.ssh_command(config)} -T " +
+                "-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new " +
+                "git@${shell_quote(config.host.trim().ifBlank { "github.com" })}",
+            "/home",
+            auth.authentication_environment(config),
+            COMMAND_TIMEOUT_MS
+        )
+        val clean_output = normalize_output(execution.output)
+        return (execution.ok || clean_output.contains("successfully authenticated", ignoreCase = true)) to
+            clean_output.ifBlank { if (execution.ok) "认证成功" else "认证失败" }
+    }
+
+    /** 项目根是否已是 git 仓库。 */
+    suspend fun is_repository(project_root: String): Boolean {
+        val (ok, out) = run_git(project_root, "rev-parse --is-inside-work-tree", timeout_ms = 8_000L)
+        return ok && out.lineSequence().any { it.trim().equals("true", ignoreCase = true) }
+    }
+
+    suspend fun init_repository(project_root: String): Boolean {
+        val (init_ok, init_out) = run_git(project_root, "init")
+        if (!init_ok) return false
+        return ensure_local_identity(project_root, init_out)
+    }
+
+    /** 本地仓库没有身份配置时提交会失败；默认补一个仅作用于当前仓库的身份。 */
+    internal suspend fun ensure_local_identity(
+        project_root: String,
+        previous_output: String = ""
+    ): Boolean {
+        val (name_ok, name) = run_git(project_root, "config --default ${shell_quote("")} --get user.name", timeout_ms = 8_000L)
+        val (email_ok, email) = run_git(project_root, "config --default ${shell_quote("")} --get user.email", timeout_ms = 8_000L)
+        if (name_ok && name.isNotBlank() && email_ok && email.isNotBlank()) return true
+
+        if (!name_ok || name.isBlank()) {
+            val ok = run_git(project_root, "config user.name GoStudio", timeout_ms = 8_000L).first
+            if (!ok) return false
+        }
+        if (!email_ok || email.isBlank()) {
+            val ok = run_git(project_root, "config user.email gostudio@local", timeout_ms = 8_000L).first
+            if (!ok) return false
+        }
+        return true
+    }
+
+    /** 本地分支名列表。 */
+    suspend fun branches(project_root: String): List<String> {
+        val (ok, out) = run_git(project_root, "for-each-ref --format=${shell_quote("%(refname:short)")} refs/heads")
+        return if (!ok) {
+            emptyList()
+        } else {
+            out.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        }
+    }
+
+    suspend fun checkout(project_root: String, branch: String): Boolean =
+        branch.isNotBlank() && !branch.trim().startsWith("-") &&
+            run_git(project_root, "checkout ${shell_quote(branch.trim())}").first
+
+    suspend fun create_branch(project_root: String, branch: String): Boolean =
+        branch.isNotBlank() && !branch.trim().startsWith("-") &&
+            run_git(project_root, "checkout -b ${shell_quote(branch.trim())}").first
+
+    suspend fun push(project_root: String): Boolean =
+        run_git(project_root, "push", timeout_ms = 60_000L).first
+
+    /** 返回当前分支、ahead/behind 与变更列表；命令失败时返回空结果。 */
+    suspend fun status(project_root: String): git_status_result {
+        val (ok, out) = run_git(project_root, "status --porcelain=v1 -b")
+        if (!ok) return git_status_result("", emptyList())
+        return parse_status_output(out)
+    }
+
+    /**
+     * 查看文件改动：[cached]=true 看已暂存的 diff。
+     * 输出限制在 ~200KB，避免巨型 diff 撑爆 UI。
+     */
+    suspend fun diff(project_root: String, path: String, cached: Boolean = false): String {
+        val cached_flag = if (cached) " --cached" else ""
+        val (ok, out) = run_git(project_root, "diff --unified=3$cached_flag -- ${shell_quote(path)}", timeout_ms = 20_000L)
+        if (!ok) return out.ifBlank { "获取 diff 失败" }
+        return if (out.length > 200_000) out.take(200_000) + "\n... (diff 过长已截断)" else out.trimEnd()
+    }
+
+    /** 全部暂存并提交。 */
+    suspend fun commit_all(project_root: String, message: String): Boolean {
+        if (message.isBlank()) return false
+        if (!ensure_local_identity(project_root)) return false
+        val (add_ok, add_out) = run_git(project_root, "add -A")
+        if (!add_ok) {
+            log(false, "git add failed: $add_out")
+            return false
+        }
+        val (commit_ok, commit_out) = run_git(
+            project_root,
+            "commit -m ${shell_quote(message.trim())}",
+            timeout_ms = 20_000L
+        )
+        if (!commit_ok) {
+            log(false, "git commit failed: $commit_out")
+            return false
+        }
+        return true
+    }
+
+    /** 只提交已暂存内容（不做任何 add）；message 空或当前无暂存变更时返回 false。 */
+    suspend fun commit_staged(project_root: String, message: String): Boolean {
+        if (message.isBlank()) return false
+        val (cached_ok, cached_out) = run_git(
+            project_root,
+            "diff --cached --name-only",
+            timeout_ms = 8_000L
+        )
+        if (!cached_ok || cached_out.isBlank()) return false
+        if (!ensure_local_identity(project_root)) return false
+        val (commit_ok, commit_out) = run_git(
+            project_root,
+            "commit -m ${shell_quote(message.trim())}",
+            timeout_ms = 20_000L
+        )
+        if (!commit_ok) {
+            log(false, "git commit failed: $commit_out")
+            return false
+        }
+        return true
+    }
+
+    suspend fun stage(project_root: String, paths: List<String>): Boolean =
+        run_git(project_root, "add -- ${quote_paths(paths)}").first
+
+    suspend fun unstage(project_root: String, paths: List<String>): Boolean {
+        val quoted = quote_paths(paths)
+        val has_head = run_git(
+            project_root,
+            "rev-parse --verify --quiet HEAD",
+            timeout_ms = 8_000L
+        ).first
+        val args = if (has_head) "reset HEAD -- $quoted" else "rm --cached -- $quoted"
+        return run_git(project_root, args).first
+    }
+
+    suspend fun discard(project_root: String, paths: List<String>): Boolean =
+        run_git(project_root, "checkout -- ${quote_paths(paths)}").first
+
+    suspend fun stage_all(project_root: String): Boolean =
+        run_git(project_root, "add -A").first
+
+    /** 相对项目根的展示路径。 */
+    fun relative_display_path(project_root: String, path: String): String =
+        path.removePrefix(project_root).trimStart('/')
+
+    private fun log_command(args: String, ok: Boolean, output: String) {
+        val summary = output.lineSequence().take(20).joinToString("\n")
+        if (ok) {
+            log(true, "git $args => exit 0\n$summary")
+        } else {
+            log(false, "git $args => failed\n$summary")
+        }
+    }
+
+    companion object {
+        const val COMMAND_TIMEOUT_MS = 15_000L
+    }
+}
+
+/** 解析 `git status --porcelain=v1 -b`。 */
+internal fun parse_status_output(out: String): git_status_result {
+    var branch = ""
+    var ahead_count = 0
+    var behind_count = 0
+    val entries = mutableListOf<git_change_entry>()
+    out.lines().forEach { raw ->
+        val line = raw.trimEnd('\r')
+        if (line.isBlank()) return@forEach
+        if (line.startsWith("##")) {
+            val header = line.removePrefix("##").trim()
+            ahead_count = Regex("""\[.*?\bahead (\d+)""").find(header)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: 0
+            behind_count = Regex("""\[.*?\bbehind (\d+)""").find(header)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: 0
+            branch = header
+                .substringBefore("...")
+                .substringBefore('[')
+                .trim()
+                .removePrefix("No commits yet -")
+                .trim()
+            return@forEach
+        }
+        if (line.length < 4) return@forEach
+        entries += git_change_entry(
+            staged_status = line[0],
+            worktree_status = line[1],
+            path = line.substring(3).trim().removeSurrounding("\"")
+        )
+    }
+    return git_status_result(branch, entries, ahead_count, behind_count)
+}
+
+/** 单词级 shell 引号包裹，值含空格或特殊字符时用单引号包住并转义。 */
+internal fun shell_quote(value: String): String =
+    if (value.isNotEmpty() && value.none { it in " \t\"'\\$`<>&|;(){}*?[]!~#\n" }) value
+    else "'" + value.replace("'", "'\\''") + "'"
+
+internal fun quote_paths(paths: List<String>): String =
+    paths.filter { it.isNotBlank() }
+        .joinToString(" ") { shell_quote(it) }

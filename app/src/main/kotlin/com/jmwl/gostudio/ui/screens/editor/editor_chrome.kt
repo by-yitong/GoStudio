@@ -277,6 +277,7 @@ fun editor_top_bar(
     build_stopping: Boolean,
     on_toggle_read_only: () -> Unit = {},
     on_open_ai: () -> Unit = {},
+    show_ai_button: Boolean = true,
     plugin_task_running: Boolean = false,
     on_stop_plugin_tasks: () -> Unit = {},
     toolbar_commands: List<com.jmwl.gostudio.pluginruntime.command_def> = emptyList(),
@@ -352,12 +353,14 @@ fun editor_top_bar(
                 )
             }
 
-            editor_top_bar_icon_button(
-                icon = Icons.Default.AutoAwesome,
-                content_description = "AI 助手",
-                tint = colors.editor_toolbar_icon,
-                on_click = on_open_ai
-            )
+            if (show_ai_button) {
+                editor_top_bar_icon_button(
+                    icon = Icons.Default.AutoAwesome,
+                    content_description = "AI 助手",
+                    tint = colors.editor_toolbar_icon,
+                    on_click = on_open_ai
+                )
+            }
 
             // 只读切换：眼睛图标（开启时高亮），原在「更多」菜单里
             editor_top_bar_icon_button(

@@ -69,9 +69,7 @@ import com.jmwl.gostudio.plugins.host.view_location_label
 import com.jmwl.gostudio.ui.components.plugin_settings_fields
 import com.jmwl.gostudio.plugins.plugin_instance
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.plugins.tool_defs
 import com.jmwl.gostudio.toolchain.toolchain_contributions
-import com.jmwl.gostudio.tools.tool_engine
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.toast.app_toast
 import java.text.SimpleDateFormat
@@ -165,9 +163,6 @@ fun plugin_detail_screen(
         }
         val skills_state by produceState<List<plugin_skill_summary>?>(null, plugin_id) {
             value = withContext(Dispatchers.IO) { read_plugin_skill_summaries(instance) }
-        }
-        val data_tool_count by produceState(0, plugin_id) {
-            value = withContext(Dispatchers.IO) { instance.tool_defs().size }
         }
         val skills = skills_state.orEmpty()
         var viewing_skill by remember { mutableStateOf<plugin_skill_summary?>(null) }
@@ -317,8 +312,7 @@ fun plugin_detail_screen(
             if (plugin_scope_settings.isEmpty() &&
                 owner_commands.isEmpty() && owner_views.isEmpty() && owner_tools.isEmpty() &&
                 owner_templates.isEmpty() && owner_kinds.isEmpty() && owner_languages.isEmpty() &&
-                owner_toolchains.isEmpty() && other_settings.isEmpty() && skills_state?.isEmpty() == true &&
-                data_tool_count == 0
+                owner_toolchains.isEmpty() && other_settings.isEmpty() && skills_state?.isEmpty() == true
             ) {
                 Text("该插件没有声明任何能力。", fontSize = 12.sp, color = colors.card_text_subtitle)
             }
@@ -555,7 +549,7 @@ private fun plugin_capability_groups(
     ) {
         value = withContext(Dispatchers.IO) {
             build_plugin_capability_groups(
-                instance, commands, views, tools, templates, kinds, languages, toolchains, other_settings, skills
+                commands, views, tools, templates, kinds, languages, toolchains, other_settings, skills
             )
         }
     }
@@ -624,7 +618,6 @@ private fun plugin_capability_groups(
 }
 
 private fun build_plugin_capability_groups(
-    instance: plugin_instance,
     commands: List<com.jmwl.gostudio.pluginruntime.command_def>,
     views: List<view_def>,
     tools: List<com.jmwl.gostudio.pluginruntime.tool_def>,
@@ -648,20 +641,11 @@ private fun build_plugin_capability_groups(
             views.map { plugin_capability_row(it.title, view_location_label(it)) }
         )
     }
-    val data_tools = if (instance.is_code) emptyList() else instance.tool_defs()
-    if (tools.isNotEmpty() || data_tools.isNotEmpty()) {
-        val rows = mutableListOf<plugin_capability_row>()
-        rows += tools.map { plugin_capability_row(it.name, it.description, badge = "可用") }
-        rows += data_tools.map { tool ->
-            val supported = tool.kind in tool_engine.supported_kinds
-            plugin_capability_row(
-                tool.name,
-                tool.description,
-                badge = if (supported) "可用" else "当前版本不支持",
-                badge_danger = !supported
-            )
-        }
-        groups += plugin_capability_group("工具", rows)
+    if (tools.isNotEmpty()) {
+        groups += plugin_capability_group(
+            "工具",
+            tools.map { plugin_capability_row(it.name, it.description, badge = "可用") }
+        )
     }
     if (templates.isNotEmpty()) {
         groups += plugin_capability_group(

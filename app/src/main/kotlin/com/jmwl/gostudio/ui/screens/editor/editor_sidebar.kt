@@ -47,7 +47,6 @@ internal object editor_sidebar_keys {
     const val SEARCH = "search"
     const val STRUCTURE = "structure"
     const val ERROR = "error"
-    const val GIT = "git"
     const val LOG = "log"
     const val TERMINAL = "terminal"
 }
@@ -83,6 +82,7 @@ internal fun editor_sidebar(
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit,
     /** 错误面板「AI 修复」：把当前文件全部诊断发给 AI 修复 */
     on_ai_fix_diagnostics: () -> Unit,
+    show_ai_fix: Boolean = true,
     on_tool_selected: (String) -> Unit,
     on_new_file: (String) -> Unit,
     on_new_folder: (String) -> Unit,
@@ -92,7 +92,6 @@ internal fun editor_sidebar(
     on_directory_click: (String) -> Unit,
     on_file_click: (String) -> Unit,
     on_file_position_click: (String, Int, Int) -> Unit,
-    on_open_git_page: (git_page_tab) -> Unit = {},
     on_drag: (Offset) -> Unit
 ) {
 
@@ -103,7 +102,6 @@ internal fun editor_sidebar(
             editor_tool_item(editor_sidebar_keys.SEARCH, Icons.Default.Search, "搜索"),
             editor_tool_item(editor_sidebar_keys.STRUCTURE, Icons.Default.AccountTree, "结构"),
             editor_tool_item(editor_sidebar_keys.ERROR, Icons.Default.ErrorOutline, "错误"),
-            editor_tool_item(editor_sidebar_keys.GIT, Icons.Default.CallSplit, "Git"),
             editor_tool_item(editor_sidebar_keys.LOG, Icons.AutoMirrored.Filled.ListAlt, "日志"),
             editor_tool_item(editor_sidebar_keys.TERMINAL, Icons.Default.Terminal, "终端")
         )
@@ -188,12 +186,7 @@ internal fun editor_sidebar(
                                 diagnostics = file_diagnostics,
                                 on_diagnostic_click = on_diagnostic_click,
                                 on_ai_fix_all = on_ai_fix_diagnostics,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            editor_sidebar_keys.GIT -> editor_git_panel(
-                                project_root_path = project_root_path,
-                                on_open_file = on_file_click,
-                                on_open_git_page = on_open_git_page,
+                                show_ai_fix = show_ai_fix,
                                 modifier = Modifier.fillMaxSize()
                             )
                             editor_sidebar_keys.LOG -> editor_log_panel(

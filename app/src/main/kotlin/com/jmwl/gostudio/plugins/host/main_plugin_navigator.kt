@@ -148,6 +148,14 @@ object main_plugin_navigator : plugin_ui_navigator {
         }
     }
 
+    /** 编辑器侧栏面板已挂载时在面板里打开,不在编辑器里时回落为整页([open_page])打开。 */
+    override suspend fun open_side(owner: String, view_id: String, input: Any?): Any? {
+        if (editor_side_panel_host.attached.value) {
+            return editor_side_panel_host.open(owner, view_id, input)
+        }
+        return open_page(owner, view_id, input)
+    }
+
     override suspend fun open_web(url: String, title: String?) {
         register_builtin_web_view()
         open_screen(builtin_owner, "web", web_view_input(url, title))
@@ -156,6 +164,9 @@ object main_plugin_navigator : plugin_ui_navigator {
     override fun open_file(file: String, symbol: String?) {
         editor_file_opener.open(editor_project_holder.current, file, symbol)
     }
+
+    override suspend fun import_project(path: String): Boolean =
+        project_import_opener.import_project(path)
 
     override fun show_floating(owner: String, view_id: String, input: Any?): FloatingHandle {
         val plugin = plugin_self_of(owner)
@@ -166,7 +177,7 @@ object main_plugin_navigator : plugin_ui_navigator {
         return plugin_floating_host.show(plugin_view_request(owner, view_id, null, input, plugin))
     }
 
-    private fun bring_main_to_front() {
+    internal fun bring_main_to_front() {
         val context = foreground_activity_tracker.current_activity() ?: gostudio_application.instance
         runCatching {
             context.startActivity(
@@ -250,6 +261,7 @@ private fun plugin_sheet_content(token: String, on_done: (Any?) -> Unit) {
             project = editor_project_holder.current,
             input = request.input,
             activity = null,
+            container = com.jmwl.gostudio.pluginapi.UiContainers.SHEET,
             on_title = { title = it },
             on_close = { result -> finish_with(result) }
         )

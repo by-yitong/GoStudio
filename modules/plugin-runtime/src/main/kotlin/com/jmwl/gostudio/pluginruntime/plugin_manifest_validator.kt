@@ -7,13 +7,20 @@ object plugin_manifest_validator {
     private val version_pattern = Regex("^\\d+\\.\\d+\\.\\d+$")
     private val id_pattern = Regex("^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$")
     private val package_name_pattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
-    private val known_containers = setOf("sheet", "page", "screen", "editor.panel", "editor.output")
+    private val known_containers = setOf("sheet", "page", "screen", "editor.panel", "editor.output", "editor.side")
     private val known_locations = setOf("editor.more", "editor.toolbar", "fileTree.context", "project.actions", "tools.page", "settings.main")
     private val known_toolchain_categories = setOf("core", "languageServer", "development")
     private val known_field_types = setOf("text", "select", "boolean", "image")
     private val known_configuration_types = setOf("boolean", "string", "number", "select")
     private val known_configuration_scopes = setOf("plugin", "editor", "project")
     private val action_keys = setOf("run", "build", "preview", "pack", "design")
+    private const val level_of_home_and_assistant = 2
+    private const val assistant_name_max = 20
+    private const val max_home_tabs_per_plugin = 1
+    private const val home_tab_title_max = 6
+    private const val max_home_cards_per_plugin = 3
+    private const val home_card_title_max = 12
+    private const val home_card_description_max = 40
 
     fun validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String> {
         val reasons = mutableListOf<String>()
@@ -66,9 +73,12 @@ object plugin_manifest_validator {
         }
         val command_ids = manifest.commands.map { it.id }.toSet()
         val view_ids = manifest.views.map { it.id }.toSet()
+        val level2_ready = api != null && api >= level_of_home_and_assistant
         for (view in manifest.views) {
             if (view.container !in known_containers) {
                 reasons += "视图「${view.id}」的 container「${view.container}」无法识别"
+            } else if (view.container == "editor.side" && !level2_ready) {
+                reasons += "视图「${view.id}」的 container「editor.side」需要 api ≥ $level_of_home_and_assistant"
             }
         }
         for (menu in manifest.menus) {
@@ -147,6 +157,9 @@ object plugin_manifest_validator {
                 reasons += "设置页「${page.id}」引用了不存在的视图「${page.view}」"
             }
         }
+        reasons += assistant_reasons_of(manifest.assistant, command_ids, level2_ready)
+        reasons += home_tab_reasons_of(manifest, view_ids, level2_ready)
+        reasons += home_card_reasons_of(manifest, command_ids, level2_ready)
         for (toolchain in manifest.toolchains) {
             if (toolchain.category !in known_toolchain_categories) {
                 reasons += "工具链「${toolchain.id}」的 category「${toolchain.category}」无法识别"
@@ -181,6 +194,7 @@ object plugin_manifest_validator {
         return reasons
     }
 
+    /** 校验一组表单字段:类型必须可识别(image 只允许出现在项目模板里)、pattern 必须是合法正则、auto 只支持 text 类型;返回问题描述列表。 */
     private fun field_reasons_of(owner: String, fields: List<manifest_form_field>, allow_image: Boolean): List<String> {
         val reasons = mutableListOf<String>()
         for (field in fields) {
@@ -195,6 +209,78 @@ object plugin_manifest_validator {
             }
             if (field.auto != null && field.type != "text") {
                 reasons += "${owner}的字段「${field.id}」的 auto 只支持 text 类型"
+            }
+        }
+        return reasons
+    }
+
+    /** 校验 assistant 声明:需要接口等级 2,name 非空白且不超过 20 字,open/explain/fix/settings 都必须引用已声明的命令;返回问题描述列表。 */
+    private fun assistant_reasons_of(
+        assistant: manifest_assistant?,
+        command_ids: Set<String>,
+        level2_ready: Boolean,
+    ): List<String> {
+        if (assistant == null) return emptyList()
+        val reasons = mutableListOf<String>()
+        if (!level2_ready) {
+            reasons += "assistant 需要 api ≥ $level_of_home_and_assistant"
+        }
+        val name = assistant.name
+        if (name != null) {
+            if (name.isBlank()) reasons += "assistant 的 name 不能是空白"
+            if (name.length > assistant_name_max) reasons += "assistant 的 name 最多 $assistant_name_max 个字"
+        }
+        if (assistant.open !in command_ids) {
+            reasons += "assistant 的 open「${assistant.open}」引用了不存在的命令"
+        }
+        for ((field, command) in listOf("explain" to assistant.explain, "fix" to assistant.fix, "settings" to assistant.settings)) {
+            if (command == null) continue
+            if (command.isBlank()) {
+                reasons += "assistant 的 $field 不能是空白(不提供就删掉这个字段)"
+                continue
+            }
+            if (command !in command_ids) reasons += "assistant 的 $field「$command」引用了不存在的命令"
+        }
+        return reasons
+    }
+
+    /** 校验 homeTabs:需要接口等级 2,每个插件最多 1 个、id 不重复、title 不超 6 字,引用的视图必须存在且是 page 容器;返回问题描述列表。 */
+    private fun home_tab_reasons_of(manifest: plugin_manifest_v2, view_ids: Set<String>, level2_ready: Boolean): List<String> {
+        val tabs = manifest.home_tabs
+        if (tabs.isEmpty()) return emptyList()
+        val reasons = mutableListOf<String>()
+        if (!level2_ready) reasons += "homeTabs 需要 api ≥ $level_of_home_and_assistant"
+        if (tabs.size > max_home_tabs_per_plugin) reasons += "homeTabs 每个插件最多声明 $max_home_tabs_per_plugin 个"
+        for (id in duplicated_ids(tabs.map { it.id })) reasons += "首页标签 id「$id」重复"
+        for (tab in tabs) {
+            if (tab.title.isBlank()) reasons += "首页标签「${tab.id}」的 title 不能是空白"
+            if (tab.title.length > home_tab_title_max) reasons += "首页标签「${tab.id}」的 title 最多 $home_tab_title_max 个字"
+            val view = manifest.views.firstOrNull { it.id == tab.view }
+            if (view == null) {
+                reasons += "首页标签「${tab.id}」引用了不存在的视图「${tab.view}」"
+            } else if (view.container != "page") {
+                reasons += "首页标签「${tab.id}」引用的视图「${tab.view}」必须是 page 容器"
+            }
+        }
+        return reasons
+    }
+
+    /** 校验 homeCards:需要接口等级 2,每个插件最多 3 个、id 不重复、title 不超 12 字、description 不超 40 字,command 必须引用已声明的命令;返回问题描述列表。 */
+    private fun home_card_reasons_of(manifest: plugin_manifest_v2, command_ids: Set<String>, level2_ready: Boolean): List<String> {
+        val cards = manifest.home_cards
+        if (cards.isEmpty()) return emptyList()
+        val reasons = mutableListOf<String>()
+        if (!level2_ready) reasons += "homeCards 需要 api ≥ $level_of_home_and_assistant"
+        if (cards.size > max_home_cards_per_plugin) reasons += "homeCards 每个插件最多声明 $max_home_cards_per_plugin 个"
+        for (id in duplicated_ids(cards.map { it.id })) reasons += "首页卡片 id「$id」重复"
+        for (card in cards) {
+            if (card.title.isBlank()) reasons += "首页卡片「${card.id}」的 title 不能是空白"
+            if (card.title.length > home_card_title_max) reasons += "首页卡片「${card.id}」的 title 最多 $home_card_title_max 个字"
+            if (card.description.length > home_card_description_max) {
+                reasons += "首页卡片「${card.id}」的 description 最多 $home_card_description_max 个字"
+            }
+            if (card.command !in command_ids) {
+                reasons += "首页卡片「${card.id}」引用了不存在的命令「${card.command}」"
             }
         }
         return reasons

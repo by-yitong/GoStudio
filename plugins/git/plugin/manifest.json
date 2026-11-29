@@ -1,0 +1,32 @@
+{
+  "id": "com.gostudio.git",
+  "name": "Git",
+  "version": "1.0.0",
+  "description": "查看改动、分支与提交历史,提交、拉取、推送,克隆仓库",
+  "author": "GoStudio",
+  "category": "builtin",
+  "api": 2,
+  "entry": "com.gostudio.git.git_plugin",
+  "loadAtStartup": false,
+  "activationEvents": [],
+  "permissions": ["processes", "files", "ui", "secrets", "network"],
+  "commands": [
+    { "id": "clone", "title": "克隆 Git 项目", "icon": "CloudDownload" },
+    { "id": "open-history", "title": "提交历史", "icon": "History" }
+  ],
+  "menus": [
+    { "location": "editor.more", "command": "open-history" }
+  ],
+  "views": [
+    { "id": "panel", "title": "Git", "icon": "CallSplit", "container": "editor.panel" },
+    { "id": "history", "title": "提交历史", "icon": "History", "container": "editor.side" },
+    { "id": "settings", "title": "Git 设置", "icon": "Settings", "container": "page" },
+    { "id": "clone", "title": "克隆 Git 项目", "icon": "CloudDownload", "container": "sheet" }
+  ],
+  "settingsPages": [
+    { "id": "settings", "title": "Git 设置", "view": "settings" }
+  ],
+  "homeCards": [
+    { "id": "clone", "title": "克隆 Git 项目", "description": "从 GitHub 等仓库地址导入 Go 项目", "icon": "CloudDownload", "command": "clone" }
+  ]
+}

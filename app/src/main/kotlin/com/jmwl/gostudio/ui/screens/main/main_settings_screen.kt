@@ -21,8 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginapi.CommandArgs
+import com.jmwl.gostudio.pluginruntime.assistant_def
 import com.jmwl.gostudio.pluginruntime.command_def
 import com.jmwl.gostudio.pluginruntime.menu_context
+import com.jmwl.gostudio.plugins.host.assistant_registry
 import com.jmwl.gostudio.plugins.host.host_icon_registry
 import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.plugins.host.plugin_host_display_name
@@ -42,7 +44,6 @@ fun main_settings_screen(
     on_editor_theme_click: () -> Unit = {},
     on_editor_click: () -> Unit = {},
     on_ai_click: () -> Unit = {},
-    on_git_click: () -> Unit = {},
     on_about_click: () -> Unit = {},
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
@@ -59,7 +60,6 @@ fun main_settings_screen(
             on_editor_theme_click = on_editor_theme_click,
             on_editor_click = on_editor_click,
             on_ai_click = on_ai_click,
-            on_git_click = on_git_click,
             on_about_click = on_about_click,
             on_feedback_click = on_feedback_click,
             on_tools_click = on_tools_click,
@@ -82,7 +82,6 @@ fun main_settings_content(
     on_editor_theme_click: () -> Unit = {},
     on_editor_click: () -> Unit = {},
     on_ai_click: () -> Unit = {},
-    on_git_click: () -> Unit = {},
     on_about_click: () -> Unit = {},
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
@@ -98,6 +97,26 @@ fun main_settings_content(
     var update_checking by remember { mutableStateOf(false) }
 
     val plugin_group = remember_settings_plugin_group()
+
+    val registry_assistants by plugin_host.runtime.registry.assistants.collectAsState()
+    val plugin_runtime_states by plugin_host.runtime.states.collectAsState()
+    val assistant_choices = remember(registry_assistants, plugin_runtime_states) {
+        assistant_registry.available_assistants(registry_assistants, plugin_runtime_states)
+    }
+    var assistant_tick by remember { mutableStateOf(0) }
+    val default_assistant_owner = remember(assistant_tick) { assistant_registry.default()?.owner }
+    var show_default_assistant_dialog by remember { mutableStateOf(false) }
+    if (show_default_assistant_dialog) {
+        default_assistant_dialog(
+            assistants = assistant_choices,
+            on_select = { assistant ->
+                assistant_registry.set_default(assistant.owner)
+                assistant_tick++
+                show_default_assistant_dialog = false
+            },
+            on_dismiss = { show_default_assistant_dialog = false }
+        )
+    }
 
     // 模块代理源切换弹窗（应用后刷新副标题显示）
     var show_goproxy_dialog by remember { mutableStateOf(false) }
@@ -235,16 +254,6 @@ fun main_settings_content(
             )
             Spacer(modifier = Modifier.height(1.dp))
             main_settings_card_item(
-                icon = Icons.Default.Key,
-                title = "Git 登录",
-                subtitle = "Token、账号密码、SSH Key、OAuth",
-                colors = colors,
-                onClick = on_git_click,
-                is_top = false,
-                is_bottom = false
-            )
-            Spacer(modifier = Modifier.height(1.dp))
-            main_settings_card_item(
                 icon = Icons.Default.Extension,
                 title = "插件",
                 subtitle = "管理 GoStudio 插件",
@@ -304,18 +313,42 @@ fun main_settings_content(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
-
-        settings_group(colors = colors, title = "AI") {
-            main_settings_card_item(
-                icon = Icons.Default.AutoAwesome,
-                title = "AI 助手",
-                subtitle = "提供商、API Key、工具与 MCP",
-                colors = colors,
-                onClick = on_ai_click,
-                is_top = true,
-                is_bottom = true
+        val show_ai_settings_entry = remember(registry_assistants, plugin_runtime_states, assistant_tick) {
+            com.jmwl.gostudio.plugins.host.ai_entry_visible(
+                com.jmwl.gostudio.plugins.host.ai_entry_action.settings,
+                assistant_registry.default()
             )
+        }
+        if (show_ai_settings_entry || assistant_choices.size >= 2) {
+            Spacer(modifier = Modifier.height(22.dp))
+
+            settings_group(colors = colors, title = "AI") {
+                if (show_ai_settings_entry) {
+                    main_settings_card_item(
+                        icon = Icons.Default.AutoAwesome,
+                        title = "AI 助手",
+                        subtitle = "提供商、API Key、工具与 MCP",
+                        colors = colors,
+                        onClick = on_ai_click,
+                        is_top = true,
+                        is_bottom = assistant_choices.size < 2
+                    )
+                }
+                if (assistant_choices.size >= 2) {
+                    if (show_ai_settings_entry) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                    }
+                    main_settings_card_item(
+                        icon = Icons.Default.SmartToy,
+                        title = "默认 AI 助手",
+                        subtitle = assistant_choices.firstOrNull { it.owner == default_assistant_owner }?.name ?: "未设置",
+                        colors = colors,
+                        onClick = { show_default_assistant_dialog = true },
+                        is_top = !show_ai_settings_entry,
+                        is_bottom = true
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -520,4 +553,67 @@ private fun main_settings_card_item(
             )
         }
     }
+}
+
+/** 「默认 AI 助手」选择弹窗：列出可用助手，点选即设为默认并关闭，取消则不做任何更改。 */
+@Composable
+private fun default_assistant_dialog(
+    assistants: List<assistant_def>,
+    on_select: (assistant_def) -> Unit,
+    on_dismiss: () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    val current_owner = remember { assistant_registry.default()?.owner }
+    AlertDialog(
+        onDismissRequest = on_dismiss,
+        containerColor = colors.dialog_bg,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = "默认 AI 助手",
+                color = colors.dialog_text,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+            ) {
+                for (assistant in assistants) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { on_select(assistant) }
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = assistant.name,
+                            color = colors.dialog_text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (assistant.owner == current_owner) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "当前默认",
+                                tint = colors.title_highlight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = on_dismiss) {
+                Text("取消", color = colors.subtitle)
+            }
+        }
+    )
 }

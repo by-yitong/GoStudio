@@ -13,8 +13,12 @@ interface Ui {
     suspend fun openSheet(viewId: String, title: String? = null, input: Any? = null): Any?
     suspend fun openPage(viewId: String, input: Any? = null): Any?
     suspend fun openScreen(viewId: String, input: Any? = null): Any?
+    /** 在编辑器里从右侧滑入面板,打开本插件 `container = "editor.side"` 的视图;当前不在编辑器里时自动按 [openPage] 打开。 */
+    suspend fun openSide(viewId: String, input: Any? = null): Any? = openPage(viewId, input)
     suspend fun openWeb(url: String, title: String? = null)
     fun openFile(file: String, symbol: String? = null)
+    /** 把目录登记为项目并打开编辑器(补项目配置、加入最近项目);目录不是 GoStudio 项目或无法处理时返回 false,克隆完仓库用它把结果交给宿主。 */
+    suspend fun importProject(dir: String): Boolean = false
     fun showFloating(viewId: String, input: Any? = null): FloatingHandle
     fun saveToDownloads(file: File): Boolean
     suspend fun installApk(file: File): Boolean

@@ -31,8 +31,6 @@ import kotlinx.coroutines.launch
  *     ├── manifest.json    # 必需
  *     ├── skills/          # 可选能力目录（AI 技能）
  *     │   └── my-skill/SKILL.md
- *     ├── tools/           # 可选能力目录（工作区小工具，逻辑由宿主内置引擎实现）
- *     │   └── my-tool/tool.json
  *     └── config.json      # 可选：插件私有配置（宿主代存，内置插件升级覆盖目录时保留）
  * ```
  *
@@ -42,7 +40,7 @@ import kotlinx.coroutines.launch
  * - 旧版格式（纯数组 = 被禁用 id 列表）自动迁移
  *
  * 兼容性：manifest 的 min_app_version 大于宿主 versionCode 的插件标记为不兼容，
- * 能力（skills/tools）不生效、开关不可用，插件页提示更新 App。
+ * 能力（skills）不生效、开关不可用，插件页提示更新 App。
  */
 object plugin_manager {
 
@@ -174,12 +172,6 @@ object plugin_manager {
 
     /** 当前插件列表（已排序） */
     fun all(): List<plugin_instance> = synchronized(mutation_lock) { plugins }
-
-    /** 启用且兼容宿主版本的插件 skills 目录列表（skills 扩展点消费） */
-    fun skill_dirs(context: Context? = null): List<File> {
-        if (plugins.isEmpty()) discover()
-        return plugins.filter { it.enabled && it.compatible }.mapNotNull { it.skill_dir() }
-    }
 
     fun enabled_code_plugins(): List<plugin_source> =
         synchronized(mutation_lock) {

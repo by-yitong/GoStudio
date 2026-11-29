@@ -18,6 +18,7 @@ private const val jpeg_marker_start_of_scan = 0xDA
 private const val jpeg_marker_app1 = 0xE1
 private const val exif_orientation_tag = 0x0112
 
+/** 把用户挑选的图片按短边缩放、居中裁方后写成 PNG 项目图标；解码或写盘任一步失败返回 false。 */
 internal fun write_square_icon_png(resolver: ContentResolver, uri_text: String, target: File): Boolean {
     return runCatching {
         val decoded = decode_oriented(resolver, Uri.parse(uri_text), project_icon_pixels) ?: return false
@@ -30,6 +31,7 @@ internal fun write_square_icon_png(resolver: ContentResolver, uri_text: String, 
     }.getOrDefault(false)
 }
 
+/** 解码 URI 图片为短边对齐 short_side 的位图：Android 9+ 走 ImageDecoder，旧系统走 BitmapFactory 并按 EXIF 手工旋转。 */
 internal fun decode_oriented(resolver: ContentResolver, uri: Uri, short_side: Int): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val source = ImageDecoder.createSource(resolver, uri)
@@ -58,23 +60,27 @@ internal fun decode_oriented(resolver: ContentResolver, uri: Uri, short_side: In
     return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
 }
 
+/** 等比缩放目标尺寸：短边对齐 short_side、至少保留 1 像素；宽高非法时直接返回 short_side 方形。 */
 internal fun scaled_size(width: Int, height: Int, short_side: Int): Pair<Int, Int> {
     if (width <= 0 || height <= 0) return short_side to short_side
     val ratio = short_side.toFloat() / minOf(width, height)
     return (width * ratio).roundToInt().coerceAtLeast(1) to (height * ratio).roundToInt().coerceAtLeast(1)
 }
 
+/** 计算居中裁出正方形的起点与边长，返回 [x, y, side, side]。 */
 internal fun square_crop_bounds(width: Int, height: Int): IntArray {
     val side = minOf(width, height)
     return intArrayOf((width - side) / 2, (height - side) / 2, side, side)
 }
 
+/** 求 BitmapFactory 的 inSampleSize：取最大的 2 的幂且采样后边长仍不小于 min_side。 */
 internal fun sample_size_for(max_dimension: Int, min_side: Int): Int {
     var sample = 1
     while (max_dimension / (sample * 2) >= min_side) sample *= 2
     return sample
 }
 
+/** 把 EXIF orientation 值换算成需要顺时针旋转的角度；正常方向或未知值返回 0。 */
 internal fun exif_rotation_degrees(orientation: Int): Int = when (orientation) {
     3 -> 180
     5, 6 -> 90
@@ -82,6 +88,7 @@ internal fun exif_rotation_degrees(orientation: Int): Int = when (orientation) {
     else -> 0
 }
 
+/** 扫描 JPEG 头部字节定位 APP1/Exif 段并读出 orientation；非 JPEG、结构异常或无 Exif 段时返回正常方向。 */
 internal fun jpeg_exif_orientation(bytes: ByteArray): Int {
     if (bytes.size < 4 || u8(bytes, 0) != 0xFF || u8(bytes, 1) != 0xD8) return orientation_normal
     var position = 2
@@ -110,6 +117,7 @@ internal fun jpeg_exif_orientation(bytes: ByteArray): Int {
     return orientation_normal
 }
 
+/** 在 Exif 的 TIFF 结构里查找 orientation 标签（兼容大小端）；字节序标记、索引或越界校验不过时返回正常方向。 */
 private fun tiff_orientation(bytes: ByteArray, start: Int): Int {
     if (start + 8 > bytes.size) return orientation_normal
     val first = u8(bytes, start)
@@ -134,6 +142,7 @@ private fun tiff_orientation(bytes: ByteArray, start: Int): Int {
     return orientation_normal
 }
 
+/** 从流头部尽量读满 limit 字节，返回实际读到的内容（流偏短时短于 limit）。 */
 private fun read_head(stream: InputStream, limit: Int): ByteArray {
     val buffer = ByteArray(limit)
     var filled = 0
@@ -145,6 +154,7 @@ private fun read_head(stream: InputStream, limit: Int): ByteArray {
     return buffer.copyOf(filled)
 }
 
+/** 先写同目录临时文件再改名落盘，避免留下半张图标；改名失败时清理临时文件并返回 false。 */
 private fun write_png_atomically(bitmap: Bitmap, target: File): Boolean {
     target.parentFile?.mkdirs()
     val temp = File(target.parentFile, "${target.name}.tmp")
@@ -154,6 +164,8 @@ private fun write_png_atomically(bitmap: Bitmap, target: File): Boolean {
     return false
 }
 
+/** 读取指定偏移的无符号单字节（0..255）。 */
 private fun u8(bytes: ByteArray, offset: Int): Int = bytes[offset].toInt() and 0xFF
 
+/** 按大端序读取指定偏移的无符号 16 位整数。 */
 private fun u16_be(bytes: ByteArray, offset: Int): Int = (u8(bytes, offset) shl 8) or u8(bytes, offset + 1)

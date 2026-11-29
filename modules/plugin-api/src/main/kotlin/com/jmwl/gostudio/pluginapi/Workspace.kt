@@ -14,6 +14,8 @@ interface ProjectConfig {
 
 interface Workspace {
     val currentProject: ProjectHandle?
+    /** 宿主的项目根目录(「新建项目」「导入」的项目都放在它下面,克隆仓库也放到这里);拿不到时为 null。 */
+    val projectsRoot: File? get() = null
     fun readFile(project: ProjectHandle, relativePath: String): String?
     fun writeFile(project: ProjectHandle, relativePath: String, content: String): Boolean
     fun list(project: ProjectHandle, relativeDir: String = ""): List<ProjectEntry>

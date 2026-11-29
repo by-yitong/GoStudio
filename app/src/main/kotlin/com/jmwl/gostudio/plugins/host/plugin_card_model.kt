@@ -7,7 +7,6 @@ import com.jmwl.gostudio.plugins.plugin_broken_record
 import com.jmwl.gostudio.plugins.plugin_install_source
 import com.jmwl.gostudio.plugins.plugin_instance
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.plugins.tool_defs
 import java.io.File
 
 enum class plugin_card_state { ENABLED, DISABLED, BROKEN, INCOMPATIBLE }
@@ -98,11 +97,7 @@ object plugin_card_models {
     private fun contributions_of(instance: plugin_instance): Map<String, Int> {
         val registry = runCatching { plugin_host.runtime.registry }.getOrNull()
         fun owner_count(fetch: () -> Int): Int = runCatching(fetch).getOrDefault(0)
-        val registry_tools = if (instance.is_code) {
-            registry?.let { owner_count { it.tools.value.count { def -> def.owner == instance.id } } } ?: 0
-        } else {
-            owner_count { instance.tool_defs().size }
-        }
+        val registry_tools = registry?.let { owner_count { it.tools.value.count { def -> def.owner == instance.id } } } ?: 0
         return plugin_card_contributions(
             plugin_contribution_counts(
                 commands = registry?.let { owner_count { it.commands.value.count { def -> def.owner == instance.id } } } ?: 0,
@@ -133,6 +128,7 @@ fun view_location_label(view: com.jmwl.gostudio.pluginruntime.view_def): String 
     "screen" -> "全屏页面"
     "editor.panel" -> "编辑器侧边页签"
     "editor.output" -> "编辑器输出区页签"
+    "editor.side" -> "编辑器侧边面板"
     else -> view.container
 }
 
@@ -144,6 +140,9 @@ fun permission_label(key: String): String = when (key.lowercase()) {
     "ui" -> "显示界面"
     "floatingwindow" -> "悬浮窗"
     "installapk" -> "安装应用"
+    "secrets" -> "加密保存密钥"
+    "editor" -> "读取编辑器状态"
+    "diagnostics" -> "读取错误诊断"
     else -> key
 }
 

@@ -49,6 +49,9 @@ object plugin_host {
     @Volatile
     private var data_root: File? = null
 
+    @Volatile
+    private var app_context_ref: Context? = null
+
     private val teardown_jobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
     private val logged_toolchain_conflicts: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val sync_mutex = kotlinx.coroutines.sync.Mutex()
@@ -81,6 +84,7 @@ object plugin_host {
         if (runtime_ref != null) return
         val host_scope = scope_ref ?: CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scope_ref = it }
         data_root = data_dir
+        app_context_ref = app_context
         toolchain_contributions.set_provider { toolchain_defs() }
         val created = plugin_runtime(
             dirs = plugin_dirs(plugins_dir, data_dir, cache_dir),
@@ -93,11 +97,14 @@ object plugin_host {
         builtin_toolchain_contributions.register()
         plugin_event_bus.dispatcher = { event -> created.dispatch(event) }
         (app_context as? Application)?.let { foreground_activity_tracker.register(it) }
-        sync()
         host_scope.launch(release_dispatcher) {
             init_tail_probe()
+            join_teardowns()
+            sync_now()
             runCatching { builtin_code_plugins.release(app_context) }
                 .onFailure { logger_manager.e(LOG_TAG, "内置代码插件释放失败: ${it.message}", it) }
+            runCatching { legacy_data_migrator.run(app_context) }
+                .onFailure { logger_manager.e(LOG_TAG, "旧插件数据迁移失败: ${it.message}", it) }
             join_teardowns()
             sync_now()
             refresh_toolchains()
@@ -233,6 +240,9 @@ object plugin_host {
                     runCatching { File(root, plugin_id).deleteRecursively() }
                 }
             }
+            app_context_ref?.let { app ->
+                withContext(Dispatchers.IO) { runCatching { plugin_secrets_store.delete(app, plugin_id) } }
+            }
         }
     }
 
@@ -308,6 +318,7 @@ object plugin_host {
             scope_ref?.cancel()
             scope_ref = null
             data_root = null
+            app_context_ref = null
             teardown_jobs.clear()
             logged_toolchain_conflicts.clear()
             code_loader_factory = { dex_plugin_code_loader() }

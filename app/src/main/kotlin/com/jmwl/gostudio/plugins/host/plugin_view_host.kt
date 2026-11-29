@@ -41,6 +41,7 @@ internal class plugin_view_scope(
     override val project: ProjectHandle?,
     override val input: Any?,
     override val activity: Activity?,
+    override val container: String = "",
     private val on_title: (String) -> Unit,
     private val on_close: (Any?) -> Unit
 ) : UiScope {

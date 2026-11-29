@@ -1,4 +1,5 @@
 package com.jmwl.gostudio.ui.screens.editor
+import android.app.Activity
 import com.jmwl.gostudio.editor.model.editor_tab_item
 import com.jmwl.gostudio.editor.model.editor_file_node
 import com.jmwl.gostudio.editor.model.default_symbol_bar_snippets
@@ -10,9 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,21 +29,31 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.jmwl.gostudio.ui.screens.ai.ai_markdown_text
+import com.jmwl.gostudio.ui.components.markdown_text
+import com.jmwl.gostudio.ui.components.page_motion
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_entry_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_file_template
 import com.jmwl.gostudio.ui.dialogs.editor.to_editor_tool_entry
+import com.jmwl.gostudio.plugins.host.ai_entry_action
+import com.jmwl.gostudio.plugins.host.ai_entry_route_of
+import com.jmwl.gostudio.plugins.host.ai_entry_visible
+import com.jmwl.gostudio.plugins.host.assistant_registry
+import com.jmwl.gostudio.plugins.host.editor_project_holder
+import com.jmwl.gostudio.plugins.host.editor_side_panel_host
+import com.jmwl.gostudio.plugins.host.plugin_command_launcher
+import com.jmwl.gostudio.plugins.host.plugin_view_host
+import com.jmwl.gostudio.plugins.host.plugin_view_scope
 import com.jmwl.gostudio.plugins.host.run_menu_command
-import com.jmwl.gostudio.plugins.enabled_tools
-import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.tools.tool_engine
+import com.jmwl.gostudio.plugins.host.side_panel_request
+import com.jmwl.gostudio.ui.toast.app_toast
 import kotlinx.coroutines.launch
 import io.github.rosemoe.sora.event.EventReceiver
 import io.github.rosemoe.sora.event.PublishSearchResultEvent
@@ -132,21 +141,11 @@ internal fun editor_screen(
     on_project_search: suspend (String) -> List<editor_project_search_hit> = { emptyList() },
     file_diagnostics: List<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic> = emptyList(),
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit = {},
-    ai_agent: com.jmwl.gostudio.ai.ai_agent_loop? = null,
-    on_open_ai_settings: () -> Unit = {},
-    ai_current_choice: com.jmwl.gostudio.ai.ai_model_choice = com.jmwl.gostudio.ai.ai_model_choice(
-        provider = com.jmwl.gostudio.ai.ai_provider.ZHIPU, model = "", base_url = "", api_key = "", label = "未配置"
-    ),
-    ai_instances: List<com.jmwl.gostudio.ai.provider_instance> = emptyList(),
-    on_ai_model_choice: (com.jmwl.gostudio.ai.ai_model_choice) -> Unit = {},
-    ai_global_prompts_dir: java.io.File? = null,
-    ai_project_prompts_dir: java.io.File? = null,
-    ai_open_trigger: Int = 0,
     sidebar_log_open_trigger: Int = 0,
-    sidebar_log_close_trigger: Int = 0,
-    ai_settings_visible: Boolean = false
+    sidebar_log_close_trigger: Int = 0
 ) {
     val colors = app_theme_provider.colors
+    val context = LocalContext.current
     var drawer_open by remember { mutableStateOf(false) }
     var drawer_width by remember { mutableStateOf(300.dp) }
     var selected_tool by remember { mutableStateOf(editor_sidebar_keys.FILE) }
@@ -166,10 +165,19 @@ internal fun editor_screen(
     var search_has_match by remember { mutableStateOf(false) }
     var search_panel_offset by remember { mutableStateOf(Offset.Zero) }
     var create_dialog_request by remember { mutableStateOf<editor_create_dialog_request?>(null) }
-    var show_ai_page by remember { mutableStateOf(false) }
     var show_project_config by remember { mutableStateOf(false) }
-    var show_git_page by remember { mutableStateOf(false) }
-    var git_page_initial_tab by remember { mutableStateOf(git_page_tab.HISTORY) }
+    val registry_assistants by com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.assistants.collectAsState()
+    val runtime_states by com.jmwl.gostudio.plugins.host.plugin_host.runtime.states.collectAsState()
+    val default_assistant = remember(registry_assistants, runtime_states) { assistant_registry.default() }
+    DisposableEffect(Unit) {
+        editor_side_panel_host.attach()
+        onDispose { editor_side_panel_host.detach() }
+    }
+    val side_panel_request by editor_side_panel_host.current.collectAsState()
+    var kept_side_panel_request by remember { mutableStateOf<side_panel_request?>(null) }
+    if (side_panel_request != null) {
+        kept_side_panel_request = side_panel_request
+    }
     val menu_context = com.jmwl.gostudio.pluginruntime.menu_context(
         project_kind = menu_project_kind,
         file = selected_tab_path
@@ -217,18 +225,23 @@ internal fun editor_screen(
             }
         }
     }
-    var data_tools by remember { mutableStateOf(plugin_manager.enabled_tools(tool_engine.supported_kinds)) }
-    DisposableEffect(Unit) {
-        val listener = {
-            data_tools = plugin_manager.enabled_tools(tool_engine.supported_kinds)
-            Unit
+    fun open_ai_from_toolbar() {
+        val route = ai_entry_route_of(ai_entry_action.toolbar, default_assistant) ?: return
+        coroutine_scope.launch {
+            val launched = plugin_command_launcher.launch(
+                route.owner,
+                route.command_id,
+                editor_project_holder.current,
+                selected_tab_path,
+                mapOf("source" to "toolbar")
+            )
+            if (!launched) {
+                app_toast.show(context, "AI 助手未就绪", app_toast.LENGTH_SHORT)
+            }
         }
-        plugin_manager.add_listener(listener)
-        onDispose { plugin_manager.remove_listener(listener) }
     }
     val registry_tools = editor_plugin_registry_tools()
-    val tool_entries = data_tools.map { it.to_editor_tool_entry() } +
-        registry_tools.map { it.to_editor_tool_entry() }
+    val tool_entries = registry_tools.map { it.to_editor_tool_entry() }
     var active_tool by remember { mutableStateOf<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry?>(null) }
     val file_tree_extra_actions = remember(menu_project_kind) {
         { path: String ->
@@ -242,9 +255,6 @@ internal fun editor_screen(
                     )
                 }
         }
-    }
-    LaunchedEffect(ai_open_trigger) {
-        if (ai_open_trigger > 0) show_ai_page = true
     }
     LaunchedEffect(project_config_open_trigger) {
         if (project_config_open_trigger > 0) show_project_config = true
@@ -306,9 +316,8 @@ internal fun editor_screen(
             }
         }
     }
-    BackHandler(enabled = show_ai_page) { show_ai_page = false }
     BackHandler(enabled = show_project_config) { show_project_config = false }
-    BackHandler(enabled = show_git_page) { show_git_page = false }
+    BackHandler(enabled = side_panel_request != null) { editor_side_panel_host.close(null) }
     LaunchedEffect(search_visible) {
         if (search_visible) {
             search_expanded = false
@@ -375,7 +384,8 @@ internal fun editor_screen(
                             build_running = output_panel_state.task_running,
                             build_stopping = output_panel_state.task_stopping,
                             on_toggle_read_only = on_toggle_read_only,
-                            on_open_ai = { show_ai_page = true },
+                            on_open_ai = { open_ai_from_toolbar() },
+                            show_ai_button = ai_entry_visible(ai_entry_action.toolbar, default_assistant),
                             plugin_task_running = plugin_task_running,
                             on_stop_plugin_tasks = on_stop_plugin_tasks,
                             toolbar_commands = toolbar_commands,
@@ -537,7 +547,7 @@ internal fun editor_screen(
                         }
                     ) { change, drag_amount ->
                         change.consume()
-                        if (!drawer_open && !show_ai_page) {
+                        if (!drawer_open && side_panel_request == null) {
                             drawer_edge_dragging = true
                             val next = (drawer_progress.value + drag_amount / drawer_width_px)
                                 .coerceIn(0f, 1f)
@@ -556,11 +566,11 @@ internal fun editor_screen(
                         onDragStart = { ai_edge_swipe_distance = 0f }
                     ) { change, drag_amount ->
                         change.consume()
-                        if (!show_ai_page && !drawer_open) {
+                        if (!drawer_open && side_panel_request == null) {
                             ai_edge_swipe_distance += drag_amount
                             if (ai_edge_swipe_distance <= -ai_open_threshold_px) {
                                 ai_edge_swipe_distance = 0f
-                                show_ai_page = true
+                                open_ai_from_toolbar()
                             }
                         }
                     }
@@ -593,6 +603,7 @@ internal fun editor_screen(
                 file_diagnostics = file_diagnostics,
                 on_diagnostic_click = on_diagnostic_click,
                 on_ai_fix_diagnostics = on_ai_fix_diagnostics,
+                show_ai_fix = ai_entry_visible(ai_entry_action.diagnostics, default_assistant),
                 on_tool_selected = { selected_tool = it },
                 on_new_file = { parent_path ->
                     create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FILE, parent_path)
@@ -611,10 +622,6 @@ internal fun editor_screen(
                 on_file_position_click = { path, line, column ->
                     drawer_open = false
                     on_file_position_click(path, line, column)
-                },
-                on_open_git_page = { tab ->
-                    git_page_initial_tab = tab
-                    show_git_page = true
                 },
                 on_drag = { drag_amount ->
                     drawer_width = (drawer_width.value + drag_amount.x).coerceIn(300f, 480f).dp
@@ -652,47 +659,9 @@ internal fun editor_screen(
             )
         }
         AnimatedVisibility(
-            visible = show_ai_page,
-            enter = slideInHorizontally(
-                animationSpec = tween(motion.BASE, easing = motion.quiet),
-                initialOffsetX = { it }
-            ) + androidx.compose.animation.fadeIn(),
-            exit = slideOutHorizontally(
-                animationSpec = tween(motion.BASE, easing = motion.quiet),
-                targetOffsetX = { it }
-            ) + androidx.compose.animation.fadeOut()
-        ) {
-            val agent = ai_agent
-            if (agent != null) {
-                com.jmwl.gostudio.ui.screens.ai.ai_chat_page(
-                    agent = agent,
-                    on_close = { show_ai_page = false },
-                    on_open_settings = {
-                        on_open_ai_settings()
-                    },
-                    current_choice = ai_current_choice,
-                    instances = ai_instances,
-                    on_model_choice = on_ai_model_choice,
-                    project_dir = java.io.File(project_root_path),
-                    global_prompts_dir = ai_global_prompts_dir,
-                    project_prompts_dir = ai_project_prompts_dir,
-                    back_handler_enabled = !ai_settings_visible,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                show_ai_page = false
-            }
-        }
-        AnimatedVisibility(
             visible = show_project_config,
-            enter = slideInHorizontally(
-                animationSpec = tween(motion.BASE, easing = motion.quiet),
-                initialOffsetX = { it }
-            ) + androidx.compose.animation.fadeIn(),
-            exit = slideOutHorizontally(
-                animationSpec = tween(motion.BASE, easing = motion.quiet),
-                targetOffsetX = { it }
-            ) + androidx.compose.animation.fadeOut()
+            enter = page_motion.push_enter(),
+            exit = page_motion.pop_exit()
         ) {
             Column(
                 modifier = Modifier
@@ -734,12 +703,39 @@ internal fun editor_screen(
                 )
             }
         }
-        if (show_git_page) {
-            editor_git_page(
-                project_root_path = project_root_path,
-                initial_tab = git_page_initial_tab,
-                on_close = { show_git_page = false }
-            )
+        AnimatedVisibility(
+            visible = side_panel_request != null,
+            enter = page_motion.push_enter(),
+            exit = page_motion.pop_exit()
+        ) {
+            val request = kept_side_panel_request
+            if (request != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.editor_bg)
+                        .statusBarsPadding()
+                ) {
+                    val activity = LocalContext.current as? Activity
+                    val side_scope = remember(request.token) {
+                        plugin_view_scope(
+                            plugin = request.plugin,
+                            project = editor_project_holder.current,
+                            input = request.input,
+                            activity = activity,
+                            container = com.jmwl.gostudio.pluginapi.UiContainers.EDITOR_SIDE,
+                            on_title = {},
+                            on_close = { result -> editor_side_panel_host.close(result) }
+                        )
+                    }
+                    plugin_view_host(
+                        owner = request.owner,
+                        view_id = request.view_id,
+                        scope = side_scope,
+                        on_unavailable = { editor_side_panel_host.close(null) }
+                    )
+                }
+            }
         }
     }
 }
@@ -762,7 +758,7 @@ private fun markdown_preview_panel(
                 fontSize = 14.sp
             )
         } else {
-            ai_markdown_text(
+            markdown_text(
                 text = text,
                 color = colors.editor_text
             )

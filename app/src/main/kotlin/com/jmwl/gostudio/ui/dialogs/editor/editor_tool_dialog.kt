@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginruntime.form_field_def
 import com.jmwl.gostudio.project.atomic_write_string
 import com.jmwl.gostudio.plugins.plugin_manager
-import com.jmwl.gostudio.tools.tool_engine
 import com.jmwl.gostudio.ui.components.select_uses_sheet
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.toast.app_toast
@@ -57,34 +56,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** 「更多」菜单里的一个工具:数据包工具(data_kind 非空)或注册表工具 */
+/** 「更多」菜单里的一个注册表工具 */
 data class editor_tool_entry(
     val plugin_id: String,
     val tool_id: String,
     val name: String,
-    val data_kind: String?,
     val icon: String = "",
     val fields: List<form_field_def> = emptyList()
 ) {
     val key: String get() = "$plugin_id/$tool_id"
 }
 
-fun com.jmwl.gostudio.plugins.plugin_tool_def.to_editor_tool_entry(): editor_tool_entry =
-    editor_tool_entry(
-        plugin_id = plugin_id,
-        tool_id = tool_id,
-        name = name,
-        data_kind = kind,
-        icon = icon,
-        fields = fields
-    )
-
 fun com.jmwl.gostudio.pluginruntime.tool_def.to_editor_tool_entry(): editor_tool_entry =
     editor_tool_entry(
         plugin_id = owner,
         tool_id = id,
         name = name,
-        data_kind = null,
         icon = icon,
         fields = fields
     )
@@ -142,20 +129,14 @@ private val tool_pattern_cache = java.util.concurrent.ConcurrentHashMap<String, 
 private fun compiled_tool_pattern(pattern: String): Regex? =
     tool_pattern_cache.getOrPut(pattern) { runCatching { Regex(pattern) }.getOrNull() }
 
-/** 读工具弹窗状态:优先 tool-state 文件;没有时兼容读一次旧 config.json(只读,不写回) */
-internal fun read_tool_dialog_state(state_file: File?, legacy_config: File?): editor_tool_dialog_state? {
+/** 读工具弹窗状态文件(tool-state/<插件id>__<工具id>.json) */
+internal fun read_tool_dialog_state(state_file: File?): editor_tool_dialog_state? {
     if (state_file != null && state_file.isFile) {
         val root = runCatching { JSONObject(state_file.readText()) }.getOrNull() ?: return null
         val options = mutableMapOf<String, String>()
         root.optJSONObject("options")?.let { options_obj ->
             for (key in options_obj.keys()) options[key] = options_obj.optString(key)
         }
-        return editor_tool_dialog_state(root.optString("last_input"), options)
-    }
-    if (legacy_config != null && legacy_config.isFile) {
-        val root = runCatching { JSONObject(legacy_config.readText()) }.getOrNull() ?: return null
-        val options = mutableMapOf<String, String>()
-        root.optString("struct_name").takeIf { it.isNotBlank() }?.let { options["struct_name"] = it }
         return editor_tool_dialog_state(root.optString("last_input"), options)
     }
     return null
@@ -198,8 +179,7 @@ fun editor_tool_dialog(
     LaunchedEffect(tool.key) {
         val restored = withContext(Dispatchers.IO) {
             val file = plugin_manager.tool_dialog_state_file(tool.plugin_id, tool.tool_id)
-            val legacy_config = plugin_manager.dir_of(tool.plugin_id)?.let { dir -> File(dir, "config.json") }
-            val saved_state = read_tool_dialog_state(file, legacy_config)
+            val saved_state = read_tool_dialog_state(file)
             state_file = file
             saved_state
         }
@@ -233,14 +213,8 @@ fun editor_tool_dialog(
         val snapshot_input = input
         val snapshot_options = options.toMap()
         scope.launch {
-            val result: Result<String> = if (tool.data_kind != null) {
-                withContext(Dispatchers.Default) {
-                    tool_engine.run(tool.data_kind, snapshot_input, snapshot_options)
-                }
-            } else {
-                com.jmwl.gostudio.plugins.host.plugin_host.runtime
-                    .invoke_tool(tool.plugin_id, tool.tool_id, snapshot_input, snapshot_options)
-            }
+            val result: Result<String> = com.jmwl.gostudio.plugins.host.plugin_host.runtime
+                .invoke_tool(tool.plugin_id, tool.tool_id, snapshot_input, snapshot_options)
             running = false
             result.fold(
                 onSuccess = {

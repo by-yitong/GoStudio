@@ -88,6 +88,7 @@ class plugin_screen_activity : AppCompatActivity() {
                 project = editor_project_holder.current,
                 input = request.input,
                 activity = this@plugin_screen_activity,
+                container = com.jmwl.gostudio.pluginapi.UiContainers.SCREEN,
                 on_title = { title = it },
                 on_close = { result -> close_with(result) }
             )

@@ -1,0 +1,21 @@
+{
+  "id": "com.gostudio.learn",
+  "name": "Go 学习",
+  "version": "1.0.0",
+  "description": "Go 语言教程与练习，边学边运行检查",
+  "author": "GoStudio",
+  "category": "builtin",
+  "api": 2,
+  "entry": "com.gostudio.learn.learn_plugin",
+  "loadAtStartup": false,
+  "activationEvents": [],
+  "permissions": ["processes", "ui"],
+  "homeTabs": [
+    { "id": "learn", "title": "学习", "icon": "School", "view": "home" }
+  ],
+  "views": [
+    { "id": "home", "title": "学习", "container": "page" },
+    { "id": "track", "title": "课程轨道", "container": "page" },
+    { "id": "lesson", "title": "课程练习", "container": "page" }
+  ]
+}

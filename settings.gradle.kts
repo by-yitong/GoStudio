@@ -32,5 +32,10 @@ include(
     ":modules:toolchain-runtime",
     ":modules:terminal-view",
     ":modules:terminal-emulator",
-    ":plugins:app-ui"
+    ":modules:ui-kit",
+    ":plugins:app-ui",
+    ":plugins:ai-assistant",
+    ":plugins:git",
+    ":plugins:learn",
+    ":plugins:json-to-go"
 )

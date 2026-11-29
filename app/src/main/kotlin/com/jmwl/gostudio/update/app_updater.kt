@@ -213,6 +213,7 @@ class app_update_controller(private val context: Context) {
         launch_install(app, file)
     }
 
+    /** 经 FileProvider 调起系统安装器安装已下载的 APK（前提是已取得「安装未知应用」授权）。 */
     private fun launch_install(app: android.content.Context, file: File) {
         runCatching {
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.file_provider", file)

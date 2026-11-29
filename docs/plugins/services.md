@@ -31,6 +31,9 @@ interface GostudioPlugin {
 | `output` | 输出通道 |
 | `logger` | 写日志 |
 | `clipboard` | 剪贴板 |
+| `editor` | 编辑器现场与诊断(光标、选区快照,错误列表) |
+| `secrets` | 加密键值存储(适合存 API Key、访问令牌) |
+| `peers` | 查看其他已启用的插件 |
 
 ## plugin 与 host:我是谁、宿主是谁
 
@@ -79,6 +82,7 @@ context.views.register(id: String, content: @Composable (UiScope) -> Unit)
 | `project` | 当前项目(可能为 null) |
 | `input` | 打开视图时传入的参数(`ui.openPage(viewId, input)` 的 `input`) |
 | `activity` | 当前 Activity;全屏容器(`screen`)里非空,其他容器可能是 null |
+| `container` | 这个视图当前显示在哪种容器里:`sheet` / `page` / `screen` / `editor.panel` / `editor.output` / `editor.side` / `home.tab` / `floating`(常量在 `UiContainers`)。同一个视图可能出现在不同容器(例如声明为 `editor.side` 的视图,不在编辑器里打开时会回落成 `page`),按它决定要不要自己画顶栏:`page` / `screen`(清单标题非空时)/ `home.tab` 这些容器宿主已经画了顶栏与返回 |
 | `setTitle(title)` | 改顶栏标题(任意线程可调)。只改文字:打开全屏时清单 `title` 为空字符串的视图本来就没有顶栏,调它也不会让顶栏出现 |
 | `close(result)` | 关闭并把 `result` 作为 `openSheet` / `openPage` / `openScreen` 的返回值(任意线程可调) |
 
@@ -209,6 +213,7 @@ context.terminals.open(
 ```kotlin
 interface Workspace {
     val currentProject: ProjectHandle?          // 当前打开的项目(可能为 null)
+    val projectsRoot: File?                     // 宿主的项目根目录(拿不到时为 null)
     fun readFile(project: ProjectHandle, relativePath: String): String?
     fun writeFile(project: ProjectHandle, relativePath: String, content: String): Boolean
     fun list(project: ProjectHandle, relativeDir: String = ""): List<ProjectEntry>
@@ -220,6 +225,7 @@ data class ProjectEntry(val name: String, val relativePath: String, val isDirect
 ```
 
 - 文件读写**限制在项目根目录内**:传项目内的相对路径,`..` 逃逸会被拒绝。
+- `workspace.projectsRoot` 是宿主的项目根目录(「新建项目」「导入项目」的项目都放在它下面),克隆仓库时把目标目录放在这里;拿不到时为 null。
 - `workspace.projectFile(project, "cache.json")` 返回 `<项目>/.gostudio/plugins/<你的插件id>/cache.json`——插件专属、可读写,适合放跟项目相关的临时数据。
 - `workspace.config(project)` 读写项目配置树(点路径,如 `get("app.app_name")`),`set` 之后调 `save()` 落盘;用户在 IDE 里保存项目配置不会丢掉你写进去的键。
 
@@ -252,8 +258,10 @@ if (context.toolchains.ensureInstalled("node")) {
 | `openSheet(viewId, title = null, input = null): Any?` | 底部弹层打开本插件登记的视图 |
 | `openPage(viewId, input = null): Any?` | 整页打开 |
 | `openScreen(viewId, input = null): Any?` | 全屏打开(`UiScope.activity` 非空) |
+| `openSide(viewId, input = null): Any?` | 在编辑器里从右侧滑入面板,打开本插件 `container = "editor.side"` 的视图;当前不在编辑器里时自动按 `openPage` 打开 |
 | `openWeb(url, title = null)` | 用宿主内置网页预览打开网址(适合本地开发服务器) |
 | `openFile(file, symbol = null)` | 在编辑器打开文件;`symbol` 非空时跳到该名字的函数/声明处。`file` 一般用项目内相对路径,绝对路径也可以 |
+| `importProject(dir): Boolean` | 把一个目录登记为项目并打开编辑器(补项目配置、加入「最近项目」、打开后自动 `go mod tidy`)。目录不是 GoStudio 项目(没有 `go.mod` 或 `.gostudio` 项目配置)时提示原因并返回 `false`。克隆完仓库用它把结果交给宿主 |
 | `showFloating(viewId, input = null): FloatingHandle` | 把视图显示成系统悬浮窗;`handle.close()` 关闭。**悬浮窗不获取键盘焦点** |
 | `saveToDownloads(file): Boolean` | 把文件导出到系统「下载」目录 |
 | `installApk(file): Boolean` | 请求安装一个 APK(会先把文件复制到宿主可对外共享的目录再交给系统,原文件不动)。没有「允许安装未知应用」权限时,宿主会打开系统设置页并记住这次安装:用户授权后回到 App,**自动继续**调起安装,不用你再做任何事;这种情况下返回 `false` 只表示「这次没有立即调起」,不要再当成失败去提示。回到 App 时用户仍然没授权,这次安装才会被放弃(宿主会提示一句) |
@@ -281,6 +289,7 @@ if (result.exitCode == 0) context.ui.toast("依赖装好了")
 - 弹层和悬浮窗由宿主限制最大高度,**内容超出时由你自己加滚动**(`LazyColumn` 或 `verticalScroll`)。
 - `toast` 只放轻提示;重要信息引导用户到自己的页面或输出通道。
 - 等待类弹窗( confirm / prompt / choose)在界面被销毁时按「无法显示」返回 false / null;`withProgress` 的代码块照常跑完。
+- `openSide` 在编辑器里从右侧滑入面板,打开本插件 `container = "editor.side"` 的视图;返回值是视图里 `scope.close(result)` 传出的值,用户按返回键或手势关闭时返回 null。当前不在编辑器里时自动按 `openPage` 打开;面板已经打开时再次打开会替换内容,前一次调用立刻返回 null;插件被停用时面板立即关闭。面板内容区由插件自己画(含标题栏和关闭按钮,关闭用 `scope.close()`),内容超高时自己加滚动;这个容器里 `UiScope.activity` 是编辑器所在的 Activity。
 
 ## storage:插件私有键值存储
 
@@ -334,3 +343,42 @@ context.logger.e("出错了", error)   // 可带 Throwable
 val text: String? = context.clipboard.read()
 context.clipboard.write("copied")
 ```
+
+## editor:编辑器现场与诊断
+
+```kotlin
+val snap = context.editor.snapshot()   // suspend;没有打开的文件时返回 null
+// EditorSnapshot:
+// project   — 快照所属项目(ProjectHandle)
+// file      — 当前文件的绝对路径
+// line / column — 光标行号与列号,从 1 开始
+// selection — 选中的文本,没有选中时是空字符串
+
+val list = context.editor.diagnostics(project)            // 当前文件的诊断
+val some = context.editor.diagnostics(project, "main.go") // 指定项目内相对路径
+```
+
+`suspend fun diagnostics(project, relativePath = null): List<Diagnostic>`,不传 `relativePath` 表示当前文件。`Diagnostic` 的行号、列号从 1 开始,未知为 0;`severity` 为 `ERROR` / `WARNING` / `INFO`;`source` 目前固定是 `"gopls"`;文件不在项目内或没有语言服务时返回空列表。
+
+`snapshot()` 与 `diagnostics()` 都可以从任意线程调用。
+
+## secrets:加密键值存储
+
+```kotlin
+context.secrets.set("api_key", "sk-…")     // 值只能是字符串
+val key: String? = context.secrets.get("api_key")
+context.secrets.remove("api_key")
+context.secrets.keys()                     // 全部键
+```
+
+系统加密存储,按插件隔离:你的插件读不到别的插件的 secrets。插件升级数据保留,**卸载即删**。加密存储初始化失败时,宿主自动回退到普通私有存储(不报错)。适合放 API Key、访问令牌这类敏感值。
+
+## peers:其他已启用的插件
+
+```kotlin
+for (peer in context.peers.installed) {
+    // peer.id / peer.name / peer.version / peer.dir / peer.skillsDir
+}
+```
+
+`installed` 列出其他已启用的插件,**不含自己**,也不含停用与不兼容的插件。`skillsDir` 是插件包里的 `skills/` 目录(没有就是 null),AI 助手用它发现别的插件贡献的技能。

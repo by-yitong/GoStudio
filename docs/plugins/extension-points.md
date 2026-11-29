@@ -51,9 +51,9 @@ class DemoPlugin : GostudioPlugin {
 - 从菜单或项目动作触发你的命令前,宿主会先把编辑器里未保存的文件保存一遍,你的命令拿到的是刚落盘的内容;工具弹窗执行工具前**不**做这件事。
 - 菜单点击时你的处理函数已经跑在插件的串行作用域里,可以直接挂起(比如弹确认框),不用自己开线程。
 
-## 视图(五种界面容器)
+## 视图(六种界面容器)
 
-**做什么**:用 Compose 画一个界面,出现在五种容器之一。
+**做什么**:用 Compose 画一个界面,出现在六种容器之一。
 
 | container | 出现在哪 | 备注 |
 |---|---|---|
@@ -62,8 +62,9 @@ class DemoPlugin : GostudioPlugin {
 | `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件;打开时宿主读清单 `title`:空字符串 `""` 不显示顶栏(全屏沉浸),非空显示带标题的顶栏;运行中 `scope.setTitle` 只改标题文字,不会让顶栏重新出现 |
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 | `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
+| `editor.side` | 编辑器内从右侧滑入的面板 | 由 `ui.openSide` 打开;面板已经打开时再开会替换内容;内容区(含标题栏和关闭按钮)由插件自己画 |
 
-**注意:自动出现在界面上的只有 `editor.panel` 与 `editor.output` 两种页签**。`sheet` / `page` / `screen` 都要由你的代码打开:命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到设置页、或用 `ui.showFloating` 显示成悬浮窗。所以给这三类容器留个命令入口,用户才点得到。
+**注意:自动出现在界面上的只有 `editor.panel` 与 `editor.output` 两种页签**。`sheet` / `page` / `screen` 都要由你的代码打开:命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到设置页、或用 `ui.showFloating` 显示成悬浮窗;`editor.side` 由 `ui.openSide` 打开(当前不在编辑器里时自动按 `openPage` 打开)。所以给这几类容器留个命令入口,用户才点得到。
 
 清单:
 
@@ -109,6 +110,7 @@ context.commands.register("open-dashboard") { args ->
 - 全屏(`screen`)容器里可以用 `androidx.activity.compose.BackHandler` 拦截返回:顶栏的返回箭头会先交给视图里登记的返回处理,没有才关闭页面(`androidx.activity` 是宿主自带的库,写 `compileOnly`);顶栏隐藏时(清单 `title` 为空字符串),返回就完全靠系统返回手势 / 按键走这个处理。
 - 顶栏显不显示在打开视图时按清单 `title` 定死:`scope.setTitle("…")` 只改标题文字,对本来就没有顶栏的视图不会让它出现。
 - 界面配色用 `MaterialTheme.colorScheme`,会自动跟随 App 的深浅色和强调色;不要自造弹窗——确认框、输入框、选择列表用 `ui.confirm` / `ui.prompt` / `ui.choose`(见 [services.md](services.md))。
+- 视图里自己叠的子页面(比如设置分区之间推入 / 返回),转场请用界面工具包的 `page_motion`(`push_enter` / `push_exit` / `pop_enter` / `pop_exit`,见 `com.jmwl.gostudio.ui.components.page_motion`):推入是新页从右侧整页滑入、旧页向左让位三成,返回反向,与宿主页面转场同一节奏;不要淡入淡出。底部弹层(sheet)仍是从下往上,不在这套规范里。
 - `scope.setTitle("标题")` 和 `scope.close(result)` 可以从任意线程调用。
 - 插件被停用 / 出错 / 卸载时,它打开中的界面会被宿主立即关闭。
 
@@ -401,3 +403,59 @@ val handle = context.ui.showFloating("dashboard")   // 参数是本插件登记�
 - **悬浮窗不获取键盘焦点**:`FLAG_NOT_FOCUSABLE`,里面的输入框拿不到键盘。需要输入的场景请用弹层或整页。
 - 悬浮窗内容区有最大高度,**内容超出时由插件自己加滚动**。
 - 悬浮窗外的区域正常点按,不会把 App 挡死;关闭插件开关,悬浮窗立即消失。
+
+## AI 助手(assistant)
+
+**做什么**:把你的插件登记成宿主的 AI 助手——编辑器和设置里的 AI 入口都交给它。
+
+清单:
+
+```jsonc
+"assistant": { "name": "我的助手", "open": "open", "explain": "explain", "fix": "fix", "settings": "settings" }
+```
+
+`name` 可省略(默认用插件名);可选的命令(`explain` / `fix` / `settings`)不提供就删掉字段。四个命令都要在 `commands` 里声明并在代码里实现。
+
+宿主把这些入口交给「默认 AI 助手」:
+
+| 入口 | 调用的命令 |
+|---|---|
+| 编辑器工具栏的 AI 按钮 | `open` |
+| 选中文本弹条的「问 AI」 | `explain`(有默认助手且它声明了 `explain` 才出现) |
+| 错误面板的「AI 修复」 | `fix`(有默认助手且它声明了 `fix` 才出现) |
+| 设置里的「AI 助手」入口 | `settings`(有默认助手且它声明了 `settings` 才出现) |
+
+要点:
+
+- 命令处理函数用 `args.params["source"]` 区分来源:`toolbar` / `selection` / `diagnostics` / `settings`。
+- 选中文本和诊断由插件自己读:`context.editor.snapshot()` 拿光标与选区,`context.editor.diagnostics(project)` 拿错误列表(见 [services.md](services.md) 的 editor 一节)。
+- **可以同时装多个助手插件**,设置里的「默认 AI 助手」决定这些入口交给谁(装了两个及以上才出现这个选项)。
+- 助手面板用 `editor.side` 容器 + `ui.openSide` 打开。
+
+## 首页标签(homeTabs)
+
+**做什么**:在首页底部加一个自己的标签页(每个插件最多 1 个)。
+
+清单:
+
+```jsonc
+"homeTabs": [ { "id": "learn", "title": "学习", "icon": "School", "view": "learn-home" } ]
+```
+
+`view` 必须是本插件 `views` 里 `container` 为 `page` 的视图。首页底部标签变成「项目、插件标签(按登记顺序,最多显示 3 个)、设置」。要点:
+
+- 标签内容直接渲染该视图:`scope.project` 是当前项目(可能为空),`scope.activity` 是主界面。
+- 插件停用后标签消失;正停在该标签时回到「项目」。
+- 标签里的子页面用 `ui.openPage` 推入。
+
+## 首页卡片(homeCards)
+
+**做什么**:在首页「项目」标签加快捷卡片(每个插件最多 3 个),点击执行你的命令。
+
+清单:
+
+```jsonc
+"homeCards": [ { "id": "clone", "title": "克隆 Git 项目", "description": "从仓库地址导入", "icon": "CloudDownload", "command": "clone" } ]
+```
+
+卡片显示在首页「项目」标签现有两张卡片之后;点击执行 `command` 指向的本插件命令(`args.project` 是当前项目,可能为空)。

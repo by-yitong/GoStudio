@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun plugin_page_screen(token: String, on_close: () -> Unit) {    val request = remember(token) {
+fun plugin_page_screen(token: String, on_close: () -> Boolean) {    val request = remember(token) {
         plugin_view_transfers.peek(token)
     } as? plugin_view_request
     if (request == null) {
@@ -55,10 +55,18 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {    val request = r
             }
         }
     }
-    fun close_with(result: Any?) {
-        if (!closed.compareAndSet(false, true)) return
+    /** 关闭插件页并回传结果;source 仅用于日志区分来源(返回键 / 顶栏返回 / 插件视图自己关闭);重复的关闭请求直接忽略,弹出返回失败时恢复为可再次关闭。 */
+    fun close_with(result: Any?, source: String) {
+        if (!closed.compareAndSet(false, true)) {
+            android.util.Log.i("plugin_page", "忽略关闭请求(已关闭): token=$token source=$source")
+            return
+        }
+        android.util.Log.i("plugin_page", "关闭: token=$token owner=${request.owner} view=${request.view_id} source=$source")
         plugin_view_transfers.complete_result(token, result)
-        on_close()
+        if (!on_close()) {
+            closed.set(false)
+            android.util.Log.e("plugin_page", "关闭后没能返回上一页,已恢复为可再次关闭: token=$token source=$source")
+        }
     }
     val scope = remember {
         plugin_view_scope(
@@ -66,13 +74,16 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {    val request = r
             project = editor_project_holder.current,
             input = request.input,
             activity = null,
+            container = com.jmwl.gostudio.pluginapi.UiContainers.PAGE,
             on_title = { title = it },
-            on_close = { result -> close_with(result) }
+            on_close = { result -> close_with(result, "scope_close") }
         )
     }
 
+    android.util.Log.i("plugin_page", "打开: token=$token owner=${request.owner} view=${request.view_id}")
+
     BackHandler(enabled = true) {
-        close_with(null)
+        close_with(null, "back_key")
     }
 
     Scaffold(
@@ -85,7 +96,7 @@ fun plugin_page_screen(token: String, on_close: () -> Unit) {    val request = r
                         if (owner != null) {
                             owner.onBackPressedDispatcher.onBackPressed()
                         } else {
-                            close_with(null)
+                            close_with(null, "top_bar")
                         }
                     }) {
                         Icon(

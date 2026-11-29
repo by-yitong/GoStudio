@@ -50,11 +50,11 @@
 | `author` | 字符串 | 否 | 作者名 |
 | `category` | 字符串 | 否 | `builtin` 表示随 App 发布的内置插件。实际是否按内置对待(默认启用、不可卸载)由**安装来源**决定(随 App 发布的才算内置),这个值本身只用于展示;其他值或不写都按第三方处理 |
 | `min_app_version` | 数字 | 否 | 要求的最小宿主 versionCode,宿主太旧时显示「需要更新 App」 |
-| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 1(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用 |
-| `entry` | 字符串 | **代码必填** | 入口类全名,这个类必须实现 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。不写 `entry` 就是老的数据包插件,行为完全不变 |
+| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 2(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用。用到 `assistant` / `homeTabs` / `homeCards` / `editor.side` / `editor` / `secrets` / `peers` / `ui.openSide` 时必须写 `"api": 2` |
+| `entry` | 字符串 | **代码必填** | 入口类全名,这个类必须实现 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。不写 `entry` 就是声明式插件(只提供 `skills/` 等声明式内容,不执行代码);旧版 `tools/<x>/tool.json` 声明式小工具已随宿主内置引擎移除,用过它的插件需要改写成代码插件、用 `tools` 扩展点在代码里实现 |
 | `loadAtStartup` | 布尔 | 否 | 代码插件默认懒加载(第一次用到才激活);写 `true` 表示 App 启动就激活 |
 | `activationEvents` | 字符串数组 | 否 | 声明关心哪些事件;这些事件第一次发生时,宿主会先激活插件再派发(见 [extension-points.md](extension-points.md) 的事件一节) |
-| `permissions` | 字符串数组 | 否 | **只用于详情页展示,不做权限拦截**。取值:`processes`(执行命令)、`network`(访问网络)、`files`(读写文件)、`clipboard`(剪贴板)、`ui`(显示界面)、`floatingWindow`(悬浮窗)、`installApk`(安装应用)。不写时详情页按「拥有全部权限」的固定文案展示 |
+| `permissions` | 字符串数组 | 否 | **只用于详情页展示,不做权限拦截**。取值:`processes`(执行命令)、`network`(访问网络)、`files`(读写文件)、`clipboard`(剪贴板)、`ui`(显示界面)、`floatingWindow`(悬浮窗)、`installApk`(安装应用)、`secrets`(加密保存密钥)、`editor`(读取编辑器状态)、`diagnostics`(读取错误诊断)。不写时详情页按「拥有全部权限」的固定文案展示 |
 
 ## commands(命令)
 
@@ -106,13 +106,54 @@
 | `id` | 字符串 | 是 | 本插件内唯一 |
 | `title` | 字符串 | 否 | 标题,省略等于空字符串 `""`。`screen` 容器打开全屏时宿主读这个值:**空字符串就不显示顶栏**(全屏沉浸,返回靠系统返回手势 / 按键与视图里的返回处理),非空则显示带标题与返回箭头的顶栏;其他容器不受影响。视图运行中调 `scope.setTitle` 只改标题文字,不会让打开时已隐藏的顶栏重新出现 |
 | `icon` | 字符串 | 否 | 图标名(见 [icons.md](icons.md)) |
-| `container` | 字符串 | 否 | 容器,省略默认 `sheet`。取值:`sheet`(底部弹层)、`page`(主界面整页,切换深色模式 / 旋转屏幕时保留、不会被关闭)、`screen`(全屏独立界面,打开时按 `title` 决定有没有顶栏)、`editor.panel`(编辑器左侧抽屉的新页签)、`editor.output`(编辑器输出区的新页签) |
+| `container` | 字符串 | 否 | 容器,省略默认 `sheet`。取值:`sheet`(底部弹层)、`page`(主界面整页,切换深色模式 / 旋转屏幕时保留、不会被关闭)、`screen`(全屏独立界面,打开时按 `title` 决定有没有顶栏)、`editor.panel`(编辑器左侧抽屉的新页签)、`editor.output`(编辑器输出区的新页签)、`editor.side`(编辑器内从右侧滑入的面板,由 `ui.openSide` 打开) |
 
 限制与细节:
 
 - `editor.panel` / `editor.output` **每个插件最多 2 个**,超出的自动按 `page` 处理。
 - 清单里声明的视图必须在代码里登记实现;代码里也可以登记清单里没声明的视图 id,供本插件自己用 `ui.openPage` 等打开。
-- 用哪个容器出现,由清单 `container` 决定;用命令打开时(`ui.openSheet` / `openPage` / `openScreen`)由调用的方法决定。
+- 用哪个容器出现,由清单 `container` 决定;用命令打开时(`ui.openSheet` / `openPage` / `openScreen` / `openSide`)由调用的方法决定。
+
+## assistant(AI 助手入口)
+
+把本插件登记为宿主的 AI 助手:编辑器工具栏的 AI 按钮、选中文本弹条、错误面板等 AI 入口交给它。可选对象,写法与宿主行为见 [extension-points.md](extension-points.md) 的「AI 助手」一节。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | 字符串 | 否 | 助手显示名,默认用插件 `name`,最长 20 个字 |
+| `open` | 字符串 | 是 | 打开助手面板的命令 |
+| `explain` | 字符串 | 否 | 解释选中代码的命令 |
+| `fix` | 字符串 | 否 | 修复当前文件诊断的命令 |
+| `settings` | 字符串 | 否 | 打开助手设置的命令 |
+
+四个命令都必须是本插件 `commands` 里已声明的命令;可选的不提供就删掉字段,不能写空白。
+
+## homeTabs(首页标签)
+
+在首页底部加一个标签页。可选数组,**每个插件最多 1 个**。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `id` | 字符串 | 是 | 本插件内唯一 |
+| `title` | 字符串 | 是 | 标签文字,1–6 个字 |
+| `icon` | 字符串 | 是 | 宿主图标集里的名字(见 [icons.md](icons.md)) |
+| `view` | 字符串 | 是 | 本插件 `views` 里 `container` 为 `page` 的视图 id |
+
+标签内容直接渲染该视图,细节见 [extension-points.md](extension-points.md) 的「首页标签」一节。
+
+## homeCards(首页卡片)
+
+在首页「项目」标签加快捷卡片。可选数组,**每个插件最多 3 个**。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `id` | 字符串 | 是 | 本插件内唯一 |
+| `title` | 字符串 | 是 | 卡片标题,1–12 个字 |
+| `description` | 字符串 | 是 | 一句话描述,最长 40 个字 |
+| `icon` | 字符串 | 是 | 宿主图标集里的名字(见 [icons.md](icons.md)) |
+| `command` | 字符串 | 是 | 本插件 `commands` 里已声明的命令 id |
+
+卡片位置与点击行为见 [extension-points.md](extension-points.md) 的「首页卡片」一节。
 
 ## tools(工具)
 

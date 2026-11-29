@@ -26,17 +26,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +39,10 @@ import com.jmwl.gostudio.toolchain.proot_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
 import com.jmwl.gostudio.toolchain.toolchain_runtime_provider
 import com.jmwl.gostudio.pluginapi.ProjectHandle
+import com.jmwl.gostudio.plugins.host.ai_entry_action
+import com.jmwl.gostudio.plugins.host.ai_entry_route_of
+import com.jmwl.gostudio.plugins.host.ai_entry_visible
+import com.jmwl.gostudio.plugins.host.assistant_registry
 import com.jmwl.gostudio.plugins.host.editor_action_dispatcher
 import com.jmwl.gostudio.plugins.host.editor_file_opener
 import com.jmwl.gostudio.plugins.host.editor_plugin_events
@@ -57,6 +50,7 @@ import com.jmwl.gostudio.plugins.host.editor_project_holder
 import com.jmwl.gostudio.plugins.host.editor_task_store
 import com.jmwl.gostudio.plugins.host.line_column_of
 import com.jmwl.gostudio.plugins.host.locate_symbol
+import com.jmwl.gostudio.plugins.host.plugin_command_launcher
 import com.jmwl.gostudio.plugins.host.run_menu_command
 import com.jmwl.gostudio.project.detected_project
 import com.jmwl.gostudio.project.project_build_config
@@ -150,13 +144,6 @@ class editor_activity : ComponentActivity() {
     private var hover_detail_error by mutableStateOf<String?>(null)
     private var hover_detail_job: Job? = null
 
-    /** AI agent（在 project_dir 初始化后于 initialize_project 创建） */
-    private var ai_agent: com.jmwl.gostudio.ai.ai_agent_loop? = null
-    /** AI prompts 目录（供输入补全使用） */
-    private var ai_global_prompts_dir: java.io.File? = null
-    private var ai_project_prompts_dir: java.io.File? = null
-    /** AI 弹窗打开触发器（编辑器选区 AI 动作时 +1） */
-    private var ai_open_trigger by mutableStateOf(0)
     private var sidebar_log_open_trigger by mutableStateOf(0)
     private var sidebar_log_close_trigger by mutableStateOf(0)
     /** 内置命令「项目配置」/「Markdown 预览」经派发器打开编辑器内的全屏页/切换模式 */
@@ -165,28 +152,10 @@ class editor_activity : ComponentActivity() {
     /** 菜单上下文与运行按钮的项目类型（project_kind_resolver 判定结果） */
     private var editor_menu_project_kind: String = "go"
     private var editor_project_kind: com.jmwl.gostudio.pluginruntime.project_kind_def? = null
-    /** AI 文件变更通知器（工具改文件后刷新编辑器） */
-    private var ai_file_change_notifier: com.jmwl.gostudio.ai.ai_file_change_notifier? = null
-    /** AI 设置页覆盖层开关 */
-    private var show_ai_settings by mutableStateOf(false)
-    /** 会话级模型选择 override（null=跟随全局设置）。快照完整连接信息，支持多实例切换。 */
-    private var _session_choice by mutableStateOf<com.jmwl.gostudio.ai.ai_model_choice?>(null)
-    val session_choice: com.jmwl.gostudio.ai.ai_model_choice? get() = _session_choice
 
-    /**
-     * 以下函数会在每次 Compose 重组时被调用（光标每移动一次就重组一次），
-     * 必须走内存缓存 [cached_ai_settings]；直接用 load_ai_settings 会在主线程反复做
-     * EncryptedSharedPreferences/Keystore I/O，导致光标移动卡顿。
-     */
-    /** 当前生效的模型选择（会话 override 优先，否则从全局设置构造） */
-    private fun current_ai_choice(): com.jmwl.gostudio.ai.ai_model_choice =
-        _session_choice ?: com.jmwl.gostudio.ai.ai_model_choice.from_settings(
-            com.jmwl.gostudio.ai.cached_ai_settings(this)
-        )
-
-    /** 已配置的提供商实例列表（模型切换面板数据源） */
-    private fun current_ai_instances(): List<com.jmwl.gostudio.ai.provider_instance> =
-        com.jmwl.gostudio.ai.cached_ai_settings(this).instances
+    private val own_snapshot_provider = { current_editor_state() }
+    private val own_diagnostics_provider: suspend (String?) -> com.jmwl.gostudio.plugins.host.editor_diagnostics_snapshot? =
+        { path -> current_editor_diagnostics(path) }
 
     private val file_tree_children_cache = mutableMapOf<String, List<editor_file_node>>()
     private lateinit var search_controller: editor_search_controller
@@ -279,6 +248,8 @@ class editor_activity : ComponentActivity() {
         project_watcher = editor_file_watcher(lifecycleScope) { changed_files, tree_dirs ->
             handle_external_file_changes(changed_files, tree_dirs)
         }.apply { start() }
+        com.jmwl.gostudio.plugins.host.editor_state_holder.snapshot_provider = own_snapshot_provider
+        com.jmwl.gostudio.plugins.host.editor_state_holder.diagnostics_provider = own_diagnostics_provider
         initialize_project()
     }
 
@@ -314,6 +285,12 @@ class editor_activity : ComponentActivity() {
             }
             editor_project_holder.current = null
         }
+        val holder = com.jmwl.gostudio.plugins.host.editor_state_holder
+        if (holder.snapshot_provider === own_snapshot_provider &&
+            holder.diagnostics_provider === own_diagnostics_provider
+        ) {
+            holder.clear()
+        }
         if (!isChangingConfigurations) {
             com.jmwl.gostudio.plugins.host.editor_project_state.clear(this)
         }
@@ -321,7 +298,6 @@ class editor_activity : ComponentActivity() {
         editor_recovery_job?.cancel()
         flush_editor_recovery_drafts()
         persist_editor_session()
-        ai_agent?.shutdown() // 清理 MCP server 进程
         block_hint_job?.cancel()
         go_build_job?.cancel()
         go_run_job?.cancel()
@@ -358,13 +334,6 @@ class editor_activity : ComponentActivity() {
     @Composable
     private fun editor_activity_content() {
         val colors = app_theme_provider.colors
-        val ai_settings_visibility = remember { MutableTransitionState(false) }
-        LaunchedEffect(show_ai_settings) {
-            if (ai_settings_visibility.targetState != show_ai_settings) {
-                ai_settings_visibility.targetState = show_ai_settings
-            }
-        }
-        val ai_settings_exiting = ai_settings_visibility.currentState && !ai_settings_visibility.targetState
 
         BackHandler(enabled = true) {
             when {
@@ -483,14 +452,6 @@ class editor_activity : ComponentActivity() {
             on_project_search = { keyword -> search_project(keyword) },
             file_diagnostics = file_diagnostics,
             on_diagnostic_click = { diagnostic -> open_diagnostic_sheet(diagnostic) },
-            ai_agent = ai_agent,
-            on_open_ai_settings = { show_ai_settings = true },
-            ai_current_choice = current_ai_choice(),
-            ai_instances = current_ai_instances(),
-            on_ai_model_choice = { choice -> _session_choice = choice },
-            ai_global_prompts_dir = ai_global_prompts_dir,
-            ai_project_prompts_dir = ai_project_prompts_dir,
-            ai_open_trigger = ai_open_trigger,
             sidebar_log_open_trigger = sidebar_log_open_trigger,
             sidebar_log_close_trigger = sidebar_log_close_trigger,
             plugin_task_running = plugin_task_running,
@@ -498,41 +459,8 @@ class editor_activity : ComponentActivity() {
             menu_project_kind = editor_menu_project_kind,
             project_kind = editor_project_kind,
             project_config_open_trigger = project_config_open_trigger,
-            markdown_preview_toggle_trigger = markdown_preview_toggle_trigger,
-            ai_settings_visible = show_ai_settings || ai_settings_exiting
+            markdown_preview_toggle_trigger = markdown_preview_toggle_trigger
         )
-
-        AnimatedVisibility(
-            visibleState = ai_settings_visibility,
-            enter = slideInHorizontally(tween(motion.BASE, easing = motion.quiet), initialOffsetX = { it }) +
-                fadeIn(tween(motion.BASE, easing = motion.soft)),
-            exit = slideOutHorizontally(tween(motion.BASE, easing = motion.quiet), targetOffsetX = { it }) +
-                fadeOut(tween(motion.BASE, easing = motion.soft))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.editor_bg)
-            ) {
-                com.jmwl.gostudio.ui.screens.ai.ai_settings_screen(
-                    initial = com.jmwl.gostudio.ai.load_ai_settings(this@editor_activity),
-                    on_back = { show_ai_settings = false },
-                    on_save = { new_settings ->
-                        com.jmwl.gostudio.ai.save_ai_settings(this@editor_activity, new_settings)
-                        show_ai_settings = false
-                    },
-                    on_change = { new_settings ->
-                        com.jmwl.gostudio.ai.save_ai_settings(this@editor_activity, new_settings)
-                    },
-                    project_dir = project_dir
-                )
-            }
-        }
-
-        // 设置页退出动画期间继续拦截返回键，避免第二次返回把下层 AI 页一起关掉。
-        BackHandler(enabled = show_ai_settings || ai_settings_exiting) {
-            if (show_ai_settings) show_ai_settings = false
-        }
 
         // 诊断详情弹层（问题页签点击条目打开）
         sheet_diagnostic?.let { diagnostic ->
@@ -586,6 +514,9 @@ class editor_activity : ComponentActivity() {
             can_toggle_block_comment = { current_block_comment_tokens() != null },
             on_toggle_block_comment = { toggle_block_comment() },
             on_ai_action = { action, selection -> handle_ai_action_from_editor(action, selection) },
+            can_show_ai = {
+                ai_entry_visible(ai_entry_action.selection, assistant_registry.default())
+            },
             can_show_details = { can_request_hover_details() },
             on_show_details = { open_hover_detail_sheet() },
             can_show_goto = {
@@ -660,42 +591,38 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    /** 编辑器选区 AI 动作：打开 AI 弹窗并注入提示 */
+    /** 编辑器选区「问 AI」：默认助手声明了 explain 就派发给插件命令 */
     private fun handle_ai_action_from_editor(action: String, selection: String) {
-        val agent = ai_agent ?: run {
-            app_toast.show(this, "AI 助手未就绪", app_toast.LENGTH_SHORT)
-            return
+        val route = ai_entry_route_of(ai_entry_action.selection, assistant_registry.default()) ?: return
+        lifecycleScope.launch {
+            val launched = plugin_command_launcher.launch(
+                route.owner,
+                route.command_id,
+                editor_project_holder.current,
+                state.current_file_path,
+                mapOf("source" to "selection")
+            )
+            if (!launched) {
+                app_toast.show(this@editor_activity, "AI 助手未就绪", app_toast.LENGTH_SHORT)
+            }
         }
-        val prompt = when (action) {
-            "explain" -> "请解释这段代码：\n```\n${selection.take(2000)}\n```"
-            "fix" -> "这段代码有问题，请帮我修复：\n```\n${selection.take(2000)}\n```"
-            else -> "请处理这段代码：\n```\n${selection.take(2000)}\n```"
-        }
-        ai_open_trigger += 1
-        agent.send_user_message(prompt)
     }
 
-    /** 错误面板「AI 修复」：把当前文件全部诊断拼成清单发给 AI 直接修复。 */
+    /** 错误面板「AI 修复」：默认助手声明了 fix 就派发给插件命令 */
     private fun ai_fix_all_diagnostics() {
-        val agent = ai_agent ?: run {
-            app_toast.show(this, "AI 助手未就绪", app_toast.LENGTH_SHORT)
-            return
-        }
-        val diagnostics = file_diagnostics
-        if (diagnostics.isEmpty()) {
-            app_toast.show(this, "当前文件没有诊断", app_toast.LENGTH_SHORT)
-            return
-        }
-        val file_name = state.current_file_path?.substringAfterLast('/') ?: "当前文件"
-        val list = diagnostics.joinToString("\n") { d ->
-            val severity = when (d.severity) {
-                1 -> "错误"; 2 -> "警告"; else -> "信息"
+        val route = ai_entry_route_of(ai_entry_action.diagnostics, assistant_registry.default()) ?: return
+        lifecycleScope.launch {
+            val launched = plugin_command_launcher.launch(
+                route.owner,
+                route.command_id,
+                editor_project_holder.current,
+                state.current_file_path,
+                mapOf("source" to "diagnostics")
+            )
+            if (!launched) {
+                app_toast.show(this@editor_activity, "AI 助手未就绪", app_toast.LENGTH_SHORT)
             }
-            "- $severity 行${d.line + 1}: ${d.message.lineSequence().firstOrNull() ?: ""}"
         }
-        val prompt = "请修复 $file_name 中的所有诊断问题（可直接读写项目文件），逐条修复后说明改动：\n$list"
-        ai_open_trigger += 1
-        agent.send_user_message(prompt)
     }
 
     private fun create_code_editor(): CodeEditor {
@@ -923,9 +850,6 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun initialize_project() {
-        // 创建 AI agent（带项目文件工具）
-        setup_ai_agent()
-
         reload_file_tree {
             lifecycleScope.launch {
                 if (!state.project_exists) {
@@ -950,110 +874,10 @@ class editor_activity : ComponentActivity() {
     }
 
     /**
-     * 创建带项目文件工具的 AI agent。
-     * 工具：read/write/edit/grep/ls（项目根限定）+ bash（proot 执行，带 Go 环境）。
-     * 环境提供器：实时收集当前文件/光标/项目结构。
+     * 打开的 tab 从磁盘同步内容（外部进程/AI 工具改盘后调用）：
+     * 有未保存修改的 tab 不覆盖；同步后按需刷新文件树。
      */
-    private fun setup_ai_agent() {
-        val project = project_dir
-        val home_dir = toolchain_runtime_provider.paths().home_dir
-        val ai_root = java.io.File(home_dir, ".ai")
-        ai_root.mkdirs()
-        val global_skills_dir = java.io.File(ai_root, "skills")
-        val global_prompts_dir = java.io.File(ai_root, "prompts")
-        val sessions_dir = java.io.File(ai_root, "sessions")
-        val project_skills_dir = java.io.File(project, ".ai/skills")
-        val project_prompts_dir = java.io.File(project, ".ai/prompts")
-        // 暴露给输入补全 UI 使用
-        ai_global_prompts_dir = global_prompts_dir
-        ai_project_prompts_dir = project_prompts_dir
-
-        // 释放内置 skill 到全局目录（首次）
-        runCatching { com.jmwl.gostudio.ai.skills.release_builtin_skills(this, global_skills_dir) }
-
-        val go_env = runCatching {
-            toolchain_manager.project_environment(project.absolutePath).environment
-        }.getOrDefault(emptyMap())
-
-        val registry = com.jmwl.gostudio.ai.tools.ai_tool_registry().apply {
-            register(com.jmwl.gostudio.ai.tools.read_tool(project))
-            register(com.jmwl.gostudio.ai.tools.edit_tool(project))
-            register(com.jmwl.gostudio.ai.tools.grep_tool(project))
-            register(com.jmwl.gostudio.ai.tools.ls_tool(project))
-            register(com.jmwl.gostudio.ai.tools.write_tool(project))
-            register(com.jmwl.gostudio.ai.tools.bash_tool(project, go_env))
-        }
-
-        val skill_manager = com.jmwl.gostudio.ai.skills.ai_skill_manager(global_skills_dir, project_skills_dir, plugin_skill_dirs_provider = { com.jmwl.gostudio.plugins.plugin_manager.skill_dirs() })
-        registry.register(com.jmwl.gostudio.ai.tools.create_skill_tool(skill_manager))
-        val input_processor = com.jmwl.gostudio.ai.ai_input_processor(
-            project_dir = project,
-            skill_manager = skill_manager,
-            global_prompts_dir = global_prompts_dir,
-            project_prompts_dir = project_prompts_dir
-        )
-        // 会话按项目隔离：scope = p-<项目名>-<路径哈希>，历史列表只见本项目会话；
-        // legacy_ids 让旧版以项目名平铺的会话文件迁移进本项目 scope
-        val session_store = com.jmwl.gostudio.ai.ai_session_store(
-            sessions_dir,
-            scope = com.jmwl.gostudio.ai.ai_session_store.project_scope(project),
-            legacy_ids = listOf(project.name)
-        )
-        val mcp_manager = com.jmwl.gostudio.ai.mcp.ai_mcp_manager(project)
-        val file_change_notifier = com.jmwl.gostudio.ai.ai_file_change_notifier()
-        val steering_queue = com.jmwl.gostudio.ai.ai_steering_queue()
-
-        // 文件变更监听：AI 改文件后刷新编辑器
-        ai_file_change_notifier = file_change_notifier
-        file_change_notifier.set_listener { changed_paths -> refresh_files_after_ai_edit(changed_paths) }
-
-        ai_agent = com.jmwl.gostudio.ai.ai_agent_loop(
-            settings_provider = {
-                // 会话级模型选择：切了实例/模型则覆盖全局设置（快照含 base_url/key，多实例可切）
-                // 用内存缓存版本：agent 每轮都会调用，避免重复 Keystore I/O（保存设置时会同步缓存）
-                val base = com.jmwl.gostudio.ai.cached_ai_settings(this)
-                _session_choice?.let { c ->
-                    base.copy(
-                        provider = c.provider,
-                        model = c.model,
-                        base_url = c.base_url.ifBlank { base.base_url },
-                        api_key = c.api_key.ifBlank { base.api_key }
-                    )
-                } ?: base
-            },
-            env_provider = {
-                com.jmwl.gostudio.ai.ai_environment_context(
-                    project_dir = project,
-                    project_name = project.name,
-                    current_file_path = state.current_file_path,
-                    current_file_name = state.current_file_name,
-                    cursor_line = state.cursor_line,
-                    cursor_column = state.cursor_column,
-                    go_mod_content = runCatching { java.io.File(project, "go.mod").takeIf { it.isFile }?.readText() }.getOrNull(),
-                    project_tree_overview = runCatching { com.jmwl.gostudio.ai.collect_tree_overview(project) }.getOrNull(),
-                    // app-ui 项目（项目根含 layout.xml）：自动注入布局方言教程
-                    layout_guide = if (java.io.File(project, "layout.xml").isFile)
-                        com.jmwl.gostudio.ai.skills.load_builtin_skill_body(this, "layout-xml")
-                    else null
-                )
-            },
-            tool_registry = registry,
-            scope_launcher = { block -> lifecycleScope.launch { block() } },
-            input_processor = input_processor,
-            session_store = session_store,
-            session_id = project.name,
-            skill_manager = skill_manager,
-            mcp_manager = mcp_manager,
-            file_change_notifier = file_change_notifier,
-            steering_queue = steering_queue
-        )
-
-        // 异步初始化（恢复会话 + 发现 skill + 启动 MCP）
-        lifecycleScope.launch { ai_agent?.initialize() }
-    }
-
-    /** AI 改文件后刷新编辑器对应 tab */
-    private fun refresh_files_after_ai_edit(changed_paths: List<String>, reload_tree: Boolean = true) {
+    private fun reload_open_tabs_from_disk(changed_paths: List<String>, reload_tree: Boolean = true) {
         for (path in changed_paths) {
             val file = java.io.File(path)
             val tab = state.open_tabs.firstOrNull { java.io.File(it.file_path).absolutePath == file.absolutePath }
@@ -1117,7 +941,7 @@ class editor_activity : ComponentActivity() {
             if (disk == tab.content) return@mapNotNull null
             canonical
         }
-        if (refreshable.isNotEmpty()) refresh_files_after_ai_edit(refreshable, reload_tree = false)
+        if (refreshable.isNotEmpty()) reload_open_tabs_from_disk(refreshable, reload_tree = false)
     }
 
     /** 外部变更后定向重载：根目录与已展开目录重读磁盘，未展开目录仅失效缓存（下次展开时再读）。 */
@@ -1562,7 +1386,7 @@ class editor_activity : ComponentActivity() {
             val changed = listOf("go.mod", "go.sum")
                 .filter { File(project_dir, it).isFile }
                 .map { File(project_dir, it).absolutePath }
-            if (changed.isNotEmpty()) refresh_files_after_ai_edit(changed)
+            if (changed.isNotEmpty()) reload_open_tabs_from_disk(changed)
 
             if (success) {
                 output_panel_state.append_output("tidy 完成", editor_output_line_level.SUCCESS)
@@ -2438,6 +2262,38 @@ class editor_activity : ComponentActivity() {
         editor = create_code_editor()
         search_controller.set_editor(editor)
         clear_search()
+    }
+
+    /** 采集当前编辑器状态（项目、文件、光标行列与选中文本）供插件读取；无项目或未打开文件时返回 null。 */
+    private fun current_editor_state(): com.jmwl.gostudio.plugins.host.editor_cursor_state? {
+        val project = editor_project_holder.current ?: return null
+        val path = state.current_file_path ?: return null
+        val cursor = editor.cursor
+        val selection = if (cursor.isSelected) {
+            val text = editor.text
+            runCatching { text.subSequence(cursor.left().index, cursor.right().index).toString() }.getOrDefault("")
+        } else {
+            ""
+        }
+        return com.jmwl.gostudio.plugins.host.editor_cursor_state(
+            project = project,
+            file = path,
+            line = state.cursor_line,
+            column = state.cursor_column,
+            selection = selection
+        )
+    }
+
+    /** 取指定文件（缺省为当前文件）的诊断快照供插件查询；指定了文件但 LSP 不可用时返回 null。 */
+    private suspend fun current_editor_diagnostics(path: String?): com.jmwl.gostudio.plugins.host.editor_diagnostics_snapshot? {
+        val target = path ?: state.current_file_path ?: return null
+        val items = if (path == null) {
+            file_diagnostics
+        } else {
+            val lsp = go_lsp_project() ?: return null
+            runCatching { lsp.current_diagnostics(File(path)) }.getOrDefault(emptyList())
+        }
+        return com.jmwl.gostudio.plugins.host.editor_diagnostics_snapshot(target, items)
     }
 
     private fun capture_active_tab_state() {

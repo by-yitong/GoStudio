@@ -30,8 +30,10 @@ class plugin_ui_navigator_holder_test {
         override suspend fun open_sheet(owner: String, view_id: String, title: String?, input: Any?): Any? = "sheet"
         override suspend fun open_page(owner: String, view_id: String, input: Any?): Any? = "page"
         override suspend fun open_screen(owner: String, view_id: String, input: Any?): Any? = "screen"
+        override suspend fun open_side(owner: String, view_id: String, input: Any?): Any? = "side"
         override suspend fun open_web(url: String, title: String?) {}
         override fun open_file(file: String, symbol: String?) {}
+        override suspend fun import_project(path: String): Boolean = true
         override fun show_floating(owner: String, view_id: String, input: Any?): com.jmwl.gostudio.pluginapi.FloatingHandle =
             closed_floating_handle
     }

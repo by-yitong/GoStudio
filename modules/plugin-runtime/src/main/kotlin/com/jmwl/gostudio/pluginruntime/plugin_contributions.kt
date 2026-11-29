@@ -57,6 +57,22 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
     for (page in manifest.settings_pages) {
         publication.settings_pages += settings_page_def(manifest.id, page.id, page.title, page.view)
     }
+    manifest.assistant?.let { assistant ->
+        publication.assistant += assistant_def(
+            owner = manifest.id,
+            name = assistant.name ?: source.name,
+            open = assistant.open,
+            explain = assistant.explain,
+            fix = assistant.fix,
+            settings = assistant.settings,
+        )
+    }
+    for (tab in manifest.home_tabs) {
+        publication.home_tabs += home_tab_def(manifest.id, tab.id, tab.title, tab.icon, tab.view)
+    }
+    for (card in manifest.home_cards) {
+        publication.home_cards += home_card_def(manifest.id, card.id, card.title, card.description, card.icon, card.command)
+    }
     return publication
 }
 

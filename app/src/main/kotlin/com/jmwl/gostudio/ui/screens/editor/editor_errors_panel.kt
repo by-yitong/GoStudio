@@ -60,6 +60,7 @@ internal fun editor_errors_panel(
     diagnostics: List<gopls_diagnostic>,
     on_diagnostic_click: (gopls_diagnostic) -> Unit,
     on_ai_fix_all: () -> Unit,
+    show_ai_fix: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors
@@ -108,28 +109,30 @@ internal fun editor_errors_panel(
             Spacer(modifier = Modifier.width(8.dp))
             // AI 一键修复：无诊断时禁用（hint 色）
             val ai_enabled = diagnostics.isNotEmpty()
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.editor_bg)
-                    .clickable(enabled = ai_enabled) { on_ai_fix_all() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoFixHigh,
-                    contentDescription = null,
-                    tint = if (ai_enabled) colors.title_highlight else colors.editor_hint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "AI 修复",
-                    color = if (ai_enabled) colors.editor_text else colors.editor_hint,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
+            if (show_ai_fix) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.editor_bg)
+                        .clickable(enabled = ai_enabled) { on_ai_fix_all() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = null,
+                        tint = if (ai_enabled) colors.title_highlight else colors.editor_hint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "AI 修复",
+                        color = if (ai_enabled) colors.editor_text else colors.editor_hint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
 

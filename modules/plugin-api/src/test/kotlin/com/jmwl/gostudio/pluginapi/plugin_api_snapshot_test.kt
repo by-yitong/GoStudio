@@ -23,6 +23,10 @@ class plugin_api_snapshot_test {
     fun `公开接口签名与快照逐行一致`() {
         val actual = plugin_api_snapshot_lines()
         val dump = File("api/plugin-api.dump")
+        if (System.getenv("PLUGIN_API_DUMP_UPDATE") == "1") {
+            dump.writeText(actual.joinToString("\n", postfix = "\n"))
+            return
+        }
         assertThat(dump.exists()).isTrue()
         val expected = dump.readLines().filter { it.isNotBlank() }
         assertThat(actual).containsExactlyElementsIn(expected).inOrder()

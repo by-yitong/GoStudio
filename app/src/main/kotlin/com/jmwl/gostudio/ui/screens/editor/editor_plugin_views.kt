@@ -46,6 +46,9 @@ internal fun editor_plugin_view_content(
             project = editor_project_holder.current,
             input = null,
             activity = null,
+            container = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry.views.value
+                .firstOrNull { it.owner == owner && it.id == view_id }?.container
+                ?: com.jmwl.gostudio.pluginapi.UiContainers.EDITOR_PANEL,
             on_title = {},
             on_close = { on_unavailable() }
         )

@@ -42,3 +42,9 @@
 -keep class androidx.activity.** { *; }
 -keep class androidx.lifecycle.** { *; }
 -keep class androidx.drawerlayout.** { *; }
+
+# 插件可能随包自带 okhttp3 / okio / gson(写 implementation),父优先类加载下
+# 必须与宿主同名类完全一致,否则两个类加载器的同名类混用会崩
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class com.google.gson.** { *; }

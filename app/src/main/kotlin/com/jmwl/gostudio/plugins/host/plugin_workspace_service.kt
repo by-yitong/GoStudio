@@ -43,6 +43,10 @@ class plugin_workspace_service(private val plugin_id: String) : Workspace {
 
     override val currentProject: ProjectHandle? get() = editor_project_holder.current
 
+    /** 宿主默认项目根目录,读取失败时为 null。 */
+    override val projectsRoot: File?
+        get() = runCatching { com.jmwl.gostudio.project.project_manager.default_projects_dir() }.getOrNull()
+
     override fun readFile(project: ProjectHandle, relativePath: String): String? {
         val file = resolve_within_root(project.root, relativePath) ?: return null
         return runCatching { file.takeIf { it.isFile }?.readText() }.getOrNull()

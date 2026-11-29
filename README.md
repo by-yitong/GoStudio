@@ -23,7 +23,7 @@ QQ 群：1095682100，欢迎加入交流反馈。
 - 输出面板显示构建和工具链日志
 - 项目配置支持 Go 版本、构建目标、构建参数和并行任务数
 - 新建项目自动生成默认 go.mod 模板
-- 插件系统：支持数据包插件（AI 技能等声明式内容）与 Kotlin 插件（菜单命令、界面、项目模板、语言与工具链、设置项等，能力见 `docs/plugins/`）
+- 插件系统：支持声明式插件（目前仅 AI 技能 `skills/`）与 Kotlin 插件（菜单命令、界面、项目模板、语言与工具链、设置项等，能力见 `docs/plugins/`）
 
 ### 项目结构
 
@@ -47,7 +47,7 @@ GoStudio/
 
 GoStudio 的插件分两类：
 
-- **数据包插件**：不执行代码，只提供声明式内容（AI 技能、工具、项目模板等），一个插件是一个含 `manifest.json` 的目录：
+- **声明式插件**：不执行代码，只提供声明式内容（目前仅 AI 技能；小工具等一律用 Kotlin 插件的 `tools` 扩展点写代码实现），一个插件是一个含 `manifest.json` 的目录：
 
   ```text
   com.example.go-skills/
@@ -71,7 +71,7 @@ GoStudio 的插件分两类：
 
   - `id` 必须与目录名一致（点分命名，如 `com.example.xxx`）
   - `version` 为语义化版本（x.y.z）
-  - 支持的能力目录：`skills/`（AI 技能）；`templates/`、`themes/` 预留
+  - 支持的能力目录：`skills/`（AI 技能）；`templates/`、`themes/` 预留（旧版 `tools/` 声明式小工具已移除，工具请改用 Kotlin 插件的 `tools` 扩展点）
 
 - **Kotlin 插件**：在 App 内运行 Kotlin/Java 代码，拥有 App 的全部权限，可以注册菜单命令、界面、项目模板、语言与工具链、设置项等（能力由 `modules/plugin-api` 的公开接口定义）。安装前请确认插件来源可信。
 
@@ -81,7 +81,7 @@ GoStudio 的插件分两类：
 
 市场安装的插件装完即启用；本地 ZIP 导入的默认停用，在详情页确认后手动启用；内置插件（随 App 发布）默认启用、可停用但不可卸载。
 
-Kotlin 插件开发：[`docs/plugins/README.md`](docs/plugins/README.md) 是文档总入口（快速开始、清单字段参考、各扩展区域写法、服务参考、线程与出错规则、兼容性、发布流程、真机验收清单）；工程起点是模板 [`examples/plugins-kotlin/template/`](examples/plugins-kotlin/template/)，覆盖全部插槽的官方示例是 [`examples/plugins-kotlin/demo-everything/`](examples/plugins-kotlin/demo-everything/)；数据包插件示例见 `examples/plugins/`。
+Kotlin 插件开发：[`docs/plugins/README.md`](docs/plugins/README.md) 是文档总入口（快速开始、清单字段参考、各扩展区域写法、服务参考、线程与出错规则、兼容性、发布流程、真机验收清单）；工程起点是模板 [`examples/plugins-kotlin/template/`](examples/plugins-kotlin/template/)，覆盖全部插槽的官方示例是 [`examples/plugins-kotlin/demo-everything/`](examples/plugins-kotlin/demo-everything/)；声明式插件示例见 `examples/plugins/`。
 
 ```bash
 cd examples/plugins/com.example.go-skills

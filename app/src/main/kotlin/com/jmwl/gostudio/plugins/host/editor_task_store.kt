@@ -212,6 +212,7 @@ object editor_task_store {
         _active.value = tasks.values.map { handle -> snapshot_of(handle) }
     }
 
+    /** 把任务句柄转成对外的运行中任务快照。 */
     private fun snapshot_of(handle: plugin_task_handle) = editor_task(
         id = handle.internal_id,
         plugin_id = handle.plugin_id,

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Activity 返回：上层页整页向右滑出，无淡入淡出 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate
+        android:fromXDelta="0"
+        android:toXDelta="100%p"
+        android:duration="360"
+        android:interpolator="@android:interpolator/accelerate_decelerate" />
+</set>

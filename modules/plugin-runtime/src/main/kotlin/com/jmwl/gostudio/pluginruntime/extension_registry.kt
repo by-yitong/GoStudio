@@ -61,6 +61,18 @@ data class form_field_def(val id: String, val title: String, val type: String, v
 data class form_field_option(val value: String, val label: String)
 
 data class settings_page_def(val owner: String, val id: String, val title: String, val view: String)
+/** AI 助手扩展点定义:open 打开助手面板,explain/fix/settings 是可选命令,均引用本插件已注册的命令 id。 */
+data class assistant_def(val owner: String, val name: String, val open: String, val explain: String?,
+                          val fix: String?, val settings: String?)
+/** 首页标签扩展点定义;[key] 是 "owner/id" 形式的唯一标识。 */
+data class home_tab_def(val owner: String, val id: String, val title: String, val icon: String, val view: String) {
+    val key: String get() = "$owner/$id"
+}
+/** 首页卡片扩展点定义:点击卡片触发 command 命令;[key] 是 "owner/id" 形式的唯一标识。 */
+data class home_card_def(val owner: String, val id: String, val title: String, val description: String,
+                          val icon: String, val command: String) {
+    val key: String get() = "$owner/$id"
+}
 
 internal data class registered_menu(
     val location: String,
@@ -82,6 +94,9 @@ internal class registry_publication(val owner: String, val owner_name: String) {
     val toolchains = mutableListOf<toolchain_def>()
     val configurations = mutableListOf<configuration_def>()
     val settings_pages = mutableListOf<settings_page_def>()
+    val assistant = mutableListOf<assistant_def>()
+    val home_tabs = mutableListOf<home_tab_def>()
+    val home_cards = mutableListOf<home_card_def>()
 }
 
 class builtin_contribution_builder internal constructor(private val owner: String) {
@@ -184,6 +199,12 @@ class extension_registry {
     val configurations: StateFlow<List<configuration_def>> get() = _configurations
     private val _settings_pages = MutableStateFlow<List<settings_page_def>>(emptyList())
     val settings_pages: StateFlow<List<settings_page_def>> get() = _settings_pages
+    private val _assistants = MutableStateFlow<List<assistant_def>>(emptyList())
+    val assistants: StateFlow<List<assistant_def>> get() = _assistants
+    private val _home_tabs = MutableStateFlow<List<home_tab_def>>(emptyList())
+    val home_tabs: StateFlow<List<home_tab_def>> get() = _home_tabs
+    private val _home_cards = MutableStateFlow<List<home_card_def>>(emptyList())
+    val home_cards: StateFlow<List<home_card_def>> get() = _home_cards
 
     fun menu(location: String, context: menu_context): List<command_def> {
         val candidates = synchronized(lock) {
@@ -244,6 +265,9 @@ class extension_registry {
         bucket.toolchains += publication.toolchains
         bucket.configurations += publication.configurations
         bucket.settings_pages += publication.settings_pages
+        bucket.assistant = publication.assistant.firstOrNull()
+        bucket.home_tabs += publication.home_tabs
+        bucket.home_cards += publication.home_cards
         synchronized(lock) {
             buckets[publication.owner] = bucket
             refresh()
@@ -277,6 +301,9 @@ class extension_registry {
         _toolchains.value = ordered.flatMap { it.toolchains }.distinctBy { it.id }
         _configurations.value = ordered.flatMap { it.configurations }
         _settings_pages.value = ordered.flatMap { it.settings_pages }
+        _assistants.value = ordered.mapNotNull { it.assistant }
+        _home_tabs.value = ordered.flatMap { it.home_tabs }
+        _home_cards.value = ordered.flatMap { it.home_cards }
     }
 
     private fun menu_matches(menu: registered_menu, context: menu_context): Boolean {
@@ -305,6 +332,9 @@ private class owner_bucket(val owner: String, val name: String, val is_builtin: 
     val toolchains = mutableListOf<toolchain_def>()
     val configurations = mutableListOf<configuration_def>()
     val settings_pages = mutableListOf<settings_page_def>()
+    var assistant: assistant_def? = null
+    val home_tabs = mutableListOf<home_tab_def>()
+    val home_cards = mutableListOf<home_card_def>()
     val command_handlers = mutableMapOf<String, suspend (CommandArgs) -> Unit>()
     val view_contents = mutableMapOf<String, @Composable (UiScope) -> Unit>()
     val tool_handlers = mutableMapOf<String, suspend (String, Map<String, String>) -> String>()

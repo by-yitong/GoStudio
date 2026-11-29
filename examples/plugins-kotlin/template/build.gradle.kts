@@ -234,7 +234,7 @@ fun validateManifest(json: JSONObject): List<String> {
         }
     }
     val viewIds = mutableSetOf<String>()
-    val viewContainers = setOf("sheet", "page", "screen", "editor.panel", "editor.output")
+    val viewContainers = setOf("sheet", "page", "screen", "editor.panel", "editor.output", "editor.side")
     json.optJSONArray("views")?.let { array ->
         for (i in 0 until array.length()) {
             val view = array.optJSONObject(i) ?: continue
@@ -244,7 +244,7 @@ fun validateManifest(json: JSONObject): List<String> {
             when {
                 container.isEmpty() && view.has("container") -> errors.add("views[$i] 的 container 不能是空字符串:省略即按 sheet 处理")
                 container.isNotEmpty() && container !in viewContainers ->
-                    errors.add("views[$i] 的 container「$container」不在允许范围(sheet / page / screen / editor.panel / editor.output)")
+                    errors.add("views[$i] 的 container「$container」不在允许范围(sheet / page / screen / editor.panel / editor.output / editor.side)")
             }
         }
     }

@@ -23,6 +23,27 @@ data class plugin_manifest_v2(
     val toolchains: List<manifest_toolchain>,
     val configurations: List<manifest_configuration>,
     val settings_pages: List<manifest_settings_page>,
+    val assistant: manifest_assistant? = null,
+    val home_tabs: List<manifest_home_tab> = emptyList(),
+    val home_cards: List<manifest_home_card> = emptyList(),
+)
+
+data class manifest_assistant(
+    val name: String?,
+    val open: String,
+    val explain: String?,
+    val fix: String?,
+    val settings: String?,
+)
+
+data class manifest_home_tab(val id: String, val title: String, val icon: String, val view: String)
+
+data class manifest_home_card(
+    val id: String,
+    val title: String,
+    val description: String,
+    val icon: String,
+    val command: String,
 )
 
 data class manifest_command(val id: String, val title: String, val icon: String)

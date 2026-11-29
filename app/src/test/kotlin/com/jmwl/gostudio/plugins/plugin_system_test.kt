@@ -11,7 +11,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 插件系统核心逻辑回归：manifest/tool.json 解析校验、工具去重、
+ * 插件系统核心逻辑回归：manifest 解析校验、
  * 启用状态迁移（旧数组格式 → 新对象格式）、ZIP 安装的路径穿越防护。
  */
 class plugin_system_test {
@@ -40,37 +40,6 @@ class plugin_system_test {
         assertThat(plugin_manifest.from_json("""{"id": "a.b", "name": "", "version": "1.0.0"}""")).isNull()
         assertThat(plugin_manifest.from_json("""{"id": "a.b", "name": "X", "version": "1.0"}""")).isNull()
         assertThat(plugin_manifest.from_json("not json")).isNull()
-    }
-
-    // ---------- tool.json ----------
-
-    @Test
-    fun `tool def parses and validates`() {
-        val dir = tmp.newFolder("json-to-go")
-        java.io.File(dir, "tool.json").writeText(
-            """{"id": "json-to-go", "name": "json2code", "kind": "json-to-go", """ +
-                """"icon": "DataObject", "description": "desc"}"""
-        )
-        val tool = plugin_tool_def.from_file(java.io.File(dir, "tool.json"), "com.a.b")
-        assertThat(tool).isNotNull()
-        assertThat(tool!!.kind).isEqualTo("json-to-go")
-        assertThat(tool.key).isEqualTo("com.a.b/json-to-go")
-
-        // 缺 kind 拒绝
-        java.io.File(dir, "tool.json").writeText("""{"id": "x", "name": "X"}""")
-        assertThat(plugin_tool_def.from_file(java.io.File(dir, "tool.json"), "com.a.b")).isNull()
-        // 非法 id（大写）拒绝
-        java.io.File(dir, "tool.json").writeText("""{"id": "Bad_ID", "name": "X", "kind": "k"}""")
-        assertThat(plugin_tool_def.from_file(java.io.File(dir, "tool.json"), "com.a.b")).isNull()
-    }
-
-    @Test
-    fun `duplicate tool keys keep first occurrence`() {
-        val first = plugin_tool_def("com.a.b", "t", "一", "json-to-go")
-        val second = plugin_tool_def("com.a.b", "t", "二", "json-to-go")
-        val third = plugin_tool_def("com.a.c", "t", "三", "json-to-go")
-        val result = dedup_tools(listOf(first, second, third))
-        assertThat(result).containsExactly(first, third).inOrder()
     }
 
     // ---------- 启用状态 ----------

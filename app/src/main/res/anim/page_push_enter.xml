@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Activity 推入：新页整页从右侧滑入，无淡入淡出（对齐应用内 page_motion 节奏） -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate
+        android:fromXDelta="100%p"
+        android:toXDelta="0"
+        android:duration="360"
+        android:interpolator="@android:interpolator/accelerate_decelerate" />
+</set>

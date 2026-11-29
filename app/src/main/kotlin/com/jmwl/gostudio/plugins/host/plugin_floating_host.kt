@@ -166,7 +166,7 @@ object plugin_floating_host {
         }
         val themed_context = android.view.ContextThemeWrapper(
             gostudio_application.instance,
-            R.style.Theme_GoStudio_MaterialSharedAxis
+            R.style.Theme_GoStudio_MaterialPage
         )
         val lifecycle_owner = floating_window_lifecycle_owner()
         val compose = ComposeView(themed_context)
@@ -200,6 +200,7 @@ private fun floating_content(request: plugin_view_request, handle: floating_wind
             project = editor_project_holder.current,
             input = request.input,
             activity = null,
+            container = com.jmwl.gostudio.pluginapi.UiContainers.FLOATING,
             on_title = { title = it },
             on_close = { handle.close() }
         )

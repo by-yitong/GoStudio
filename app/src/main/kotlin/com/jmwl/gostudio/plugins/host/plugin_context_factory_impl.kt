@@ -6,15 +6,18 @@ import androidx.compose.runtime.Composable
 import com.jmwl.gostudio.pluginapi.Clipboard
 import com.jmwl.gostudio.pluginapi.CommandArgs
 import com.jmwl.gostudio.pluginapi.Commands
+import com.jmwl.gostudio.pluginapi.Editor
 import com.jmwl.gostudio.pluginapi.Events
 import com.jmwl.gostudio.pluginapi.HostInfo
 import com.jmwl.gostudio.pluginapi.Output
+import com.jmwl.gostudio.pluginapi.Peers
 import com.jmwl.gostudio.pluginapi.PluginApi
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.PluginEvent
 import com.jmwl.gostudio.pluginapi.PluginLogger
 import com.jmwl.gostudio.pluginapi.PluginSelf
 import com.jmwl.gostudio.pluginapi.Processes
+import com.jmwl.gostudio.pluginapi.Secrets
 import com.jmwl.gostudio.pluginapi.Settings
 import com.jmwl.gostudio.pluginapi.Storage
 import com.jmwl.gostudio.pluginapi.Tasks
@@ -97,6 +100,13 @@ internal class plugin_context_impl(
     override val output: Output = plugin_output_service(plugin.id, plugin_name)
     override val logger: PluginLogger = plugin_logger_impl(plugin.id)
     override val clipboard: Clipboard = plugin_clipboard_service(context)
+    override val editor: Editor = plugin_editor_service()
+    override val secrets: Secrets by lazy {
+        plugin_secrets_service(
+            plugin_secrets_store.prefs_factory(context, plugin_secrets_service.prefs_name_of(plugin.id))
+        )
+    }
+    override val peers: Peers = plugin_peers_service(plugin.id)
 }
 
 internal class plugin_code_commands(private val owner: String) : Commands {
