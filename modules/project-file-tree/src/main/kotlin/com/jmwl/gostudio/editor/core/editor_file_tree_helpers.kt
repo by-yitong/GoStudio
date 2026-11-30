@@ -36,7 +36,13 @@ fun build_lazy_visible_file_nodes(
     if (!root.exists() || !root.isDirectory) return emptyList()
     val nodes = mutableListOf<editor_file_node>()
 
-    fun append_dir(dir: File, depth: Int, guides: List<Boolean>, source_node: editor_file_node? = null) {
+    fun append_dir(
+        dir: File,
+        depth: Int,
+        guides: List<Boolean>,
+        source_node: editor_file_node? = null,
+        always_open: Boolean = false
+    ) {
         val path = dir.absolutePath
         val loaded = path in children_cache
         val children = children_cache[path].orEmpty()
@@ -52,7 +58,7 @@ fun build_lazy_visible_file_nodes(
             )
         )
 
-        if (path !in expanded_paths) return
+        if (!always_open && path !in expanded_paths) return
 
         children.forEachIndexed { index, child ->
             val child_guides = guides + (index < children.lastIndex)
@@ -64,8 +70,8 @@ fun build_lazy_visible_file_nodes(
         }
     }
 
-    append_dir(root, 0, emptyList())
-    return nodes
+    append_dir(root, 0, emptyList(), always_open = true)
+    return nodes.drop(1).map { it.copy(depth = it.depth - 1, tree_guides = it.tree_guides.drop(1)) }
 }
 
 private fun File.visible_child_count(): Int {

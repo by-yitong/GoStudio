@@ -108,7 +108,7 @@ object toolchain_manager {
         val manual_go_bin = File(rootfs, "usr/local/go/bin/go")
         if (manual_go_bin.isFile) {
             return go_toolchain_info(
-                version = "",
+                version = installed_go_version_of(rootfs, PROOT_GO_ROOT),
                 go_proot_dir = PROOT_GO_ROOT,
                 go_bin_proot_dir = PROOT_GO_BIN,
                 gopls_proot_path = resolve_gopls_proot_path(rootfs)
@@ -120,7 +120,7 @@ object toolchain_manager {
         val apt_go_bin = File(apt_go_root_dir, "bin/go")
         if (apt_go_bin.isFile) {
             return go_toolchain_info(
-                version = "",
+                version = installed_go_version_of(rootfs, PROOT_APT_GO_ROOT),
                 go_proot_dir = "$PROOT_APT_GO_ROOT",
                 go_bin_proot_dir = "$PROOT_APT_GO_ROOT/bin",
                 gopls_proot_path = resolve_gopls_proot_path(rootfs)
@@ -136,7 +136,7 @@ object toolchain_manager {
             if (versioned != null) {
                 val proot_root = "/usr/lib/${versioned.name}"
                 return go_toolchain_info(
-                    version = "",
+                    version = installed_go_version_of(rootfs, proot_root),
                     go_proot_dir = proot_root,
                     go_bin_proot_dir = "$proot_root/bin",
                     gopls_proot_path = resolve_gopls_proot_path(rootfs)
@@ -269,4 +269,20 @@ object toolchain_manager {
         val cleaned = (content.substring(0, start).trimEnd() + "\n" + content.substring(after_end).trimStart()).trimEnd()
         return remove_block(cleaned, start_marker, end_marker)
     }
+}
+
+internal fun go_version_of_release_file(text: String): String =
+    text.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("go") && it.length > 2 && it[2].isDigit() }
+        ?.removePrefix("go")
+        ?.takeWhile { it.isDigit() || it == '.' || it.isLetter() }
+        .orEmpty()
+
+internal fun installed_go_version_of(rootfs: File, proot_root: String): String {
+    val release_file = File(rootfs, proot_root.trimStart('/')).resolve("VERSION")
+    val text = runCatching { if (release_file.isFile) release_file.readText() else null }.getOrNull()
+    go_version_of_release_file(text.orEmpty()).takeIf { it.isNotEmpty() }?.let { return it }
+    val directory_version = proot_root.substringAfterLast('/').removePrefix("go-")
+    return directory_version.takeIf { it.firstOrNull()?.isDigit() == true }.orEmpty()
 }

@@ -647,6 +647,7 @@ class main_activity : ComponentActivity() {
         toolchain_tasks = toolchain_tasks.drop(1)
         // 工具链已变化，让 installed_go() 探测缓存失效（编辑器重组热路径依赖它）
         toolchain_manager.invalidate_go_probe()
+        lifecycleScope.launch { reload_recent_projects() }
         app_toast.show(this, "${trigger.title} 完成", app_toast.LENGTH_SHORT)
     }
 
@@ -654,12 +655,18 @@ class main_activity : ComponentActivity() {
         return recent_project(
             name = name,
             path = path,
-            go_version = go_version,
+            go_version = card_go_version(go_version, toolchain_manager.installed_go()?.version),
             last_opened = last_opened,
             template = template,
             icon_path = app_icon_path
         )
     }
+}
+
+internal fun card_go_version(project_version: String, installed_version: String?): String = when {
+    project_version.isBlank() -> ""
+    installed_version == null -> "未安装"
+    else -> installed_version.ifBlank { project_version }
 }
 
 internal fun creation_notice_deferred(state: Lifecycle.State): Boolean =
