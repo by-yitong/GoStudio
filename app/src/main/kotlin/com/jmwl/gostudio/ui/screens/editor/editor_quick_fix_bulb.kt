@@ -27,7 +27,11 @@ class editor_quick_fix_bulb(editor: CodeEditor, on_click: () -> Unit) : EditorPo
     private val size = (editor.dpUnit * 30).toInt()
 
     init {
-        val tint = editor.colorScheme.getColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_ACTION)
+        val scheme = editor.colorScheme
+        val tint = scheme.getColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_ACTION)
+            .takeIf { it != 0 } ?: scheme.getColor(EditorColorScheme.PROBLEM_WARNING)
+        val chip_color = scheme.getColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_BACKGROUND)
+            .takeIf { it != 0 } ?: scheme.getColor(EditorColorScheme.WHOLE_BACKGROUND)
         val padding = (editor.dpUnit * 6).toInt()
         val view = ImageView(editor.context).apply {
             setImageResource(R.drawable.ic_editor_quick_fix)
@@ -35,7 +39,7 @@ class editor_quick_fix_bulb(editor: CodeEditor, on_click: () -> Unit) : EditorPo
             setColorFilter(tint)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(editor.colorScheme.getColor(EditorColorScheme.DIAGNOSTIC_TOOLTIP_BACKGROUND))
+                setColor(chip_color)
                 setStroke(editor.dpUnit.toInt().coerceAtLeast(1), tint)
             }
             setPadding(padding, padding, padding, padding)

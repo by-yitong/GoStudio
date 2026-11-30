@@ -8,6 +8,7 @@ import io.github.rosemoe.sora.lsp.editor.text.AsyncMarkdownCodeHighlighter
 import io.github.rosemoe.sora.lsp.editor.text.EditorMarkdownCodeHighlighter
 import io.github.rosemoe.sora.lsp.editor.text.MarkdownCodeHighlighterRegistry
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun markdown_code_highlighter_provider(
@@ -24,5 +25,11 @@ private class bounded_code_highlighter(
 ) : AsyncMarkdownCodeHighlighter() {
 
     override suspend fun highlightAsync(code: String, language: String?, codeTypeface: Typeface): Spanned =
-        withTimeoutOrNull(2_000) { delegate.highlightAsync(code, language, codeTypeface) } ?: SpannedString(code)
+        try {
+            withTimeoutOrNull(2_000) { delegate.highlightAsync(code, language, codeTypeface) } ?: SpannedString(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            SpannedString(code)
+        }
 }
