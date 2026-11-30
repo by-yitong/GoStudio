@@ -42,7 +42,9 @@
   ],
   "views": [
     { "id": "designer", "title": "", "icon": "Edit", "container": "screen" },
-    { "id": "runtime", "title": "", "icon": "PlayArrow", "container": "screen" }
+    { "id": "runtime", "title": "", "icon": "PlayArrow", "container": "screen" },
+    { "id": "attribute", "title": "属性", "icon": "Tune", "container": "sheet" },
+    { "id": "example", "title": "", "icon": "School", "container": "screen" }
   ],
   "projectTemplates": [
     {

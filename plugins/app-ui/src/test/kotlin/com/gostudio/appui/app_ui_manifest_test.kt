@@ -50,6 +50,16 @@ class app_ui_manifest_test {
     }
 
     @Test
+    fun `the attribute editor is a sheet and the component example is an immersive screen`() {
+        val views = manifest().views.associateBy { it.id }
+
+        assertThat(views.keys).containsAtLeast("attribute", "example")
+        assertThat(views["attribute"]!!.container).isEqualTo("sheet")
+        assertThat(views["example"]!!.container).isEqualTo("screen")
+        assertThat(views["example"]!!.title).isEmpty()
+    }
+
+    @Test
     fun `runtime and designer views have empty titles so the host hides its top bar`() {
         val views = manifest().views.associateBy { it.id }
         assertThat(views["runtime"]!!.title).isEmpty()

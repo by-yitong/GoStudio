@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -132,7 +130,6 @@ internal fun designer_screen(
             .fillMaxSize()
             .background(colors.editor_bg)
     ) {
-        val ime_bottom = WindowInsets.ime.getBottom(density)
         val drawer_width = minOf(maxWidth - DESIGNER_PALETTE_WIDTH, DRAWER_MAX_WIDTH)
         val tree_drawer_width = minOf(maxWidth - TREE_DRAWER_PEEK, TREE_DRAWER_MAX_WIDTH)
 
@@ -190,6 +187,61 @@ internal fun designer_screen(
             if (auto_open_panel) doc.panel_open = true
         }
 
+        fun set_attr(uid: Int, attr: String, value: String) {
+            val node = find_by_uid(doc.tree, uid) ?: return
+            if (value.isBlank()) node.attrs.remove(attr) else node.attrs[attr] = value
+            commit(select_uid = uid, merge_key = "attr:$uid:$attr")
+        }
+
+        fun id_taken(id: String): Boolean =
+            tree?.let { root -> count_id(root, id) > 1 } ?: false
+
+        fun edit_attribute(node: d_node, attr: String) {
+            scope.launch {
+                val result = services.ui.openSheet(
+                    ATTRIBUTE_SHEET_VIEW,
+                    title = ATTR_CN[attr] ?: attr,
+                    input = attribute_edit_request(
+                        tag = node.tag,
+                        attr = attr,
+                        value = node.attrs[attr].orEmpty(),
+                        default_text = effective_default(node.tag, attr),
+                        id_taken = if (attr == "id") ::id_taken else null
+                    )
+                )
+                val edited = (result as? attribute_edit_result)?.value ?: return@launch
+                set_attr(node.uid, attr, edited)
+            }
+        }
+
+        fun open_example(node: d_node) {
+            scope.launch {
+                val result = services.ui.openScreen(EXAMPLE_VIEW, input = example_request(node.tag))
+                val xml = (result as? example_result)?.xml ?: return@launch
+                val sample = parse_xml(xml, uids)
+                if (sample == null) {
+                    services.ui.toast("示例解析不出来")
+                    return@launch
+                }
+                val parent = example_target_for(node, doc.tree)
+                val pieces = example_pieces_for(sample, parent?.tag).map { it.deep_copy(uids) }
+                if (parent == null) {
+                    doc.tree = pieces.singleOrNull() ?: sample.deep_copy(uids)
+                } else {
+                    pieces.forEach { piece ->
+                        release_empty_container_size(parent)
+                        parent.children.add(piece)
+                        piece.parent = parent
+                        reassign_ids(piece, doc.tree ?: parent)
+                    }
+                }
+                commit(select_uid = pieces.lastOrNull()?.uid ?: doc.tree?.uid, merge_key = "example:${node.uid}")
+                if (parent != null) {
+                    services.ui.toast("示例已加进「${tag_cn(parent.tag)}」")
+                }
+            }
+        }
+
         fun delete_component(uid: Int) {
             val node = find_by_uid(doc.tree, uid) ?: return
             val parent = node.parent
@@ -230,12 +282,6 @@ internal fun designer_screen(
             copy.parent = container
             reassign_ids(copy, current)
             commit(select_uid = copy.uid)
-        }
-
-        fun set_attr(uid: Int, attr: String, value: String) {
-            val node = find_by_uid(doc.tree, uid) ?: return
-            if (value.isBlank()) node.attrs.remove(attr) else node.attrs[attr] = value
-            commit(select_uid = uid, merge_key = "attr:$uid:$attr")
         }
 
         fun undo() {
@@ -662,17 +708,16 @@ internal fun designer_screen(
                     designer_property_panel(
                         node = current,
                         is_root = current === doc.tree,
-                        project_dir = project_dir,
                         id_taken = { id -> tree?.let { root -> count_id(root, id) > 1 } ?: false },
                         on_attr_change = { attr, value -> set_attr(current.uid, attr, value) },
                         on_open_event = { component_id, event_type ->
                             open_event(current, component_id, event_type)
                         },
+                        on_edit_attribute = { attr -> edit_attribute(current, attr) },
+                        on_open_example = { open_example(current) },
                         on_dismiss = ::dismiss_panel,
                         on_swipe_closed = ::dismiss_panel,
-                        modifier = Modifier.fillMaxSize(),
-
-                        viewport_key = ime_bottom
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }

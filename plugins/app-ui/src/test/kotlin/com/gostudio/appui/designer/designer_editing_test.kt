@@ -1362,15 +1362,16 @@ class designer_editing_test {
     @Test
     fun `attributes are grouped with content first and unknown ones last`() {
         val groups = property_groups_for(
-            listOf("id", "layout_width", "text", "someCustomThing", "textSize", "visibility")
+            listOf("id", "layout_width", "text", "someCustomThing", "textSize", "visibility", "layout_marginTop")
         )
 
-        assertThat(groups.map { it.title }).containsExactly("内容", "外观", "尺寸与位置", "行为", "其他属性").inOrder()
+        assertThat(groups.map { it.title }).containsExactly("内容", "外观", "尺寸", "边距", "行为", "其他属性").inOrder()
         assertThat(groups[0].attrs).containsExactly("text")
         assertThat(groups[1].attrs).containsExactly("textSize")
         assertThat(groups[2].attrs).containsExactly("layout_width")
-        assertThat(groups[3].attrs).containsExactly("visibility")
-        assertThat(groups[4].attrs).containsExactly("someCustomThing")
+        assertThat(groups[3].attrs).containsExactly("layout_marginTop")
+        assertThat(groups[4].attrs).containsExactly("visibility")
+        assertThat(groups[5].attrs).containsExactly("someCustomThing")
     }
 
     @Test

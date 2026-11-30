@@ -112,7 +112,7 @@ internal class carried_item(
     val grab_y: Float
 )
 
-private val SINGLE_CHILD_CONTAINERS = setOf("ScrollView", "HorizontalScrollView", "NestedScrollView", "TextInputLayout")
+internal val SINGLE_CHILD_CONTAINERS = setOf("ScrollView", "HorizontalScrollView", "NestedScrollView", "TextInputLayout")
 
 private val FLOWING_CONTAINERS = setOf("LinearLayout", "RadioGroup", "TableLayout", "TableRow")
 

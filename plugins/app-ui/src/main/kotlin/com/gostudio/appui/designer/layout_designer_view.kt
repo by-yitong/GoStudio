@@ -30,6 +30,9 @@ data class designer_result(
 
 data class designer_input(val layout_file: String)
 
+internal const val ATTRIBUTE_SHEET_VIEW = "attribute"
+internal const val EXAMPLE_VIEW = "example"
+
 const val DEFAULT_LAYOUT = """<LinearLayout orientation="vertical" gravity="center" padding="24dp">
 
     <TextView id="tv" text="你好" textSize="24sp"/>

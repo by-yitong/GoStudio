@@ -1,12 +1,9 @@
 package com.gostudio.appui.designer
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,19 +15,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,21 +46,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
 import com.gostudio.appui.designer_colors
+import kotlinx.coroutines.launch
 
 internal val DESIGN_COLOR_PRESETS = listOf(
     "#1A1A1A", "#4A4A4A", "#8A8A8A", "#C4C4C4", "#F5F6F8", "#FFFFFF",
@@ -79,38 +76,43 @@ internal fun stepped_number(current: String, spec: property_spec, delta: Float):
     return format_number((number + delta).coerceIn(low, spec.max))
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+internal fun property_value_text(tag: String, attr: String, raw: String?): String =
+    if (raw.isNullOrBlank()) effective_default(tag, attr) else property_display(attr, raw)
+
+internal fun panel_tabs_for(groups: List<property_group>, is_root: Boolean): List<String> =
+    groups.map { it.title } + if (is_root) emptyList() else listOf(EVENTS_TAB)
+
+internal const val EVENTS_TAB = "事件"
+
 @Composable
 internal fun designer_property_panel(
     node: d_node,
     is_root: Boolean,
-    project_dir: File,
     id_taken: (String) -> Boolean,
     on_attr_change: (attr: String, value: String) -> Unit,
     on_open_event: (component_id: String, event_type: String) -> Unit,
+    on_edit_attribute: (attr: String) -> Unit,
+    on_open_example: () -> Unit,
     on_dismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    viewport_key: Any? = null,
+    initial_tab: String? = null,
     on_swipe_closed: (() -> Unit)? = null
 ) {
     val colors = designer_colors()
-    val focused = remember { focused_field_tracker() }
 
     var slide by remember { mutableFloatStateOf(0f) }
     val slide_scope = rememberCoroutineScope()
     val close_threshold = with(LocalDensity.current) { 64.dp.toPx() }
 
-    LaunchedEffect(viewport_key, focused.requester) {
-        val requester = focused.requester ?: return@LaunchedEffect
-        delay(160)
-        runCatching { requester.bringIntoView() }
-    }
     val defined_attrs = attrs_for(node.tag, node.parent?.tag)
-    val all_attrs = defined_attrs + node.attrs.keys.filter { it !in defined_attrs }
+    val all_attrs = defined_attrs + node.attrs.keys.filter { it !in defined_attrs && it != "id" }
     val groups = property_groups_for(all_attrs)
+    val tabs = panel_tabs_for(groups, is_root)
+    var picked by remember(node.uid) { mutableStateOf(initial_tab) }
+    val tab = picked?.takeIf { it in tabs } ?: tabs.first()
     val list_state = rememberLazyListState()
 
-    LaunchedEffect(node.uid) { list_state.scrollToItem(0) }
+    LaunchedEffect(node.uid, tab) { list_state.scrollToItem(0) }
 
     Surface(
         modifier = modifier
@@ -133,7 +135,6 @@ internal fun designer_property_panel(
             },
         shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
         color = colors.dialog_bg,
-
         shadowElevation = 12.dp
     ) {
         Column(
@@ -144,7 +145,7 @@ internal fun designer_property_panel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp),
+                    .padding(start = 14.dp, end = 4.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -164,60 +165,165 @@ internal fun designer_property_panel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                val close_interaction = remember { MutableInteractionSource() }
-                val close_pressed by close_interaction.collectIsPressedAsState()
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (close_pressed) colors.dialog_icon.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable(interactionSource = close_interaction, indication = null, onClick = on_dismiss),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = designer_icon("Close"),
-                        contentDescription = "收起属性面板",
-                        tint = colors.dialog_hint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                header_icon_button(icon = designer_icon("School"), description = "查看这个组件的示例", tint = colors.dialog_icon, on_click = on_open_example)
+                header_icon_button(icon = designer_icon("Close"), description = "收起属性面板", tint = colors.dialog_hint, on_click = on_dismiss)
             }
 
-            id_row(node, id_taken, on_attr_change, focused)
+            panel_tabs(tabs, tab, on_select = { picked = it })
 
             var query by remember(node.uid) { mutableStateOf("") }
             panel_search(query, on_query_change = { query = it })
             val searching = query.isNotBlank()
-            val shown_groups = if (!searching) groups else groups
-                .map { group -> group.copy(attrs = group.attrs.filter { attr -> attribute_matches(attr, query) }) }
-                .filter { it.attrs.isNotEmpty() }
 
             LazyColumn(state = list_state, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if (searching && shown_groups.isEmpty()) {
-                    item(key = "no-match") {
-                        Text(
-                            text = "没有找到「$query」\n可以搜属性的中文名（比如「圆角」），也可以搜属性名（corner）",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = colors.dialog_hint,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                item(key = "attr:id") {
+                    val id = node.id
+                    val duplicated = id.isNotBlank() && id_taken(id)
+                    Column {
+                        property_value_row(
+                            label = "ID",
+                            value = id.ifBlank { "（未命名）" },
+                            customized = id.isNotBlank(),
+                            warning = duplicated,
+                            on_click = { on_edit_attribute("id") }
                         )
+                        if (duplicated) {
+                            Text(
+                                text = "这个 ID 已经被别的组件用了，生成控件声明会报错",
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = colors.danger,
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp)
+                            )
+                        }
                     }
                 }
-                shown_groups.forEach { group ->
-                    stickyHeader(key = "header:${group.title}") { panel_group_header(group.title) }
-                    items(group.attrs, key = { "attr:$it" }) { attr ->
-                        attr_row(attr, node, project_dir, on_attr_change, focused)
+                if (searching) {
+                    val matches = all_attrs.filter { attribute_matches(it, query) }
+                    if (matches.isEmpty()) {
+                        item(key = "no-match") {
+                            Text(
+                                text = "没有找到「$query」\n可以搜属性的中文名（比如「圆角」），也可以搜属性名（corner）",
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = colors.dialog_hint,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
                     }
-                }
-
-                if (!is_root && !searching) {
-                    stickyHeader(key = "header:事件") { panel_group_header("事件") }
+                    items(matches, key = { "attr:$it" }) { attr -> attribute_row(node, attr, on_edit_attribute) }
+                } else if (tab == EVENTS_TAB) {
                     item(key = "events") { event_section(node, on_open_event) }
+                } else {
+                    val attrs = groups.firstOrNull { it.title == tab }?.attrs.orEmpty()
+                    items(attrs, key = { "attr:$it" }) { attr -> attribute_row(node, attr, on_edit_attribute) }
                 }
                 item(key = "footer") { Spacer(Modifier.height(24.dp)) }
             }
         }
+    }
+}
+
+@Composable
+private fun attribute_row(node: d_node, attr: String, on_edit_attribute: (String) -> Unit) {
+    val raw = node.attrs[attr]
+    property_value_row(
+        label = ATTR_CN[attr] ?: attr,
+        value = property_value_text(node.tag, attr, raw),
+        customized = !raw.isNullOrBlank(),
+        on_click = { on_edit_attribute(attr) }
+    )
+}
+
+@Composable
+private fun header_icon_button(icon: ImageVector, description: String, tint: Color, on_click: () -> Unit) {
+    val colors = designer_colors()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (pressed) colors.dialog_icon.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = on_click),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun panel_tabs(tabs: List<String>, selected: String, on_select: (String) -> Unit) {
+    val colors = designer_colors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, start = 8.dp, end = 8.dp)
+            .horizontalScroll(rememberScrollState())
+    ) {
+        tabs.forEach { title ->
+            val active = title == selected
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .widthIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (pressed) colors.dialog_icon.copy(alpha = 0.1f) else Color.Transparent)
+                    .clickable(interactionSource = interaction, indication = null) { on_select(title) }
+                    .padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) colors.dialog_text else colors.dialog_hint,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(if (active) colors.dialog_icon else Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun property_value_row(label: String, value: String, customized: Boolean, warning: Boolean = false, on_click: () -> Unit) {
+    val colors = designer_colors()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .background(if (pressed) colors.dialog_icon.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = on_click)
+            .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, fontSize = 13.sp, color = colors.dialog_text, maxLines = 1)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            color = when {
+                warning -> colors.danger
+                customized -> colors.dialog_icon
+                else -> colors.dialog_hint
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -228,7 +334,7 @@ private fun panel_search(query: String, on_query_change: (String) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
             .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(colors.dialog_input_bg)
@@ -277,351 +383,14 @@ private fun panel_search(query: String, on_query_change: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun id_row(node: d_node, id_taken: (String) -> Boolean, on_attr_change: (String, String) -> Unit, focused: focused_field_tracker) {
-    val colors = designer_colors()
-    val id = node.id
-    val duplicated = id.isNotBlank() && id_taken(id)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "ID",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.dialog_text,
-                modifier = Modifier.width(52.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            compact_field(
-                value = id,
-                on_value_change = { on_attr_change("id", filter_id_input(it)) },
-                hint = "代码里用它找到这个控件",
-                mono = true,
-                modifier = Modifier.weight(1f),
-                tracker = focused
-            )
-        }
-        if (duplicated) {
-            Text(
-                text = "这个 ID 已经被别的组件用了，生成控件声明会报错",
-                fontSize = 10.sp,
-                lineHeight = 14.sp,
-                color = colors.danger,
-                modifier = Modifier.padding(start = 68.dp, top = 2.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun attr_row(
-    attr: String,
-    node: d_node,
-    project_dir: File,
-    on_attr_change: (String, String) -> Unit,
-    focused: focused_field_tracker
-) {
-    val value = node.attrs[attr].orEmpty()
-    val spec = property_spec_for(attr)
-    when (spec.kind) {
-        property_kind.BOOLEAN -> switch_row(attr, value, on_attr_change)
-        property_kind.SINGLE_CHOICE -> choice_row(attr, spec.options, value, on_attr_change)
-        property_kind.MULTI_CHOICE -> multi_choice_row(attr, spec.options, value, on_attr_change)
-        property_kind.NUMBER, property_kind.DIMENSION -> number_row(node.uid, attr, value, spec, on_attr_change, focused)
-        property_kind.SIZE -> size_row(node.uid, attr, value, on_attr_change, focused)
-        property_kind.COLOR -> color_row(node.uid, attr, value, on_attr_change, focused)
-        property_kind.IMAGE -> image_row(attr, value, project_dir, on_attr_change, focused)
-        property_kind.MULTILINE_TEXT -> text_row(attr, value, max_lines = 3, on_attr_change, focused)
-        property_kind.TEXT -> text_row(attr, value, max_lines = 1, on_attr_change, focused)
-    }
-}
-
-@Composable
-private fun text_row(
-    attr: String,
-    value: String,
-    max_lines: Int,
-    on_attr_change: (String, String) -> Unit,
-    focused: focused_field_tracker
-) {
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        compact_field(
-            value = value,
-            on_value_change = { on_attr_change(attr, it) },
-            hint = "未设置",
-            max_lines = max_lines,
-            modifier = Modifier.weight(1f),
-            tracker = focused
-        )
-    }
-}
-
-@Composable
-private fun switch_row(attr: String, value: String, on_attr_change: (String, String) -> Unit) {
-    val checked = value.equals("true", ignoreCase = true) || value == "1"
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        Spacer(Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = { on_attr_change(attr, it.toString()) },
-            modifier = Modifier.padding(end = 2.dp)
-        )
-    }
-}
-
-@Composable
-private fun choice_row(attr: String, options: List<String>, value: String, on_attr_change: (String, String) -> Unit) {
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            options.forEach { option ->
-                choice_chip(
-                    text = option_label(attr, option),
-                    selected = value == option,
-                    on_click = { on_attr_change(attr, if (value == option) "" else option) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun multi_choice_row(attr: String, options: List<String>, value: String, on_attr_change: (String, String) -> Unit) {
-    val picked = value.split("|", ",", " ").filter { it.isNotBlank() }
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            options.forEach { option ->
-                choice_chip(
-                    text = option_label(attr, option),
-                    selected = option in picked,
-                    on_click = {
-                        val next = if (option in picked) picked - option else picked + option
-                        on_attr_change(attr, options.filter { it in next }.joinToString("|"))
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun number_row(
-    node_uid: Int,
-    attr: String,
-    value: String,
-    spec: property_spec,
-    on_attr_change: (String, String) -> Unit,
-    focused: focused_field_tracker
-) {
-    val colors = designer_colors()
-    val is_dimension = spec.kind == property_kind.DIMENSION
-    val shown = if (is_dimension) dimension_number(value) else filter_numeric_input(value)
-    val unit = if (is_dimension) spec.unit else ""
-    val text_state = remember_numeric_input(node_uid, attr, shown)
-
-    var pending_number by remember(node_uid, attr) { mutableStateOf<String?>(null) }
-    LaunchedEffect(value) { pending_number = null }
-    val step_size = if (is_dimension) dimension_step(attr) else spec.step
-
-    Column(Modifier.fillMaxWidth()) {
-        panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-            step_button(designer_icon("Remove"), "减小", enabled = true, on_step = {
-                val next = stepped_number(pending_number ?: value, spec, -step_size)
-                pending_number = next
-                on_attr_change(attr, next + unit)
-            })
-            compact_field(
-                value = text_state.value,
-                on_value_change = { raw ->
-                    val number = filter_numeric_input(raw)
-                    text_state.value = number
-                    val parsed = number.toFloatOrNull()
-                    when {
-                        number.isEmpty() -> on_attr_change(attr, "")
-                        parsed != null -> on_attr_change(attr, format_number(parsed) + unit)
-                    }
-                },
-                on_focus_changed = { text_state.focused = it },
-                tracker = focused,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp),
-                text_align = TextAlign.Center,
-                keyboard_type = KeyboardType.Decimal,
-                hint = if (is_dimension) "默认" else "0"
-            )
-            if (is_dimension) {
-                Text(text = unit, fontSize = 10.sp, color = colors.dialog_hint, modifier = Modifier.padding(end = 2.dp))
-            }
-            step_button(designer_icon("Add"), "增大", enabled = true, on_step = {
-                val next = stepped_number(pending_number ?: value, spec, step_size)
-                pending_number = next
-                on_attr_change(attr, next + unit)
-            })
-        }
-    }
-}
-
-private class numeric_input_state(initial: String) {
-    var value by mutableStateOf(initial)
-    var focused by mutableStateOf(false)
-}
-
-@Composable
-private fun remember_numeric_input(key_a: Any?, key_b: Any?, shown: String): numeric_input_state {
-    val state = remember(key_a, key_b) { numeric_input_state(shown) }
-
-    LaunchedEffect(shown, state.focused) { if (!state.focused) state.value = shown }
-    return state
-}
-
-@Composable
-private fun size_row(node_uid: Int, attr: String, value: String, on_attr_change: (String, String) -> Unit, focused: focused_field_tracker) {
-    val is_preset = value in SIZE_OPTIONS
-    val text_state = remember_numeric_input(node_uid, attr, if (is_preset) "" else dimension_number(value))
-
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        SIZE_OPTIONS.forEach { option ->
-            choice_chip(
-                text = option_label(attr, option),
-                selected = value == option,
-                on_click = { on_attr_change(attr, option) }
-            )
-        }
-        compact_field(
-            value = text_state.value,
-            on_value_change = { raw ->
-                val number = filter_numeric_input(raw)
-                text_state.value = number
-                val parsed = number.toFloatOrNull()
-                when {
-                    number.isEmpty() -> on_attr_change(attr, "wrap_content")
-                    parsed != null -> on_attr_change(attr, format_number(parsed) + "dp")
-                }
-            },
-            on_focus_changed = { text_state.focused = it },
-            tracker = focused,
-            hint = "尺寸",
-            text_align = TextAlign.Center,
-            keyboard_type = KeyboardType.Decimal,
-            modifier = Modifier
-                .weight(1f)
-                .height(34.dp)
-        )
-    }
-}
-
-@Composable
-private fun color_row(node_uid: Int, attr: String, value: String, on_attr_change: (String, String) -> Unit, focused: focused_field_tracker) {
-    val colors = designer_colors()
-    var presets_open by remember(node_uid, attr) { mutableStateOf(false) }
-
-    Column(Modifier.fillMaxWidth()) {
-        panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-            val swatch_interaction = remember { MutableInteractionSource() }
-            val swatch_pressed by swatch_interaction.collectIsPressedAsState()
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        when {
-                            value.isNotBlank() -> parse_preview_color(value, colors.danger)
-                            swatch_pressed -> colors.dialog_icon.copy(alpha = 0.2f)
-                            else -> colors.dialog_input_bg
-                        }
-                    )
-                    .border(1.dp, if (presets_open) colors.dialog_icon else colors.editor_divider, RoundedCornerShape(8.dp))
-                    .clickable(interactionSource = swatch_interaction, indication = null) { presets_open = !presets_open },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = designer_icon("Add"),
-                    contentDescription = if (presets_open) "收起色板" else "展开色板",
-                    tint = if (value.isBlank() || swatch_pressed) colors.dialog_hint else Color.Transparent,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            compact_field(
-                value = value,
-                on_value_change = { on_attr_change(attr, it.trim()) },
-                hint = "未设置",
-                mono = true,
-                modifier = Modifier.weight(1f),
-                tracker = focused
-            )
-        }
-        if (presets_open) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 68.dp, end = 34.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DESIGN_COLOR_PRESETS.forEach { preset ->
-                    val selected = value.equals(preset, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(parse_preview_color(preset, colors.dialog_icon))
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) colors.dialog_icon else colors.dialog_input_border,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable {
-                                on_attr_change(attr, preset)
-                                presets_open = false
-                            }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun image_row(attr: String, value: String, project_dir: File, on_attr_change: (String, String) -> Unit, focused: focused_field_tracker) {
-    val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            copy_selected_image(context, uri, project_dir)?.let { on_attr_change(attr, it) }
-        }
-    }
-    panel_row(label = ATTR_CN[attr] ?: attr, value = value, on_clear = { on_attr_change(attr, "") }) {
-        compact_field(
-            value = value,
-            on_value_change = { on_attr_change(attr, it.trim()) },
-            hint = "images/xxx.png",
-            mono = true,
-            modifier = Modifier.weight(1f),
-            tracker = focused
-        )
-        choice_chip(text = "选图", selected = false, on_click = { launcher.launch("image/*") })
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun event_section(node: d_node, on_open_event: (String, String) -> Unit) {
     val colors = designer_colors()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
         if (node.id.isBlank()) {
             Text(
-                text = "先在上面给它起一个 ID，才能把事件和代码对上",
+                text = "先在其它页签里给它起一个 ID，才能把事件和代码对上",
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = colors.dialog_hint
@@ -647,9 +416,9 @@ private fun event_section(node: d_node, on_open_event: (String, String) -> Unit)
                 ) {
                     Text(
                         text = event_name,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         color = colors.dialog_icon,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }

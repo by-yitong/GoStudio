@@ -476,7 +476,7 @@ internal fun property_display(attr: String, value: String): String {
 }
 internal data class property_group(val title: String, val attrs: List<String>)
 
-internal val PROPERTY_GROUP_ORDER = listOf("内容", "外观", "尺寸与位置", "行为", "其他属性")
+internal val PROPERTY_GROUP_ORDER = listOf("内容", "外观", "尺寸", "边距", "行为", "其他属性")
 
 private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
     "内容" to setOf(
@@ -500,19 +500,20 @@ private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
         "selectedWeekBackgroundColor", "focusedMonthDateColor", "unfocusedMonthDateColor",
         "scrimColor", "alignmentMode", "useDefaultMargins", "stretchMode"
     ),
-    "尺寸与位置" to setOf(
-        "layout_width", "layout_height", "layout_margin", "layout_marginTop", "layout_marginBottom",
-        "layout_marginLeft", "layout_marginRight", "layout_gravity", "layout_weight", "padding",
+    "尺寸" to setOf(
+        "layout_width", "layout_height", "layout_weight", "weightSum", "baselineAligned",
         "layout_row", "layout_column", "layout_rowSpan", "layout_columnSpan",
         "layout_centerInParent", "layout_centerHorizontal", "layout_centerVertical",
         "layout_alignParentTop", "layout_alignParentBottom", "layout_alignParentLeft", "layout_alignParentRight",
-        "paddingTop", "paddingBottom", "paddingLeft", "paddingRight",
         "minWidth", "maxWidth", "minHeight", "maxHeight", "adjustViewBounds",
         "maxImageSize", "customSize", "useCompatPadding", "preventCornerOverlap", "cardMaxElevation", "drawerElevation",
         "contentInsetStart", "contentInsetEnd",
         "dividerHeight", "dividerThickness", "dividerInsetStart", "dividerInsetEnd",
-        "columnWidth", "horizontalSpacing", "verticalSpacing", "chipSpacingHorizontal", "chipSpacingVertical",
-        "weightSum", "baselineAligned"
+        "columnWidth", "horizontalSpacing", "verticalSpacing", "chipSpacingHorizontal", "chipSpacingVertical"
+    ),
+    "边距" to setOf(
+        "layout_margin", "layout_marginTop", "layout_marginBottom", "layout_marginLeft", "layout_marginRight",
+        "layout_gravity", "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"
     ),
     "行为" to setOf(
         "visibility", "enabled", "singleLine", "maxLines", "lines", "minLines", "inputType", "checked", "ellipsize",
@@ -531,6 +532,62 @@ private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
         "contentDescription"
     )
 )
+
+private val DEFAULT_ON_ATTRIBUTES = setOf(
+    "enabled", "includeFontPadding", "baselineAligned", "wrapSelectorWheel", "closeIconVisible", "preventCornerOverlap",
+    "expandedHintEnabled", "passwordVisibilityToggleEnabled", "animateFirstView", "verticalScrollBarEnabled",
+    "horizontalScrollBarEnabled", "spinnersShown", "calendarViewShown", "columnOrderPreserved", "rowOrderPreserved"
+)
+
+private val EFFECTIVE_DEFAULTS = mapOf(
+    "layout_margin" to "0dp", "layout_marginTop" to "0dp", "layout_marginBottom" to "0dp", "layout_marginLeft" to "0dp",
+    "layout_marginRight" to "0dp", "padding" to "0dp", "paddingTop" to "0dp", "paddingBottom" to "0dp",
+    "paddingLeft" to "0dp", "paddingRight" to "0dp", "layout_weight" to "0", "weightSum" to "不限",
+    "minWidth" to "0dp", "minHeight" to "0dp", "maxWidth" to "不限", "maxHeight" to "不限",
+    "elevation" to "0dp", "cardMaxElevation" to "0dp", "drawerElevation" to "10dp",
+    "cornerRadius" to "0dp", "trackCornerRadius" to "0dp", "strokeWidth" to "0dp", "chipStrokeWidth" to "0dp",
+    "boxStrokeWidth" to "1dp", "boxStrokeWidthFocused" to "2dp",
+    "chipCornerRadius" to "跟随主题", "trackThickness" to "自动", "indicatorSize" to "自动", "indicatorInset" to "自动",
+    "switchMinWidth" to "自动", "switchPadding" to "自动", "thumbTextPadding" to "自动", "iconSize" to "自动",
+    "iconPadding" to "自动", "drawablePadding" to "自动", "insetTop" to "自动", "insetBottom" to "自动",
+    "contentInsetStart" to "自动", "contentInsetEnd" to "自动", "chipSpacingHorizontal" to "自动", "chipSpacingVertical" to "自动",
+    "maxImageSize" to "自动", "customSize" to "自动", "columnWidth" to "自动", "horizontalSpacing" to "自动",
+    "verticalSpacing" to "自动", "dividerHeight" to "0dp", "dividerThickness" to "1dp", "dividerInsetStart" to "0dp",
+    "dividerInsetEnd" to "0dp", "lineHeight" to "跟随字体", "textSize" to "14sp",
+    "maxLines" to "不限", "lines" to "自动", "minLines" to "1", "numStars" to "5", "columnCount" to "自动", "rowCount" to "自动",
+    "layout_row" to "自动", "layout_column" to "自动", "layout_rowSpan" to "1", "layout_columnSpan" to "1",
+    "shownWeekCount" to "1", "displayChild" to "0", "threshold" to "不提示", "counterMaxLength" to "不限", "maxLength" to "不限",
+    "hour" to "当前时间", "minute" to "当前时间", "firstDayOfWeek" to "跟随系统", "numColumns" to "1", "flipInterval" to "1000",
+    "max" to "100", "min" to "0", "progress" to "0", "minValue" to "0", "maxValue" to "100", "value" to "0", "rating" to "0",
+    "stepSize" to "0.2", "alpha" to "1", "letterSpacing" to "0",
+    "background" to "无", "strokeColor" to "透明", "chipStrokeColor" to "透明", "scrimColor" to "半透明黑",
+    "text" to "空", "hint" to "空", "title" to "空", "subtitle" to "空", "helperText" to "空", "placeholderText" to "空",
+    "prefixText" to "空", "suffixText" to "空", "prompt" to "空", "contentDescription" to "空",
+    "textOn" to "ON", "textOff" to "OFF", "url" to "空白页", "format12Hour" to "跟随系统", "format24Hour" to "跟随系统",
+    "format" to "分:秒", "timeZone" to "本地",
+    "textStyle" to "正常", "ellipsize" to "不省略", "inputType" to "文本", "scaleType" to "完整居中", "style" to "圆环",
+    "boxBackgroundMode" to "填充", "iconGravity" to "文字左侧", "choiceMode" to "不可选", "overScrollMode" to "可滚动时",
+    "alignmentMode" to "按边距", "stretchMode" to "等宽列", "autoLink" to "无", "showDividers" to "不显示",
+    "visibility" to "可见", "orientation" to "水平"
+)
+
+internal fun effective_default(tag: String, attr: String): String {
+    EFFECTIVE_DEFAULTS[attr]?.let { return it }
+    return when (property_spec_for(attr).kind) {
+        property_kind.BOOLEAN -> if (attr in DEFAULT_ON_ATTRIBUTES) "是" else "否"
+        property_kind.SIZE -> "自适应"
+        property_kind.MULTI_CHOICE -> if (attr == "gravity" || attr == "layout_gravity") content_default_alignment(tag) else "无"
+        property_kind.DIMENSION -> "0dp"
+        property_kind.NUMBER -> "0"
+        property_kind.COLOR -> "跟随主题"
+        property_kind.IMAGE -> "无"
+        property_kind.SINGLE_CHOICE -> "系统默认"
+        else -> "空"
+    }
+}
+
+private fun content_default_alignment(tag: String): String =
+    if (tag in setOf("Button", "CheckBox", "RadioButton", "Switch", "ToggleButton", "Chronometer")) "居中" else "左上"
 
 internal fun property_groups_for(attrs: List<String>): List<property_group> {
     val rest = attrs.filter { it != "id" }.toMutableList()

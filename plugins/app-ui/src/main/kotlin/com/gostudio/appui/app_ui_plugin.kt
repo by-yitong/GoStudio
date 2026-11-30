@@ -2,7 +2,11 @@ package com.gostudio.appui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.gostudio.appui.designer.ATTRIBUTE_SHEET_VIEW
+import com.gostudio.appui.designer.EXAMPLE_VIEW
+import com.gostudio.appui.designer.attribute_sheet
 import com.gostudio.appui.designer.designer_view
+import com.gostudio.appui.designer.example_view
 import com.gostudio.appui.runtime.runtime_view
 import com.jmwl.gostudio.pluginapi.GostudioPlugin
 import com.jmwl.gostudio.pluginapi.PluginContext
@@ -26,6 +30,16 @@ class app_ui_plugin : GostudioPlugin {
         context.views.register("designer") { scope ->
             CompositionLocalProvider(local_appui_icons provides icons) {
                 designer_view(scope, context, commands)
+            }
+        }
+        context.views.register(ATTRIBUTE_SHEET_VIEW) { scope ->
+            CompositionLocalProvider(local_appui_icons provides icons) {
+                attribute_sheet(scope)
+            }
+        }
+        context.views.register(EXAMPLE_VIEW) { scope ->
+            CompositionLocalProvider(local_appui_icons provides icons) {
+                example_view(scope)
             }
         }
         context.commands.register("run") { args -> commands.run(args) }
