@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.gostudio.appui.designer_colors
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import java.io.File
@@ -47,7 +48,10 @@ internal fun runtime_view(scope: UiScope, services: PluginContext) {
         fresh_run = false
     }
 
-    val controller = remember { runtime_screen_controller(activity, scope, services, project_dir) }
+    val log_colors = designer_colors()
+    val controller = remember {
+        runtime_screen_controller(activity, scope, services, log_colors, services.ui::icon, project_dir)
+    }
 
     BackHandler { controller.on_back() }
 

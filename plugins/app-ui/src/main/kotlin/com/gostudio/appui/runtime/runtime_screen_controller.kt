@@ -71,6 +71,8 @@ import com.google.android.material.textfield.TextInputLayout
 import com.gostudio.appui.host_binary_file
 import com.jmwl.gostudio.pluginapi.ProcessHandle
 import com.jmwl.gostudio.pluginapi.ProcessSpec
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.gostudio.appui.designer_colors
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import kotlinx.coroutines.CoroutineScope
@@ -87,10 +89,12 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-class runtime_screen_controller(
+internal class runtime_screen_controller(
     private val activity: AppCompatActivity,
     private val ui_scope: UiScope,
     private val context_services: PluginContext,
+    private val log_colors: designer_colors,
+    private val log_icon: (String) -> ImageVector?,
     project_dir: File
 ) : runtime_bridge.protocol_handler {
 
@@ -99,9 +103,7 @@ class runtime_screen_controller(
 
     private val views_by_id = mutableMapOf<String, View>()
     private var bridge: runtime_bridge? = null
-    private var log_view: TextView? = null
-    private var log_scroll: ScrollView? = null
-    private var log_expanded = true
+    private val log_state = runtime_log_state_of(context_services)
     private val started = AtomicBoolean(false)
     private var disposed = false
     var layout_error: String? = null
@@ -110,7 +112,6 @@ class runtime_screen_controller(
     private lateinit var page_container: FrameLayout
     var content_root: View? = null
         private set
-    private val log_lines = ArrayDeque<String>()
     private lateinit var floating_windows: floating_window_manager
     private lateinit var overlays: runtime_overlay_manager
     private var file_picker: androidx.activity.result.ActivityResultLauncher<String>? = null
@@ -514,67 +515,12 @@ class runtime_screen_controller(
             root,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-
-        val density = activity.resources.displayMetrics.density
-        val panel = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#E61B1C1F"))
-        }
-        val header = TextView(activity).apply {
-            text = "运行日志    ▾"
-            setTextColor(Color.parseColor("#5CCFE6"))
-            textSize = 12f
-            setPadding((density * 14).toInt(), (density * 9).toInt(), (density * 14).toInt(), (density * 9).toInt())
-            setOnClickListener {
-                log_expanded = !log_expanded
-                log_scroll?.visibility = if (log_expanded) View.VISIBLE else View.GONE
-                text = if (log_expanded) "运行日志    ▾" else "运行日志    ▸"
-            }
-        }
-        log_scroll = ScrollView(activity)
-        log_view = TextView(activity).apply {
-            setTextIsSelectable(true)
-            setTextColor(Color.parseColor("#E6E6E6"))
-            textSize = 11f
-            setPadding((density * 14).toInt(), (density * 8).toInt(), (density * 14).toInt(), (density * 12).toInt())
-        }
-        (log_scroll as ScrollView).addView(
-            log_view,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        (log_scroll as ScrollView).setBackgroundColor(Color.parseColor("#F0101013"))
-        panel.addView(
-            header,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        panel.addView(
-            log_scroll,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (density * 136).toInt()
-            )
-        )
-        frame.addView(
-            panel,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            )
-        )
+        frame.attach_runtime_log_overlay(log_state, log_colors, log_icon)
         return frame
     }
 
     fun append_log(line: String) {
-        main_handler.post {
-            val view = log_view ?: return@post
-            synchronized(log_lines) {
-                log_lines.addLast(line)
-                while (log_lines.size > max_log_lines) log_lines.removeFirst()
-                view.text = log_lines.joinToString("\n")
-            }
-            log_scroll?.post { log_scroll?.fullScroll(ScrollView.FOCUS_DOWN) }
-        }
+        main_handler.post { log_state.append(line) }
     }
 
     override fun on_set_text(vid: String, text: String) {
@@ -1279,8 +1225,6 @@ class runtime_screen_controller(
     }
 
     companion object {
-        private const val max_log_lines = 200
-
         fun shell_quote(value: String): String {
             if (value.isEmpty()) return "''"
             return "'" + value.replace("'", "'\\''") + "'"

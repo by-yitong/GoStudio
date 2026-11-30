@@ -12,9 +12,11 @@ import com.gostudio.appui.appui_icon
 
 internal const val MOTION_FAST = 160
 internal const val MOTION_BASE = 260
+internal const val PRESS_SCALE = 0.96f
 
 internal val soft_ease: Easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 internal val quiet_ease: Easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+internal val springy_ease: Easing = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
 
 private val missing_icon: ImageVector = ImageVector.Builder(
     name = "MissingIcon",
