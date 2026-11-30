@@ -697,6 +697,7 @@ internal fun designer_preview(
                 },
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .onGloballyPositioned { host_origin = it.positionInRoot() }
             )
 

@@ -671,7 +671,15 @@ internal fun reassign_ids(node: d_node, root: d_node) {
     walk(node)
 }
 
-internal fun default_attrs(tag: String, root: d_node): MutableMap<String, String> {
+internal const val EMPTY_CONTAINER_WIDTH = "160dp"
+internal const val EMPTY_CONTAINER_HEIGHT = "96dp"
+
+private val EMPTY_SIZED_CONTAINERS = setOf(
+    "LinearLayout", "FrameLayout", "RelativeLayout", "ScrollView", "HorizontalScrollView", "NestedScrollView",
+    "GridLayout", "TableLayout", "TableRow", "RadioGroup", "CardView", "ChipGroup", "TextInputLayout"
+)
+
+internal fun default_attrs(tag: String, root: d_node, sized_when_empty: Boolean = true): MutableMap<String, String> {
     val m = mutableMapOf(
         "layout_width" to "wrap_content",
         "layout_height" to "wrap_content",
@@ -719,6 +727,10 @@ internal fun default_attrs(tag: String, root: d_node): MutableMap<String, String
         "WebView" -> { m["layout_width"] = "match_parent"; m["layout_height"] = "180dp"; m["background"] = "#FFFFFF" }
         "View" -> { m["layout_width"] = "120dp"; m["layout_height"] = "48dp"; m["background"] = "#C8CACD" }
         "Space" -> { m["layout_width"] = "16dp"; m["layout_height"] = "16dp" }
+    }
+    if (sized_when_empty && tag in EMPTY_SIZED_CONTAINERS) {
+        if (m["layout_width"] == "wrap_content") m["layout_width"] = EMPTY_CONTAINER_WIDTH
+        if (m["layout_height"] == "wrap_content") m["layout_height"] = EMPTY_CONTAINER_HEIGHT
     }
     return m
 }

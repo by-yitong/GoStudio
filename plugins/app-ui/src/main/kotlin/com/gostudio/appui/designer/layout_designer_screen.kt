@@ -225,6 +225,7 @@ internal fun designer_screen(
             val current = doc.tree ?: return
             val container = find_by_uid(current, container_uid)?.takeIf { it.is_container } ?: return
             val copy = source.deep_copy(uids)
+            release_empty_container_size(container)
             container.children.add(copy)
             copy.parent = container
             reassign_ids(copy, current)
@@ -577,7 +578,7 @@ internal fun designer_screen(
                         on_tap = { tag ->
                             focus_manager.clearFocus()
                             keyboard?.hide()
-                            add_component(tag, selected?.takeIf { it.is_container })
+                            add_target_for(selected).let { add_component(tag, it.container, it.index) }
                         },
                         on_drag_start = { tag, position ->
                             focus_manager.clearFocus()

@@ -22,13 +22,39 @@ internal fun subtree_uids(node: d_node): Set<Int> {
     return result
 }
 
-internal fun new_node(tag: String, root: d_node?, uids: designer_uids): d_node =
-    d_node(tag, default_attrs(tag, root ?: d_node("", uid = uids.next())), uid = uids.next())
+internal fun new_node(
+    tag: String,
+    root: d_node?,
+    uids: designer_uids,
+    sized_when_empty: Boolean = root != null
+): d_node =
+    d_node(tag, default_attrs(tag, root ?: d_node("", uid = uids.next()), sized_when_empty), uid = uids.next())
+
+internal fun release_empty_container_size(container: d_node) {
+    if (container.children.isNotEmpty()) return
+    if (container.attrs["layout_width"] == EMPTY_CONTAINER_WIDTH) container.attrs["layout_width"] = "wrap_content"
+    if (container.attrs["layout_height"] == EMPTY_CONTAINER_HEIGHT) container.attrs["layout_height"] = "wrap_content"
+}
+
+internal class add_target(val container: d_node?, val index: Int)
+
+internal fun add_target_for(selected: d_node?): add_target {
+    val current = selected ?: return add_target(null, Int.MAX_VALUE)
+    if (!current.is_container) {
+        val parent = current.parent ?: return add_target(null, Int.MAX_VALUE)
+        return add_target(parent, parent.children.indexOf(current) + 1)
+    }
+    if (current.tag in SINGLE_CHILD_CONTAINERS && current.children.size == 1 && current.children[0].is_container) {
+        return add_target(current.children[0], Int.MAX_VALUE)
+    }
+    return add_target(current, Int.MAX_VALUE)
+}
 
 internal fun insert_node(current_root: d_node?, node: d_node, container: d_node?, index: Int): d_node {
     if (current_root == null) return node
     val parent = container?.takeIf { it.is_container } ?: current_root
     val at = if (parent === container) index.coerceIn(0, parent.children.size) else parent.children.size
+    release_empty_container_size(parent)
     parent.children.add(at, node)
     node.parent = parent
     return current_root
@@ -631,6 +657,7 @@ internal fun relocate_node(root: d_node, uid: Int, plan: drop_plan): Boolean {
     if (node === container || is_descendant(container, node)) return false
 
     val old_parent = node.parent
+    if (old_parent !== container) release_empty_container_size(container)
     val old_index = old_parent?.children?.indexOf(node) ?: -1
     val same_parent = old_parent === container
     val attrs_before = node.attrs.toMap()

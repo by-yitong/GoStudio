@@ -23,7 +23,7 @@ internal fun measure_new_component(
     uids: designer_uids
 ): carried_item? =
     runCatching {
-        val node = new_node(tag, null, uids)
+        val node = new_node(tag, null, uids, sized_when_empty = true)
 
         MARGIN_ATTRS.forEach(node.attrs::remove)
         val xml = "<FrameLayout layout_width=\"match_parent\" layout_height=\"wrap_content\">\n${serialize(node)}</FrameLayout>\n"
