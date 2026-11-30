@@ -495,6 +495,10 @@ fun editor_top_bar(
  *
  * @param pivot_x 展开动画的横向支点（0 = 锚点左缘，1 = 右缘），菜单贴着哪边就从哪边长出来
  */
+/** 下拉浮层该不该留在组合树里：展开过就一直留到退场动画放完（见 [editor_dropdown_mount_test]）。 */
+internal fun editor_dropdown_mounted(previously_mounted: Boolean, expanded: Boolean): Boolean =
+    previously_mounted || expanded
+
 @Composable
 private fun BoxScope.editor_dropdown_menu(
     expanded: Boolean,
@@ -509,8 +513,10 @@ private fun BoxScope.editor_dropdown_menu(
             .onSizeChanged { anchor_height_px = it.height }
     )
 
-    // 浮层要等退场动画放完才能移除，所以它在不在组合树里由单独的状态控制
+    // 浮层要等退场动画放完才能移除，所以它在不在组合树里由单独的状态控制。
+    // 注意：展开时要在这里把它挂上，必须放在下面那行提前返回之前，否则收起状态下永远走不到后面的代码，菜单打不开
     var mounted by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded) { mounted = editor_dropdown_mounted(mounted, expanded) }
     if (!mounted) return
 
     val gap_px = with(LocalDensity.current) { 6.dp.roundToPx() }
