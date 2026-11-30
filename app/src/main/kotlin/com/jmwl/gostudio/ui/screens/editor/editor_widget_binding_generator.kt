@@ -38,7 +38,9 @@ private val binding_supported_tags = setOf(
     "TextView", "Button", "EditText", "AutoCompleteTextView", "ImageView", "ImageButton",
     "CheckBox", "RadioButton", "Switch", "ToggleButton", "ProgressBar", "SeekBar", "RatingBar",
     "Space", "View", "Spinner", "ListView", "GridView", "DatePicker", "TimePicker",
-    "CalendarView", "NumberPicker", "Chronometer", "TextClock", "VideoView", "WebView"
+    "CalendarView", "NumberPicker", "Chronometer", "TextClock", "VideoView", "WebView",
+    "DrawerLayout", "CardView", "Chip", "ChipGroup", "TextInputLayout", "MaterialDivider", "Toolbar",
+    "FloatingActionButton"
 )
 
 /** id -> Go 字段名：按非字母数字分段、各段首字母大写；冲突时追加序号。 */

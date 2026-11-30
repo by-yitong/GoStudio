@@ -16,8 +16,10 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.text.Editable
 import android.text.TextWatcher
@@ -36,6 +38,7 @@ import android.widget.Chronometer
 import android.widget.CompoundButton
 import android.widget.DatePicker
 import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.NumberPicker
@@ -53,6 +56,10 @@ import android.webkit.WebView
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import com.google.android.material.chip.Chip
+import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.textfield.TextInputLayout
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -533,9 +540,28 @@ class shell_activity : AppCompatActivity() {
             "enabled" -> view.isEnabled = raw as? Boolean ?: error("enabled 需要 bool")
             "selected" -> view.isSelected = raw as? Boolean ?: error("selected 需要 bool")
             "alpha" -> view.alpha = (raw as? Number)?.toFloat() ?: error("alpha 需要 number")
-            "background" -> view.setBackgroundColor(Color.parseColor(raw?.toString()))
-            "text" -> (view as? TextView)?.text = raw?.toString() ?: error("控件不是文本组件")
-            "hint" -> (view as? TextView)?.hint = raw?.toString() ?: error("控件不是文本组件")
+            "background" -> {
+                val color = Color.parseColor(raw?.toString())
+                // XML 里合成的圆角背景：只换颜色，圆角和描边留着
+                val shape = view.background as? GradientDrawable
+                when {
+                    shape != null -> shape.setColor(color)
+                    // 标签片和悬浮按钮自己管着背景，直接改底色会把它们弄坏
+                    view is Chip -> view.setChipBackgroundColor(ColorStateList.valueOf(color))
+                    view is FloatingActionButton -> view.backgroundTintList = ColorStateList.valueOf(color)
+                    else -> view.setBackgroundColor(color)
+                }
+            }
+            "text" -> when (view) {
+                is Toolbar -> view.title = raw?.toString() ?: ""
+                is TextView -> view.text = raw?.toString() ?: error("控件不是文本组件")
+                else -> error("控件不是文本组件")
+            }
+            "hint" -> when (view) {
+                is TextInputLayout -> view.hint = raw?.toString() ?: ""
+                is TextView -> view.hint = raw?.toString() ?: error("控件不是文本组件")
+                else -> error("控件不是文本组件")
+            }
             "text_size" -> (view as? TextView)?.textSize = (raw as? Number)?.toFloat() ?: error("字号需要 number")
             "checked" -> (view as? CompoundButton)?.isChecked = raw as? Boolean ?: error("控件不是可选组件")
             "progress" -> (view as? ProgressBar)?.progress = (raw as? Number)?.toInt() ?: error("进度需要 number")
@@ -559,6 +585,8 @@ class shell_activity : AppCompatActivity() {
             }
             "orientation" -> when (view) {
                 is LinearLayout -> view.orientation = if (raw?.toString() == "vertical") LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                // 网格布局也认方向，和布局 XML 里的 orientation 一致
+                is GridLayout -> view.orientation = if (raw?.toString() == "vertical") GridLayout.VERTICAL else GridLayout.HORIZONTAL
                 else -> error("组件不支持 orientation")
             }
             "value" -> (view as? NumberPicker)?.value = (raw as? Number)?.toInt() ?: error("数值需要 number")
@@ -584,8 +612,16 @@ class shell_activity : AppCompatActivity() {
     fun on_get_property(vid: String, name: String): String {
         val view = find_view(vid) ?: error("找不到控件 \"$vid\"")
         return when (name) {
-            "text" -> (view as? TextView)?.text?.toString() ?: error("控件不是文本组件")
-            "hint" -> (view as? TextView)?.hint?.toString() ?: error("控件不是文本组件")
+            "text" -> when (view) {
+                is Toolbar -> view.title?.toString() ?: ""
+                is TextView -> view.text?.toString() ?: error("控件不是文本组件")
+                else -> error("控件不是文本组件")
+            }
+            "hint" -> when (view) {
+                is TextInputLayout -> view.hint?.toString() ?: ""
+                is TextView -> view.hint?.toString() ?: error("控件不是文本组件")
+                else -> error("控件不是文本组件")
+            }
             "checked" -> (view as? CompoundButton)?.isChecked?.toString() ?: error("组件不是可选组件")
             "progress" -> (view as? ProgressBar)?.progress?.toString() ?: error("组件不是进度组件")
             "max" -> (view as? ProgressBar)?.max?.toString() ?: error("组件不是进度组件")

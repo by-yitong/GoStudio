@@ -16,9 +16,9 @@ data class editor_code_template(
 
 private val text_widgets = setOf(
     "TextView", "EditText", "AutoCompleteTextView", "Button", "CheckBox",
-    "RadioButton", "Switch", "ToggleButton", "Chronometer", "TextClock"
+    "RadioButton", "Switch", "ToggleButton", "Chip", "Chronometer", "TextClock"
 )
-private val checked_widgets = setOf("CheckBox", "RadioButton", "Switch", "ToggleButton")
+private val checked_widgets = setOf("CheckBox", "RadioButton", "Switch", "ToggleButton", "Chip")
 private val adapter_widgets = setOf("Spinner", "ListView", "GridView")
 
 private fun component_templates(component: editor_layout_component): List<editor_code_template> {

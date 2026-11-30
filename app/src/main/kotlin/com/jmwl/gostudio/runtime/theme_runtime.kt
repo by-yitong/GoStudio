@@ -18,7 +18,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.color.utilities.Scheme
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.BaseProgressIndicator
+import com.google.android.material.radiobutton.MaterialRadioButton
 
 /**
  * 「主题与窗口」运行时状态与 M3 动态色板。
@@ -120,17 +124,37 @@ object theme_runtime {
     /**
      * 按控件类型应用主题色（仅种子已设置时生效，未设置保持 Material 默认）：
      * - Button（含 MaterialButton，继承自 Button）：背景 primary、文字 onPrimary
-     * - CompoundButton（CheckBox/RadioButton/Switch/ToggleButton）：勾选色 primary
+     * - Material 的复选框 / 单选框：选中 primary、未选中 onSurfaceVariant（MD3 的配色）
+     * - MaterialSwitch：滑块 onPrimary / outline，轨道 primary / surfaceVariant
+     * - Material 的进度指示器：指示 primary、轨道 secondaryContainer
+     * - 其余勾选类（ToggleButton）：背景 primary、文字 onPrimary
      * - 进度类：进度条 primary、轨道 surfaceVariant、滑块（AbsSeekBar）primary
      * - 其余类型不动（MaterialTextView 等由布局/默认主题决定）
+     *
+     * Material 控件自己读的是主题里的颜色，而种子色不会写回主题，所以要按 MD3 的规则在这里逐类染色。
+     * 分支顺序有讲究：
+     * - 勾选类控件都继承自 Button，必须排在 Button 分支前面。以前 CompoundButton 的分支排在 Button 之后，
+     *   从来到不了，复选框 / 开关被当成按钮处理：勾选色没变，文字反而成了 onPrimary（浅色底上白字看不见）。
+     * - 进度指示器也是 ProgressBar，要排在它前面。
      */
     fun apply_to_view(view: View) {
         val scheme = scheme(is_night(view.resources.configuration.uiMode)) ?: return
         val primary = ColorStateList.valueOf(scheme.primary)
         when (view) {
-            is Button -> {
+            is MaterialSwitch -> {
+                view.thumbTintList = state_colors(checked = scheme.onPrimary, unchecked = scheme.outline)
+                view.trackTintList = state_colors(checked = scheme.primary, unchecked = scheme.surfaceVariant)
+            }
+            is MaterialCheckBox, is MaterialRadioButton ->
+                view.buttonTintList = state_colors(checked = scheme.primary, unchecked = scheme.onSurfaceVariant)
+            is CompoundButton -> {
+                // 其余的系统勾选控件（ToggleButton）：保持原来的做法，整块背景 primary、文字 onPrimary
                 view.backgroundTintList = primary
                 view.setTextColor(scheme.onPrimary)
+            }
+            is BaseProgressIndicator<*> -> {
+                view.setIndicatorColor(scheme.primary)
+                view.setTrackColor(scheme.secondaryContainer)
             }
             is AbsSeekBar -> {
                 view.progressTintList = primary
@@ -141,9 +165,18 @@ object theme_runtime {
                 view.progressTintList = primary
                 view.progressBackgroundTintList = ColorStateList.valueOf(scheme.surfaceVariant)
             }
-            is CompoundButton -> view.buttonTintList = primary
+            is Button -> {
+                view.backgroundTintList = primary
+                view.setTextColor(scheme.onPrimary)
+            }
         }
     }
+
+    /** 勾选、未勾选两个状态各一种颜色。 */
+    private fun state_colors(checked: Int, unchecked: Int): ColorStateList = ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+        intArrayOf(checked, unchecked)
+    )
 
     /** 递归遍历视图树逐个 apply_to_view。 */
     fun apply_tree(root: View) {
