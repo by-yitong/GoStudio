@@ -1528,6 +1528,11 @@ class editor_activity : ComponentActivity() {
             persist_editor_session()
             return
         }
+        val image_file = File(file_path).let { if (it.isAbsolute) it else File(project_dir, file_path) }
+        if (com.jmwl.gostudio.editor.core.is_image_file(image_file)) {
+            startActivity(com.jmwl.gostudio.activity.image_preview_activity.intent(this, image_file))
+            return
+        }
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {

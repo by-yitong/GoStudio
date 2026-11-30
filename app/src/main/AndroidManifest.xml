@@ -105,6 +105,12 @@
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
+            android:name=".activity.image_preview_activity"
+            android:exported="false"
+            android:theme="@style/Theme.ComposeEmptyActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".activity.plugin_screen_activity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"

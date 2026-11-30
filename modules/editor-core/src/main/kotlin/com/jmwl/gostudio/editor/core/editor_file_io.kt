@@ -42,6 +42,14 @@ private val binary_extensions = listOf(
     ".db", ".sqlite", ".sqlite3"
 )
 
+private val image_extensions = listOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico")
+
+/** 能直接解码显示的图片文件（svg 是文本，不在此列）。 */
+fun is_image_file(file: File): Boolean {
+    val lower_name = file.name.lowercase()
+    return image_extensions.any { lower_name.endsWith(it) }
+}
+
 /**
  * 判断文件是否大概率是二进制：先看后缀黑名单，再嗅探头部 8KB 是否含 NUL 字节
  * （文本文件几乎不会出现 NUL，二进制文件几乎必有）。UTF-16 文本会误判为二进制，
