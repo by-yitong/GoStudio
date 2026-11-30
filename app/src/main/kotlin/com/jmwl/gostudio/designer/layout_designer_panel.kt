@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -48,13 +51,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -213,14 +219,34 @@ internal fun designer_property_panel(
 
             id_row(node, id_taken, on_attr_change, focused)
 
+            // 搜索：按中文名或者属性名筛，一段里一项都不剩的整段不出；没有字的时候照常全列
+            var query by remember(node.uid) { mutableStateOf("") }
+            panel_search(query, on_query_change = { query = it })
+            val searching = query.isNotBlank()
+            val shown_groups = if (!searching) groups else groups
+                .map { group -> group.copy(attrs = group.attrs.filter { attr -> attribute_matches(attr, query) }) }
+                .filter { it.attrs.isNotEmpty() }
+
             LazyColumn(state = list_state, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                groups.forEach { group ->
+                if (searching && shown_groups.isEmpty()) {
+                    item(key = "no-match") {
+                        Text(
+                            text = "没有找到「$query」\n可以搜属性的中文名（比如「圆角」），也可以搜属性名（corner）",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = colors.dialog_hint,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                        )
+                    }
+                }
+                shown_groups.forEach { group ->
                     stickyHeader(key = "header:${group.title}") { panel_group_header(group.title) }
                     items(group.attrs, key = { "attr:$it" }) { attr ->
                         attr_row(attr, node, project_dir, on_attr_change, focused)
                     }
                 }
-                if (!is_root) {
+                // 正在找属性的时候不给事件占地方
+                if (!is_root && !searching) {
                     stickyHeader(key = "header:事件") { panel_group_header("事件") }
                     item(key = "events") { event_section(node, on_open_event) }
                 }
@@ -231,6 +257,65 @@ internal fun designer_property_panel(
 }
 
 /* ---------- ID ---------- */
+
+/**
+ * 属性面板的搜索框，固定在 ID 下面。属性多了一屏翻不完，想改哪一项直接打名字或者属性名就筛出来了。
+ */
+@Composable
+private fun panel_search(query: String, on_query_change: (String) -> Unit) {
+    val colors = app_theme_provider.colors
+    val focus_manager = LocalFocusManager.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.dialog_input_bg)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.Search,
+            contentDescription = "搜索属性",
+            tint = if (query.isEmpty()) colors.dialog_hint else colors.dialog_text,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = on_query_change,
+            singleLine = true,
+            textStyle = TextStyle(fontSize = 13.sp, color = colors.dialog_text),
+            cursorBrush = SolidColor(colors.dialog_icon),
+            keyboardActions = KeyboardActions(onDone = { focus_manager.clearFocus() }),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(text = "搜索属性：中文名或属性名", fontSize = 12.sp, color = colors.dialog_hint)
+                    }
+                    inner()
+                }
+            }
+        )
+        // 清空键一直占着位置：框的宽度不跳
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(enabled = query.isNotEmpty(), onClick = { on_query_change("") }),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "清空搜索",
+                tint = if (query.isEmpty()) Color.Transparent else colors.dialog_hint,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
 
 @Composable
 private fun id_row(node: d_node, id_taken: (String) -> Boolean, on_attr_change: (String, String) -> Unit, focused: focused_field_tracker) {

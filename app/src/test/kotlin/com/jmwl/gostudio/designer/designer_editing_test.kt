@@ -165,7 +165,7 @@ class designer_editing_test {
 
     /**
      * 一次命中。[fx] [fy] 是落点在最上层节点里的位置，[parent_fx] [parent_fy] 是在它父容器里的位置，
-     * [x] [y] 是虚拟屏幕坐标，[children] 是目标容器各个子节点的范围。
+     * [x] [y] 是虚拟屏幕坐标，[children] 是目标容器各个子节点的范围，[metrics] 是假的预览宿主（不给就没有位置信息）。
      */
     private fun hit(
         uid: Int?,
@@ -176,8 +176,9 @@ class designer_editing_test {
         x: Float = 500f,
         y: Float = 1000f,
         children: List<hit_rect> = emptyList(),
-        root: hit_rect = hit_rect(0f, 0f, 1000f, 2000f)
-    ) = preview_hit(uid, fx, fy, hit_geometry(parent_fx, parent_fy, x, y, children, root))
+        root: hit_rect = hit_rect(0f, 0f, 1000f, 2000f),
+        metrics: preview_metrics? = null
+    ) = preview_hit(uid, fx, fy, hit_geometry(parent_fx, parent_fy, x, y, children, root, metrics))
 
     @Test
     fun `drop on an empty layout creates the root`() {
@@ -324,60 +325,348 @@ class designer_editing_test {
     }
 
     @Test
-    fun `a frame layout takes the position from where the component is dropped`() {
+    fun `without the preview's numbers a frame layout only knows which container was hit`() {
         val frame = node("FrameLayout", children = listOf(node("Button")))
         val root = node("LinearLayout", children = listOf(frame))
 
-        fun dropped(fx: Float, fy: Float) = drop_plan_for(root, hit(frame.uid, fx = fx, fy = fy, x = fx * 1000f, y = fy * 2000f))!!
+        // 没有容器的内边距和组件的大小就算不出边距：退化成整个容器高亮，组件按默认位置加进去
+        val plan = drop_plan_for(root, hit(frame.uid, fx = 0.9f, fy = 0.9f))!!
 
-        val bottom_right = dropped(0.9f, 0.95f)
-        assertThat(bottom_right.container_uid).isEqualTo(frame.uid)
-        assertThat(bottom_right.index).isEqualTo(1)
-        assertThat(bottom_right.hint).isEqualTo(drop_hint.REGION)
-        assertThat(bottom_right.placement).containsExactly("layout_gravity", "bottom|right")
-        assertThat(bottom_right.region_row).isEqualTo(2)
-        assertThat(bottom_right.region_column).isEqualTo(2)
-        assertThat(describe_drop(root, bottom_right)).isEqualTo("松手：放到「帧布局」右下")
+        assertThat(plan.container_uid).isEqualTo(frame.uid)
+        assertThat(plan.index).isEqualTo(1)
+        assertThat(plan.hint).isEqualTo(drop_hint.CONTAINER)
+        assertThat(plan.placement).isEmpty()
+        assertThat(plan.frame).isNull()
+    }
 
-        assertThat(dropped(0.5f, 0.9f).placement).containsExactly("layout_gravity", "bottom|center_horizontal")
-        assertThat(dropped(0.5f, 0.5f).placement).containsExactly("layout_gravity", "center")
-        assertThat(dropped(0.1f, 0.9f).placement).containsExactly("layout_gravity", "bottom")
-        assertThat(dropped(0.9f, 0.1f).placement).containsExactly("layout_gravity", "right")
-        assertThat(describe_drop(root, dropped(0.5f, 0.05f))).isEqualTo("松手：放到「帧布局」上方居中")
-        // 左上是默认位置：不用写属性
-        val top_left = dropped(0.05f, 0.05f)
-        assertThat(top_left.placement).isEmpty()
-        assertThat(describe_drop(root, top_left)).isEqualTo("松手：放到「帧布局」左上")
+    /* ---------- 帧 / 相对布局：按落点自由放置 ---------- */
+
+    /** 假的预览宿主：只记得几个容器、节点的范围。密度 2（1dp = 2 像素），离中线或边缘 16 像素（8dp）以内吸上去。 */
+    private class fake_metrics(
+        val boxes: Map<Int?, container_box>,
+        val rects: Map<Int, hit_rect> = emptyMap(),
+        override val px_per_dp: Float = 2f,
+        override val snap_distance_px: Float = 16f
+    ) : preview_metrics {
+        override fun node_rect(uid: Int) = rects[uid]
+        override fun container_of(uid: Int?) = boxes[uid]
+    }
+
+    /** 一块 720 x 1280 像素的容器（密度 2 时就是 360 x 640dp），四边内边距 [pad]，右边可以单独给。 */
+    private fun box(pad: Float = 0f, pad_right: Float = pad) =
+        container_box(hit_rect(0f, 0f, 720f, 1280f), pad, pad, pad_right, pad)
+
+    private fun box(left: Float, top: Float, right: Float, bottom: Float) =
+        container_box(hit_rect(left, top, right, bottom), 0f, 0f, 0f, 0f)
+
+    /** 一个 200 x 100 像素（100 x 50dp）的组件；默认是手指捏在正中间的新按钮。 */
+    private fun button(grab_x: Float = 100f, grab_y: Float = 50f) =
+        carried_item(200f, 100f, fill_width = false, fill_height = false, grab_x = grab_x, grab_y = grab_y)
+
+    /** 一个铺满的容器。放进别的布局里要把尺寸写明白：不写的话按「自适应大小」算，就没有居中和贴另一头可言了。 */
+    private fun full(tag: String, children: List<d_node> = emptyList()) =
+        node(tag, "layout_width" to "match_parent", "layout_height" to "match_parent", children = children)
+
+    /** 以 [container] 为根的假宿主：它就是整个布局，按「根」找它拿到的也是同一块。 */
+    private fun host_of(container: d_node, box: container_box): preview_metrics =
+        fake_metrics(mapOf<Int?, container_box>(container.uid to box, null to box))
+
+    /** 手指按在 [container] 上的 (x, y)（虚拟屏幕坐标）。 */
+    private fun press(container: d_node, x: Float, y: Float, metrics: preview_metrics) =
+        hit(container.uid, x = x, y = y, metrics = metrics)
+
+    @Test
+    fun `a frame layout puts the component exactly where the finger is`() {
+        val frame = full("FrameLayout")
+        val root = node("LinearLayout", children = listOf(frame))
+        val metrics = fake_metrics(mapOf<Int?, container_box>(frame.uid to box()))
+
+        // 手指停在 (150dp, 250dp)：组件的中心就在那儿。它的中线落在中间那一段，所以写成「居中 + 偏多少」
+        val plan = drop_plan_for(root, press(frame, 300f, 500f, metrics), carried = button())!!
+
+        assertThat(plan.container_uid).isEqualTo(frame.uid)
+        assertThat(plan.hint).isEqualTo(drop_hint.POSITION)
+        assertThat(plan.placement).containsExactly(
+            "layout_gravity", "center", "layout_marginRight", "30dp", "layout_marginBottom", "70dp"
+        )
+        assertThat(plan.frame!!.left).isEqualTo(200f)
+        assertThat(plan.frame!!.top).isEqualTo(450f)
+        assertThat(plan.frame!!.right).isEqualTo(400f)
+        assertThat(plan.frame!!.bottom).isEqualTo(550f)
+        assertThat(plan.row_snapped).isFalse()
+        assertThat(plan.column_snapped).isFalse()
+        assertThat(plan.guide_x).isNull()
+        assertThat(describe_drop(root, plan)).isEqualTo("松手：放到「帧布局」居中左偏 30dp、居中上偏 70dp")
+    }
+
+    @Test
+    fun `dropping near the middle of a frame layout snaps to it and needs no margins`() {
+        val frame = node("FrameLayout")
+        val metrics = host_of(frame, box())
+
+        // 离正中差了 8 像素、10 像素，都在吸附距离（16 像素）以内
+        val plan = drop_plan_for(frame, press(frame, 368f, 630f, metrics), carried = button())!!
+
+        assertThat(plan.placement).containsExactly("layout_gravity", "center")
+        assertThat(plan.frame!!.left).isEqualTo(260f)
+        assertThat(plan.frame!!.top).isEqualTo(590f)
+        assertThat(plan.row_snapped).isTrue()
+        assertThat(plan.column_snapped).isTrue()
+        assertThat(plan.guide_x).isEqualTo(360f)
+        assertThat(plan.guide_y).isEqualTo(640f)
+        assertThat(describe_drop(frame, plan)).isEqualTo("松手：放到「帧布局」居中")
+    }
+
+    @Test
+    fun `dropping past an edge of a frame layout pulls the component back inside`() {
+        val frame = node("FrameLayout")
+        val metrics = host_of(frame, box())
+
+        // 拖到左边框外面、高度的四成处：贴回左边缘，上下还是按落点
+        val left = drop_plan_for(frame, press(frame, 10f, 400f, metrics), carried = button())!!
+        assertThat(left.placement).containsExactly("layout_marginTop", "175dp")
+        assertThat(left.frame!!.left).isEqualTo(0f)
+        assertThat(left.column_snapped).isTrue()
+        assertThat(left.guide_x).isEqualTo(0f)
+        assertThat(left.row_snapped).isFalse()
+        assertThat(describe_drop(frame, left)).isEqualTo("松手：放到「帧布局」贴左、距上 175dp")
+
+        // 拖到右下角外面：贴右下角，两个方向都不用写边距
+        val corner = drop_plan_for(frame, press(frame, 700f, 1240f, metrics), carried = button())!!
+        assertThat(corner.placement).containsExactly("layout_gravity", "bottom|right")
+        assertThat(corner.frame!!.left).isEqualTo(520f)
+        assertThat(corner.frame!!.top).isEqualTo(1180f)
+        assertThat(describe_drop(frame, corner)).isEqualTo("松手：放到「帧布局」右下角")
+    }
+
+    @Test
+    fun `the padding of a frame layout is where its edges are`() {
+        val frame = node("FrameLayout")
+        val metrics = host_of(frame, box(pad = 20f))
+
+        // 拖到内边距里：算贴着内边缘，边距是 0，不用写
+        val plan = drop_plan_for(frame, press(frame, 5f, 5f, metrics), carried = button())!!
+
+        assertThat(plan.placement).isEmpty()
+        assertThat(plan.frame!!.left).isEqualTo(20f)
+        assertThat(plan.frame!!.top).isEqualTo(20f)
+        assertThat(plan.row_snapped).isTrue()
+        assertThat(plan.column_snapped).isTrue()
+        assertThat(describe_drop(frame, plan)).isEqualTo("松手：放到「帧布局」左上角")
+    }
+
+    @Test
+    fun `dropping outside a frame layout that is the root still follows the finger`() {
+        val frame = node("FrameLayout")
+        val metrics = host_of(frame, box())
+
+        // 拖到布局左边那条窄边上、比布局还靠下的地方：贴回左边缘和底边
+        val outside = preview_hit(
+            null, 0.5f, 0.5f,
+            hit_geometry(0.5f, 0.5f, -40f, 5000f, emptyList(), box().rect, metrics)
+        )
+        val plan = drop_plan_for(frame, outside, carried = button())!!
+
+        assertThat(plan.container_uid).isEqualTo(frame.uid)
+        assertThat(plan.hint).isEqualTo(drop_hint.POSITION)
+        assertThat(plan.placement).containsExactly("layout_gravity", "bottom")
+        assertThat(plan.frame!!.left).isEqualTo(0f)
+        assertThat(plan.frame!!.top).isEqualTo(1180f)
+        assertThat(describe_drop(frame, plan)).isEqualTo("松手：放到「帧布局」左下角")
     }
 
     @Test
     fun `dropping onto a child of a frame layout still uses the position inside the frame`() {
-        val button = node("Button")
-        val frame = node("FrameLayout", children = listOf(button))
+        val child = full("View")
+        val frame = full("FrameLayout", children = listOf(child))
         val root = node("LinearLayout", children = listOf(frame))
+        val metrics = fake_metrics(mapOf<Int?, container_box>(frame.uid to box()))
 
-        // 按钮铺满整个帧布局：落在它的右下角，等于落在帧布局的右下角
-        val plan = drop_plan_for(root, hit(button.uid, fx = 0.9f, fy = 0.9f, parent_fx = 0.9f, parent_fy = 0.9f))!!
+        // 子视图铺满整个帧布局：落在它右下角，等于落在帧布局的右下角
+        val on_child = hit(child.uid, fx = 0.95f, fy = 0.95f, parent_fx = 0.95f, parent_fy = 0.95f, x = 684f, y = 1216f, metrics = metrics)
+        val plan = drop_plan_for(root, on_child, carried = button())!!
 
         assertThat(plan.container_uid).isEqualTo(frame.uid)
         assertThat(plan.index).isEqualTo(1)
         assertThat(plan.placement).containsExactly("layout_gravity", "bottom|right")
-        assertThat(plan.hint).isEqualTo(drop_hint.REGION)
     }
 
     @Test
-    fun `a relative layout maps the drop position to its edge rules`() {
-        val relative = node("RelativeLayout")
+    fun `a frame layout that wraps its content is measured from its top left only`() {
+        val frame = node("FrameLayout")
+        val root = node("LinearLayout", children = listOf(frame))
+        // 刚拖进来的帧布局是自适应大小：现在只占 300 x 300 像素
+        val metrics = fake_metrics(mapOf<Int?, container_box>(frame.uid to box(100f, 200f, 400f, 500f)))
+
+        // 放得比它现在还大：不往回拉（容器会被新组件撑大），也没有中线可吸
+        val plan = drop_plan_for(root, press(frame, 500f, 600f, metrics), carried = button())!!
+
+        assertThat(plan.placement).containsExactly("layout_marginLeft", "150dp", "layout_marginTop", "175dp")
+        assertThat(plan.frame!!.left).isEqualTo(400f)
+        assertThat(plan.frame!!.top).isEqualTo(550f)
+        assertThat(plan.row_snapped).isFalse()
+        assertThat(plan.column_snapped).isFalse()
+    }
+
+    @Test
+    fun `a component that fills an axis only moves along the other one`() {
+        val frame = node("FrameLayout")
+        val metrics = host_of(frame, box())
+        val bar = carried_item(720f, 40f, fill_width = true, fill_height = false, grab_x = 360f, grab_y = 20f)
+
+        val plan = drop_plan_for(frame, press(frame, 300f, 500f, metrics), carried = bar)!!
+
+        // 左右没有位置可调；上下照常
+        assertThat(plan.placement).containsExactly("layout_gravity", "center_vertical", "layout_marginBottom", "70dp")
+        assertThat(plan.frame!!.left).isEqualTo(0f)
+        assertThat(plan.frame!!.right).isEqualTo(720f)
+        assertThat(plan.frame!!.top).isEqualTo(480f)
+        assertThat(plan.guide_x).isNull()
+
+        // 已有的组件填满宽度、右边留了一截：拖动只改上下，右边那一截不能被抹掉
+        val seek_bar = node("SeekBar", "layout_width" to "match_parent", "layout_marginRight" to "16dp")
+        frame.children.add(seek_bar)
+        seek_bar.parent = frame
+        val moved = drop_plan_for(
+            frame, press(frame, 300f, 500f, metrics), moving_uid = seek_bar.uid,
+            carried = carried_item(704f, 40f, fill_width = true, fill_height = false, grab_x = 0f, grab_y = 0f)
+        )!!
+        assertThat(moved.placement).containsExactly(
+            "layout_gravity", "center_vertical", "layout_marginRight", "16dp", "layout_marginBottom", "60dp"
+        )
+    }
+
+    @Test
+    fun `a dragged component follows the finger from the point it was picked up at`() {
+        val other = node("TextView")
+        val moved = node("Button")
+        val frame = node("FrameLayout", children = listOf(other, moved))
+        // 按钮现在占 (100, 200) 到 (300, 300)；长按时手指按在离它左上角 (50, 25) 像素的地方
+        val metrics = fake_metrics(mapOf(frame.uid to box()), mapOf(moved.uid to hit_rect(100f, 200f, 300f, 300f)))
+
+        // 手指挪到 (260, 345)：按钮跟着挪 (110, 120)，手指捏住的还是同一个点
+        val plan = drop_plan_for(
+            frame, press(frame, 260f, 345f, metrics), moving_uid = moved.uid,
+            carried = button(grab_x = 50f, grab_y = 25f)
+        )!!
+
+        assertThat(plan.frame!!.left).isEqualTo(210f)
+        assertThat(plan.frame!!.top).isEqualTo(320f)
+        assertThat(plan.placement).containsExactly(
+            "layout_gravity", "center_horizontal", "layout_marginRight", "25dp", "layout_marginTop", "160dp"
+        )
+        // 只是在原地挪了挪：叠放的顺序不变（新拖进来的组件才加到最后）
+        assertThat(plan.index).isEqualTo(1)
+        assertThat(relocate_node(frame, moved.uid, plan)).isTrue()
+        assertThat(frame.children.map { it.uid }).containsExactly(other.uid, moved.uid).inOrder()
+        assertThat(moved.attrs).containsExactlyEntriesIn(plan.placement)
+    }
+
+    @Test
+    fun `moving inside a frame layout rewrites the whole position and dropping in place changes nothing`() {
+        val other = node("TextView")
+        val button = node("Button", "id" to "btn", "layout_margin" to "16dp", "layout_gravity" to "bottom|right")
+        val frame = node("FrameLayout", children = listOf(other, button))
+
+        // 还落在右下角：位置一个字没变，不算修改，不记撤销
+        val same = placed(frame, 1, mapOf("layout_margin" to "16dp", "layout_gravity" to "bottom|right"))
+        assertThat(relocate_node(frame, button.uid, same)).isFalse()
+
+        // 挪到别处：原来的边距、对齐全部作废（四边同值的 layout_margin 也拆掉），只留新的
+        val elsewhere = placed(frame, 1, mapOf("layout_marginLeft" to "120dp", "layout_marginTop" to "40dp"))
+        assertThat(relocate_node(frame, button.uid, elsewhere)).isTrue()
+        assertThat(button.attrs).containsExactly("id", "btn", "layout_marginLeft", "120dp", "layout_marginTop", "40dp")
+        assertThat(frame.children.map { it.uid }).containsExactly(other.uid, button.uid).inOrder()
+    }
+
+    @Test
+    fun `a relative layout writes edge rules instead of gravity`() {
+        val relative = full("RelativeLayout")
         val root = node("LinearLayout", children = listOf(relative))
+        val metrics = fake_metrics(mapOf<Int?, container_box>(relative.uid to box()))
 
-        fun dropped(fx: Float, fy: Float) = drop_plan_for(root, hit(relative.uid, fx = fx, fy = fy))!!.placement
+        // 正好落在正中
+        val centered = drop_plan_for(root, press(relative, 360f, 640f, metrics), carried = button())!!
+        assertThat(centered.placement).containsExactly("layout_centerInParent", "true")
+        assertThat(centered.row_snapped).isTrue()
+        assertThat(describe_drop(root, centered)).isEqualTo("松手：放到「相对布局」居中")
 
-        assertThat(dropped(0.1f, 0.1f)).isEmpty()
-        assertThat(dropped(0.5f, 0.5f)).containsExactly("layout_centerInParent", "true")
-        assertThat(dropped(0.5f, 0.95f)).containsExactly("layout_centerHorizontal", "true", "layout_alignParentBottom", "true")
-        assertThat(dropped(0.95f, 0.5f)).containsExactly("layout_centerVertical", "true", "layout_alignParentRight", "true")
-        assertThat(dropped(0.05f, 0.95f)).containsExactly("layout_alignParentBottom", "true")
-        assertThat(dropped(0.95f, 0.05f)).containsExactly("layout_alignParentRight", "true")
+        // 相对布局里居中的组件不吃边距：没正好居中，就改成从左上角量过去
+        val off_center = drop_plan_for(root, press(relative, 300f, 500f, metrics), carried = button())!!
+        assertThat(off_center.placement).containsExactly("layout_marginLeft", "100dp", "layout_marginTop", "225dp")
+
+        // 贴右下角
+        val corner = drop_plan_for(root, press(relative, 700f, 1240f, metrics), carried = button())!!
+        assertThat(corner.placement)
+            .containsExactly("layout_alignParentRight", "true", "layout_alignParentBottom", "true")
+    }
+
+    @Test
+    fun `a relative layout centres on the whole layout and a frame layout on the area inside its padding`() {
+        val relative = node("RelativeLayout")
+        val frame = node("FrameLayout")
+        // 右边有 100 像素内边距：内边距以里的正中在 310，整个布局的正中在 360
+        val padded = box(pad_right = 100f)
+
+        val in_relative = drop_plan_for(relative, press(relative, 360f, 640f, host_of(relative, padded)), carried = button())!!
+        assertThat(in_relative.placement).containsExactly("layout_centerInParent", "true")
+        assertThat(in_relative.guide_x).isEqualTo(360f)
+
+        // 离内边距以里的正中差了 50 像素，不在吸附距离以内：居中偏右 25dp
+        val in_frame = drop_plan_for(frame, press(frame, 360f, 640f, host_of(frame, padded)), carried = button())!!
+        assertThat(in_frame.placement).containsExactly("layout_gravity", "center", "layout_marginLeft", "25dp")
+    }
+
+    @Test
+    fun `a card positions its children freely and an input container takes only one child`() {
+        val card = node("CardView")
+        val on_card = drop_plan_for(card, press(card, 368f, 630f, host_of(card, box())), carried = button())!!
+        assertThat(on_card.hint).isEqualTo(drop_hint.POSITION)
+        assertThat(on_card.placement).containsExactly("layout_gravity", "center")
+
+        // 输入框容器里已经有一个输入框：再拖进去的东西放到容器后面
+        val input = node("TextInputLayout", children = listOf(node("EditText")))
+        val outer = node("LinearLayout", children = listOf(input))
+        val beside = drop_plan_for(outer, hit(input.uid, children = listOf(row(0f, 200f))))!!
+        assertThat(beside.container_uid).isEqualTo(outer.uid)
+        assertThat(beside.anchor_uid).isEqualTo(input.uid)
+        assertThat(beside.after_anchor).isTrue()
+        // 空的输入框容器能放进第一个
+        val empty = node("TextInputLayout")
+        assertThat(drop_plan_for(empty, hit(empty.uid))!!.container_uid).isEqualTo(empty.uid)
+    }
+
+    @Test
+    fun `rounding a margin to whole dp never pushes the component out of the container`() {
+        val frame = node("FrameLayout")
+        // 密度 3，容器 721 像素宽；组件 500 像素宽，拖到最左边。它的中线落在中间那一段，离正中 110.5 像素 = 36.83dp。
+        // 吸附距离给成负的：哪儿都不吸，只看取整
+        val metrics = fake_metrics(
+            mapOf<Int?, container_box>(frame.uid to box(0f, 0f, 721f, 1280f), null to box(0f, 0f, 721f, 1280f)),
+            px_per_dp = 3f,
+            snap_distance_px = -1f
+        )
+        val wide = carried_item(500f, 100f, fill_width = false, fill_height = false, grab_x = 0f, grab_y = 0f)
+
+        val plan = drop_plan_for(frame, press(frame, 0f, 300f, metrics), carried = wide)!!
+
+        // 四舍五入是 37dp，那样左边会伸出容器一个多像素：只舍不入，收到 36dp
+        assertThat(plan.placement).containsExactly(
+            "layout_gravity", "center_horizontal", "layout_marginRight", "36dp", "layout_marginTop", "100dp"
+        )
+        assertThat(plan.frame!!.left).isEqualTo(2.5f)
+        assertThat(plan.frame!!.right).isAtMost(721f)
+    }
+
+    @Test
+    fun `the drop hint spells out the position the same way the xml will`() {
+        assertThat(describe_position(mapOf("layout_marginLeft" to "83dp", "layout_marginTop" to "150dp"), row = 0, column = 0))
+            .isEqualTo("距左 83dp、距上 150dp")
+        assertThat(describe_position(mapOf("layout_marginRight" to "12dp"), row = 0, column = 2)).isEqualTo("距右 12dp、贴上")
+        assertThat(describe_position(mapOf("layout_gravity" to "bottom|center_horizontal"), row = 2, column = 1))
+            .isEqualTo("水平居中、贴下")
+        assertThat(describe_position(mapOf("layout_gravity" to "center", "layout_marginTop" to "4dp"), row = 1, column = 1))
+            .isEqualTo("水平居中、居中下偏 4dp")
     }
 
     @Test
@@ -524,6 +813,10 @@ class designer_editing_test {
     private fun plan(container: d_node, index: Int, placement: Map<String, String> = emptyMap()) =
         drop_plan(container_uid = container.uid, index = index, total = container.children.size, placement = placement)
 
+    /** 帧 / 相对布局里的落点：位置属性是按落点算好的（见上面「按落点自由放置」那一节）。 */
+    private fun placed(container: d_node, index: Int, placement: Map<String, String>) =
+        drop_plan(container_uid = container.uid, index = index, total = container.children.size, hint = drop_hint.POSITION, placement = placement)
+
     @Test
     fun `relocate reorders a node inside its parent`() {
         val a = node("Button")
@@ -557,7 +850,7 @@ class designer_editing_test {
         val root = node("LinearLayout", children = listOf(frame, weighted))
 
         val moved = relocate_node(
-            root, weighted.uid, plan(frame, 0, mapOf("layout_gravity" to "bottom|center_horizontal"))
+            root, weighted.uid, placed(frame, 0, mapOf("layout_gravity" to "bottom|center_horizontal"))
         )
 
         assertThat(moved).isTrue()
@@ -573,25 +866,9 @@ class designer_editing_test {
         val button = node("Button", "layout_gravity" to "center")
         val root = node("LinearLayout", children = listOf(relative, button))
 
-        relocate_node(root, button.uid, plan(relative, 0, mapOf("layout_alignParentBottom" to "true")))
+        relocate_node(root, button.uid, placed(relative, 0, mapOf("layout_alignParentBottom" to "true")))
 
         assertThat(button.attrs).containsExactly("layout_alignParentBottom", "true")
-    }
-
-    @Test
-    fun `reorder inside a frame layout keeps the original gravity when the drop is in the same corner`() {
-        val button = node("Button", "layout_gravity" to "bottom|right")
-        val frame = node("FrameLayout", children = listOf(button, node("TextView")))
-
-        // 顺序没变、还是落在右下角：什么都不改
-        assertThat(relocate_node(frame, button.uid, plan(frame, 0, mapOf("layout_gravity" to "right|bottom")))).isFalse()
-        assertThat(button.attrs["layout_gravity"]).isEqualTo("bottom|right")
-        // 挪到右上角：改对齐
-        assertThat(relocate_node(frame, button.uid, plan(frame, 0, mapOf("layout_gravity" to "right")))).isTrue()
-        assertThat(button.attrs["layout_gravity"]).isEqualTo("right")
-        // 挪回左上角（默认位置）：属性去掉
-        assertThat(relocate_node(frame, button.uid, plan(frame, 0))).isTrue()
-        assertThat(button.attrs).doesNotContainKey("layout_gravity")
     }
 
     @Test

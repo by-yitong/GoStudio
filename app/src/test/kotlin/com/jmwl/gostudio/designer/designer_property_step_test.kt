@@ -51,4 +51,14 @@ class designer_property_step_test {
         assertThat(stepped_number("", lines, -1f)).isEqualTo("1")
         assertThat(stepped_number("3", lines, +1f)).isEqualTo("4")
     }
+
+    @Test
+    fun `stepping a margin that reaches far into the screen does not yank it back`() {
+        val margin = property_spec_for("layout_marginTop")
+
+        // 帧 / 相对布局里拖出来的位置动辄离边两三百 dp：按一下「+」只在原数上走一步
+        assertThat(stepped_number("300dp", margin, +4f)).isEqualTo("304")
+        assertThat(stepped_number("300dp", margin, -4f)).isEqualTo("296")
+        assertThat(stepped_number("0.3", property_spec_for("alpha"), +0.1f)).isEqualTo("0.4")
+    }
 }

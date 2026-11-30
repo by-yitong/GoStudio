@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,9 +148,15 @@ internal fun designer_screen(
     // 第一次用：问一句添加组件后要不要自动开属性面板，顺便告诉用户以后在哪儿改
     var show_add_prompt by remember { mutableStateOf(first_use_prompt && !settings.add_prompt_seen) }
     var palette_tab by remember { mutableIntStateOf(0) }
+    /** 组件栏搜索框里的字。空串 = 没在搜，照页签列清单。 */
+    var palette_query by remember { mutableStateOf("") }
+    /** 长按、吸附时的触感从页面上发（不跟系统的「触摸时振动」开关走，见 designer_haptic）。 */
+    val page_view = LocalView.current
     var drag by remember { mutableStateOf<drag_session?>(null) }
     /** 刚被长按选中的节点（接下来手指一动就开始拖它）。 */
     var picked_uid by remember { mutableStateOf<Int?>(null) }
+    /** 刚被长按拿起的那个节点有多大、手指捏在它哪儿（虚拟屏幕像素）。拖动时它跟着手指走。 */
+    var picked_item by remember { mutableStateOf<carried_item?>(null) }
     val bridge = remember { preview_bridge() }
 
     val doc = checkNotNull(documents[current_path]) { "正在编辑的文件没有对应的文档：$current_path" }
@@ -220,17 +228,19 @@ internal fun designer_screen(
 
         /**
          * 添加组件并选中它。[container] 为空时加到根的末尾（布局为空时它成为根）。
-         * [placement] 是按落点算出来的位置属性（帧布局里的对齐之类）。
-         * 要不要接着打开属性面板由组件栏下面那个开关决定。
+         * [placement] 是按落点算出来的位置属性。拖进帧 / 相对布局时 [positioned] 为 true：整个位置（对齐加边距）照落点重写，
+         * 新组件默认带的上边距、别的边距都不留下；别的情形只是把属性加上。
+         * 要不要接着打开属性面板由「设置 → 插件」里的开关决定。
          */
         fun add_component(
             tag: String,
             container: d_node?,
             index: Int = Int.MAX_VALUE,
-            placement: Map<String, String> = emptyMap()
+            placement: Map<String, String> = emptyMap(),
+            positioned: Boolean = false
         ) {
             val node = new_node(tag, doc.tree)
-            node.attrs.putAll(placement)
+            if (positioned) apply_free_position(node, placement) else node.attrs.putAll(placement)
             doc.tree = insert_node(doc.tree, node, container, index)
             commit(select_uid = node.uid, merge_key = "add:${node.uid}")
             if (auto_open_panel) doc.panel_open = true
@@ -382,7 +392,15 @@ internal fun designer_screen(
             current.position = position
             val hit = drop_hit_at(position, current.ignored)
             // 手指不在能放的地方：没有落点，松手不会有任何事发生
-            current.plan = if (hit == null) null else drop_plan_for(doc.tree, hit, current.moving_uid)
+            current.plan = if (hit == null) null else drop_plan_for(doc.tree, hit, current.moving_uid, current.carried)
+            // 帧 / 相对布局里组件落位的框（页面坐标）：浮牌要让开它
+            current.outline = current.plan?.frame?.let { rect -> bridge.to_page_rect?.invoke(rect) }
+            // 刚吸到中线或者边缘上：轻震一下。离开再吸回来会再震，一直吸着不动不重复震
+            val snapped_now = current.plan?.let { plan ->
+                plan.hint == drop_hint.POSITION && (plan.row_snapped || plan.column_snapped)
+            } == true
+            if (snapped_now && !current.snapped) page_view.designer_haptic(HapticFeedbackConstants.CLOCK_TICK)
+            current.snapped = snapped_now
             if (hit != null) current.entered_preview = true
         }
 
@@ -390,6 +408,7 @@ internal fun designer_screen(
             val current = drag ?: return
             drag = null
             picked_uid = null
+            picked_item = null
             if (cancelled) return
             val moving_uid = current.moving_uid
             val tag = current.tag
@@ -407,14 +426,24 @@ internal fun designer_screen(
                         commit(select_uid = moving_uid, merge_key = "move:$moving_uid")
                     }
                 }
-                tag != null && plan != null ->
-                    add_component(tag, find_by_uid(doc.tree, plan.container_uid), plan.index, plan.placement)
+                tag != null && plan != null -> add_component(
+                    tag,
+                    find_by_uid(doc.tree, plan.container_uid),
+                    plan.index,
+                    plan.placement,
+                    positioned = plan.hint == drop_hint.POSITION
+                )
             }
         }
 
         fun start_palette_drag(tag: String, position: Offset) {
             picked_uid = null
-            drag = drag_session(tag_cn(tag), tag = tag).also { created -> created.position = position }
+            picked_item = null
+            drag = drag_session(tag_cn(tag), tag = tag).also { created ->
+                created.position = position
+                // 先量好它多大：拖动时画的框、松手后的位置都按这个大小算
+                created.carried = bridge.measure_new?.invoke(tag)
+            }
         }
 
         /** 长按之后手指动了：开始拖刚才长按选中的那个组件。 */
@@ -426,6 +455,7 @@ internal fun designer_screen(
                 ).also { created ->
                     created.entered_preview = true
                     created.position = position
+                    created.carried = picked_item
                 }
             }
             update_drag(position)
@@ -435,6 +465,9 @@ internal fun designer_screen(
 
         fun tap_preview(hit: preview_hit?) {
             val uid = hit?.uid
+            // 点预览就是去摆组件了：组件栏搜索框的焦点和键盘收掉，下半屏让出来
+            focus_manager.clearFocus()
+            keyboard?.hide()
             if (uid != null && uid == doc.selected_uid) {
                 // 再点一下已经选中的组件：打开它的属性
                 doc.panel_open = true
@@ -449,6 +482,21 @@ internal fun designer_screen(
             // 长按先选中它：拖起来的时候选中框和浮牌指的就是它
             picked_uid = hit.uid
             hit.uid?.let { doc.selected_uid = it }
+            val uid = hit.uid ?: return
+            val geometry = hit.geometry ?: return
+            val metrics = geometry.metrics ?: return
+            // 记下它现在多大、手指捏在它的哪个点上：帧 / 相对布局里拖动时它跟着手指走，捏住的那个点一直在手指底下
+            val attrs = find_by_uid(doc.tree, uid)?.attrs
+            picked_item = metrics.node_rect(uid)?.let { rect ->
+                carried_item(
+                    width = rect.right - rect.left,
+                    height = rect.bottom - rect.top,
+                    fill_width = attrs?.get("layout_width") == "match_parent",
+                    fill_height = attrs?.get("layout_height") == "match_parent",
+                    grab_x = geometry.x - rect.left,
+                    grab_y = geometry.y - rect.top
+                )
+            }
         }
 
         fun long_press_preview(hit: preview_hit) {
@@ -465,6 +513,7 @@ internal fun designer_screen(
             keyboard?.hide()
             drag = null
             picked_uid = null
+            picked_item = null
             current_path = path
         }
 
@@ -612,9 +661,20 @@ internal fun designer_screen(
                 Row(Modifier.fillMaxSize()) {
                     designer_palette(
                         tab = palette_tab,
+                        query = palette_query,
+                        on_query_change = { palette_query = it },
                         on_tab_change = { palette_tab = it },
-                        on_tap = { tag -> add_component(tag, selected?.takeIf { it.is_container }) },
-                        on_drag_start = ::start_palette_drag,
+                        // 从组件栏加东西：先把搜索框的焦点和键盘收掉，不然键盘一直挡着下半屏
+                        on_tap = { tag ->
+                            focus_manager.clearFocus()
+                            keyboard?.hide()
+                            add_component(tag, selected?.takeIf { it.is_container })
+                        },
+                        on_drag_start = { tag, position ->
+                            focus_manager.clearFocus()
+                            keyboard?.hide()
+                            start_palette_drag(tag, position)
+                        },
                         on_drag_move = ::update_drag,
                         on_drag_end = { cancelled -> end_drag(cancelled) },
                         modifier = Modifier.fillMaxHeight()
@@ -749,7 +809,10 @@ internal fun designer_screen(
         current_drag?.let { current ->
             designer_drag_ghost(
                 drag = current,
-                hint = describe_drop(tree, current.plan),
+                // 帧 / 相对布局里有落位的框和参考线看着就够了，不再挂「松手：放到…」那块牌子；
+                // 排列类容器里的牌子说明会插到谁的前后，照旧留着
+                hint = if (current.plan?.hint == drop_hint.POSITION) null else describe_drop(tree, current.plan),
+                page_width = maxWidth,
                 modifier = Modifier.zIndex(10f)
             )
         }

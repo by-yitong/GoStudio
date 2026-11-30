@@ -57,6 +57,7 @@ import com.jmwl.gostudio.runtime.runtime_layout_loader
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.io.File
 import java.util.IdentityHashMap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -64,6 +65,9 @@ import kotlinx.coroutines.withContext
 
 /** 连续修改（打字、按住步进键）时，手停这么久才重新渲染预览。 */
 private const val PREVIEW_RELOAD_DELAY_MS = 90L
+
+/** 拖动组件时，手指离中线或容器边缘多近（屏幕上的 dp）就吸上去。 */
+private const val SNAP_DISTANCE_DP = 8f
 
 /**
  * 预览区和页面其余部分之间的桥。原生 View 那边把查询入口挂上来，拖拽落点计算从这里调。
@@ -76,8 +80,16 @@ internal class preview_bridge {
      */
     var hit_test: ((Offset, Set<Int>) -> preview_hit?)? = null
 
+    /** 量一个刚从组件栏拖出来的新组件有多大（见 [measure_new_component]）。 */
+    var measure_new: ((String) -> carried_item?)? = null
+
+    /** 虚拟屏幕坐标里的矩形 → 页面坐标：拖动浮牌要知道组件落位的框在页面的哪儿，好让开它。 */
+    var to_page_rect: ((hit_rect) -> RectF?)? = null
+
     fun clear() {
         hit_test = null
+        measure_new = null
+        to_page_rect = null
     }
 }
 
@@ -116,19 +128,31 @@ internal class overlay_tick_state {
  * （宽 = 整屏宽，高 = 预览区可用高度 ÷ 缩放比），再整体缩小到预览区的宽度：比例、字号、间距都和真机上一致。
  * 宿主自己铺满整个预览区，虚拟屏幕在其中水平居中、顶部留出一条放名字标签，两侧露出来的窄边点到就算「点在布局外」。
  *
+ * 布局内容比一屏高、根布局自己又不能滚动（比如一整列竖排的线性布局）时，虚拟屏幕按内容的高度加长，
+ * 在预览区里上下拖动就能看到下面的部分（见 [decide_page_scroll]）：手指底下那层滚动容器还能滚时先让它滚，
+ * 它滚到头之后预览接着滚。根布局自己就是滚动视图的照旧由它自己滚，虚拟屏幕不加长。
+ *
  * 触摸由宿主的 dispatchTouchEvent 统一观察：一个手势里的每个事件都会经过这里，
  * 所以滚动视图照常滚动、拖动条被按住不动，都不影响点选、长按和长按之后拖动的识别。
  * 没有子控件处理触摸时由宿主自己接住（见 [onTouchEvent]），否则这个手势后面的按下、抬起就不再经过宿主了。
  *
  * 属性面板是浮在预览上面的，不参与这里的布局：面板开合时预览一动不动。
  */
-internal class designer_preview_host(context: Context) : FrameLayout(context), preview_geometry {
+internal class designer_preview_host(context: Context) : FrameLayout(context), preview_geometry, preview_metrics {
     private val scaler = FrameLayout(context)
     private val observer: tap_observer
+    private val touch_slop_px = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** 内容滚到底之后下面再留的一条空白，最下面的组件不贴着预览区底边。 */
+    private val bottom_bleed_px = (12 * resources.displayMetrics.density).toInt()
 
     private var scale = 1f
     private var design_width_px = 0
     private var top_inset_px = 0
+
+    /** 内容比预览区高、可以上下拖动翻看。排好版之后才有意义，底下的提示文字看它。 */
+    var scrollable by mutableStateOf(false)
+        private set
 
     /** 当前显示的布局里 uid → 视图，以及反查表。 */
     private var view_by_uid: Map<Int, View> = emptyMap()
@@ -138,6 +162,9 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
 
     /** 当前选中的节点：换了一版布局之后，等它排好版再把它滚到可见范围里。 */
     var selected_uid: Int? = null
+
+    /** 上一次请它「让人看见」的节点：选中没变就不重复请（见 [show]）。 */
+    private var revealed_uid: Int? = null
 
     /** 点了一下：uid 为 null 表示点在布局外。 */
     var on_tap: ((preview_hit?) -> Unit)? = null
@@ -157,6 +184,7 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
     }
 
     init {
+        isVerticalScrollBarEnabled = true
         addView(scaler, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         observer = tap_observer(
@@ -170,7 +198,7 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
                 // 根布局没地方可挪，布局外的空白没什么可拖
                 val hit = hit_test(x, y)?.takeIf { it.uid != null && it.uid != root_uid() }
                     ?: return@tap_observer false
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                designer_haptic(HapticFeedbackConstants.LONG_PRESS)
                 on_pick_up?.invoke(hit)
                 true
             },
@@ -199,8 +227,17 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
 
     /** 显示一版布局；和当前显示的是同一版就不动（每次重组都会走到这里，不能回回重建视图）。 */
     fun show(layout: loaded_layout) {
-        if (shown?.snapshot?.revision == layout.snapshot.revision) return
+        if (shown?.snapshot?.revision == layout.snapshot.revision) {
+            // 版面没变、只是换了选中的节点（比如从组件树里选了一个在屏幕外面的组件）：把它滚进可见范围
+            val uid = selected_uid
+            if (uid != null && uid != revealed_uid) reveal_if_hidden(uid)
+            return
+        }
         val scrolls = capture_scroll()
+        // 同一个布局重新渲染时，预览滚到了哪儿就留在哪儿（改一个靠下的组件不该跳回最顶上）；
+        // 换了一个文件（根节点都不是同一个了）从最顶上开始
+        val same_layout = shown?.snapshot?.shapes?.firstOrNull()?.uid == layout.snapshot.shapes.firstOrNull()?.uid
+        if (!same_layout) scrollTo(0, 0)
         scaler.removeAllViews()
         (layout.root.parent as? ViewGroup)?.removeView(layout.root)
         scaler.addView(layout.root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -218,7 +255,7 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
         scaler.post {
             if (shown !== layout) return@post
             restore_scroll(scrolls)
-            to_reveal?.let(::reveal)
+            to_reveal?.let { revealed_uid = it; reveal(it) }
         }
     }
 
@@ -262,7 +299,19 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
         val height = MeasureSpec.getSize(heightMeasureSpec)
         val body_height = (height - top_inset_px).coerceAtLeast(0)
         val inner_width = if (scale < 1f) design_width_px else width
-        val inner_height = if (scale < 1f) (body_height / scale + 0.5f).toInt() else body_height
+        val screen_height = if (scale < 1f) (body_height / scale + 0.5f).toInt() else body_height
+        // 不限高度量一次，拿到内容真正需要多高。内容不到一屏时虚拟屏幕仍然按一屏高铺满（和以前一样）；
+        // 超过一屏就按内容加长，多出来的部分在预览区里上下拖动来看（见 dispatchTouchEvent）。
+        val content_height = if (root_scrolls_vertically()) screen_height else {
+            scaler.measure(
+                MeasureSpec.makeMeasureSpec(inner_width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            )
+            scaler.measuredHeight
+        }
+        val inner_height = maxOf(screen_height, content_height)
+        // 内容不到一屏时虚拟屏幕正好铺满预览区，下面不留空白、也不能滚
+        taller_than_screen = content_height > screen_height
         scaler.measure(
             MeasureSpec.makeMeasureSpec(inner_width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(inner_height, MeasureSpec.EXACTLY)
@@ -270,18 +319,98 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
         setMeasuredDimension(width, height)
     }
 
+    /** 根布局自己能不能上下滚。能滚的（ScrollView 这类）尺寸就是一屏，内容在里面滚，虚拟屏幕不加长。 */
+    private fun root_scrolls_vertically(): Boolean =
+        when (scaler.getChildAt(0)) {
+            is ScrollView, is NestedScrollView, is AbsListView -> true
+            else -> false
+        }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         // 虚拟屏幕水平居中，上面留出放名字标签的一条。缩放以它的左上角为支点，所以占位宽度是缩小后的宽度
         val scaled_width = (scaler.measuredWidth * scale + 0.5f).toInt()
         val scaler_left = (measuredWidth - scaled_width) / 2
         scaler.layout(scaler_left, top_inset_px, scaler_left + scaler.measuredWidth, top_inset_px + scaler.measuredHeight)
+        // 内容变矮了（删掉组件）之后，原来滚到的位置可能已经超出范围
+        if (scrollY > max_scroll_y()) scrollTo(scrollX, max_scroll_y())
+        scrollable = can_scroll()
+    }
+
+    /** 内容比一屏高，虚拟屏幕被加长过。只有这时预览才能滚（见 [max_scroll_y]）。 */
+    private var taller_than_screen = false
+
+    /** 宿主最多能往下滚多少：内容连着底下那条空白一起，刚好露出底边。内容不到一屏时是 0。 */
+    private fun max_scroll_y(): Int =
+        if (!taller_than_screen) 0
+        else (top_inset_px + scaler.measuredHeight * scale + bottom_bleed_px - height).roundToInt().coerceAtLeast(0)
+
+    private fun can_scroll(): Boolean = taller_than_screen && max_scroll_y() > 0
+
+    override fun scrollTo(x: Int, y: Int) {
+        super.scrollTo(x, y.coerceIn(0, max_scroll_y()))
+    }
+
+    // 滚动条：内容比一屏高时，滚动的那一下右侧有一条细条，松手后自动消失（系统默认行为）。
+    // 内容不到一屏时范围和可视高度相等，系统不会画。
+    override fun computeVerticalScrollRange(): Int =
+        if (!taller_than_screen) height
+        else (top_inset_px + scaler.measuredHeight * scale + bottom_bleed_px).roundToInt()
+
+    override fun computeVerticalScrollOffset(): Int = scrollY
+
+    override fun computeVerticalScrollExtent(): Int = height
+
+    /**
+     * 子树里的节点想让人看见自己（见 [reveal]）。走到宿主这里说明一路上的滚动容器都没滚，
+     * 预览比一屏高时由宿主把它滚进可见范围。矩形是虚拟屏幕的坐标，乘缩放比才是宿主的坐标。
+     */
+    override fun requestChildRectangleOnScreen(child: View, rect: Rect, immediate: Boolean): Boolean {
+        val top = top_inset_px + rect.top * scale - scrollY
+        val bottom = top_inset_px + rect.bottom * scale - scrollY
+        val view_top = top_inset_px.toFloat()
+        val view_bottom = (height - bottom_bleed_px).toFloat()
+        val delta = when {
+            // 比一屏还高的节点（整个根布局、很高的容器）：露着一条就算看见了。硬把它的底边拖进来等于一下跳到头，
+            // 选中它再改一个属性预览就跳。整个在屏幕外面才滚，并且从它的顶上开始看
+            bottom - top >= view_bottom - view_top -> if (top > view_bottom) top - view_top else 0f
+            bottom > view_bottom -> bottom - view_bottom
+            top < view_top -> top - view_top
+            else -> 0f
+        }
+        if (delta == 0f) return false
+        scrollBy(0, delta.roundToInt())
+        return true
     }
 
     /** 这个手势在拖动布局里已有的组件：它后面的事件都不再交给子控件。 */
     private var swallowing_gesture = false
 
+    /** 按下时没有任何子控件接住这个手势（见 [onTouchEvent]）：后面的移动本来也不会再交给子控件。 */
+    private var host_owns_gesture = false
+
+    /** 这个手势正在滚动预览。 */
+    private var page_scrolling = false
+
+    /** 预览能滚、但这个手势不滚预览：横着走的（拖动条、横向滚动视图自己的事）。 */
+    private var page_scroll_declined = false
+    private var down_x = 0f
+    private var down_y = 0f
+    private var last_y = 0f
+
+    /** 按下的位置压着的最里层那层竖向滚动容器；没压着滚动容器就是 null。 */
+    private var down_scroller: View? = null
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowing_gesture = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            swallowing_gesture = false
+            host_owns_gesture = false
+            page_scrolling = false
+            page_scroll_declined = false
+            down_x = event.x
+            down_y = event.y
+            last_y = event.y
+            down_scroller = null
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 observer.on_event(event.actionMasked, event.x, event.y)
@@ -295,7 +424,61 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
                 if (observer.held && event.actionMasked == MotionEvent.ACTION_MOVE) return true
             }
         }
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            if (page_scrolling) {
+                scrollBy(0, (last_y - event.y).roundToInt())
+            } else if (!page_scroll_declined) {
+                decide_page_scroll(event)
+            }
+            last_y = event.y
+            // 这个手势在滚预览：移动不再交给子控件
+            if (page_scrolling) return true
+        }
         return super.dispatchTouchEvent(event)
+    }
+
+    /**
+     * 手指刚动起来，看看这个手势滚不滚预览（预览比一屏高时才有这一步）：
+     * - 横着走的不管：拖动条、横向滚动视图自己的事；
+     * - 手指底下那层滚动容器还能往这个方向滚，先让它滚。它滚到头之后手指还在走，再由预览接着滚；
+     * - 其余情况预览滚。子控件已经接住这个手势的（拖动条这类一按就跟着动的控件），先让它作废。
+     */
+    private fun decide_page_scroll(move: MotionEvent) {
+        val dx = move.x - down_x
+        val dy = move.y - down_y
+        if (maxOf(abs(dx), abs(dy)) <= touch_slop_px) return
+        if (abs(dx) > abs(dy) || !can_scroll()) {
+            page_scroll_declined = true
+            return
+        }
+        val scroller = down_scroller ?: vertical_scroller_at(down_x, down_y)?.also { down_scroller = it }
+        // 手指往上走是往下滚（看后面的内容）
+        val direction = if (move.y < last_y) 1 else if (move.y > last_y) -1 else 0
+        if (scroller != null && direction != 0 && scroller.canScrollVertically(direction)) return
+        if (!host_owns_gesture) cancel_children(move)
+        page_scrolling = true
+    }
+
+    /** 宿主坐标 (x, y) 压着的最里层那层竖向滚动容器（ScrollView 这类）；压着的不是滚动容器返回 null。 */
+    private fun vertical_scroller_at(x: Float, y: Float): View? {
+        var group = scaler.getChildAt(0) as? ViewGroup ?: return null
+        var px = (x - scaler.left) / scale
+        var py = (y + scrollY - scaler.top) / scale
+        var found: View? = null
+        while (true) {
+            if (group is ScrollView || group is NestedScrollView || group is AbsListView) found = group
+            // 复合控件自带的子视图也照常往下找：数字选择器、日期选择器里面同样有自己的滚动容器
+            val hit = (group.childCount - 1 downTo 0).firstNotNullOfOrNull { index ->
+                val child = group.getChildAt(index)
+                val cx = px - child.left + group.scrollX
+                val cy = py - child.top + group.scrollY
+                if (child.visibility == View.GONE || cx < 0 || cy < 0 || cx >= child.width || cy >= child.height) null
+                else child to Offset(cx, cy)
+            } ?: return found
+            group = hit.first as? ViewGroup ?: return found
+            px = hit.second.x
+            py = hit.second.y
+        }
     }
 
     private fun cancel_children(event: MotionEvent) {
@@ -309,8 +492,12 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
      * 没有子控件处理触摸时由宿主接住。
      * 不接的话，点在普通控件上时按下事件没人处理，这个手势后面的移动、抬起就不会再经过宿主，
      * 结果是点了一下没反应，过一会儿反而触发了长按。
+     * 接住的同时记下「这个手势归宿主」，后面的上下拖动就是滚动预览。
      */
-    override fun onTouchEvent(event: MotionEvent): Boolean = true
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) host_owns_gesture = true
+        return true
+    }
 
     private fun root_uid(): Int? = scaler.getChildAt(0)?.let(uid_by_view::get)
 
@@ -331,15 +518,16 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
      */
     fun hit_test(x: Float, y: Float, ignored: Set<Int> = emptySet()): preview_hit? {
         if (x < 0 || y < 0 || x >= width || y >= height) return null
+        // 事件坐标在预览区里，布局坐标还要算上宿主自己滚过的距离
         val point_x = (x - scaler.left) / scale
-        val point_y = (y - scaler.top) / scale
+        val point_y = (y + scrollY - scaler.top) / scale
         val root_rect = scaler.getChildAt(0)?.let(::rect_in_scaler)
             ?: hit_rect(0f, 0f, scaler.width.toFloat(), scaler.height.toFloat())
         val view = topmost_view_at(scaler, point_x, point_y, ignored)
         if (view == null) {
             return preview_hit(
                 uid = null, fx = 0.5f, fy = 0.5f,
-                geometry = hit_geometry(0.5f, 0.5f, point_x, point_y, emptyList(), root_rect)
+                geometry = hit_geometry(0.5f, 0.5f, point_x, point_y, emptyList(), root_rect, metrics = this)
             )
         }
 
@@ -364,7 +552,8 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
                 x = point_x,
                 y = point_y,
                 children = children,
-                root = root_rect
+                root = root_rect,
+                metrics = this
             )
         )
     }
@@ -410,30 +599,63 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
             ancestor = ancestor.parent
         }
         if (rect.isEmpty) return null
-        return RectF(
+        val visible = RectF(
             scaler.left + rect.left * scale,
-            scaler.top + rect.top * scale,
+            scaler.top + rect.top * scale - scrollY,
             scaler.left + rect.right * scale,
-            scaler.top + rect.bottom * scale
+            scaler.top + rect.bottom * scale - scrollY
         )
+        // 预览自己滚过之后，超出预览区上下边界的那一截同样看不见
+        val viewport = RectF(0f, top_inset_px.toFloat(), width.toFloat(), height.toFloat())
+        if (!visible.intersect(viewport)) return null
+        return visible
     }
 
     /** 虚拟屏幕坐标里的矩形 → 宿主坐标。 */
     override fun to_host_rect(rect: hit_rect): RectF = RectF(
         scaler.left + rect.left * scale,
-        scaler.top + rect.top * scale,
+        scaler.top + rect.top * scale - scrollY,
         scaler.left + rect.right * scale,
-        scaler.top + rect.bottom * scale
+        scaler.top + rect.bottom * scale - scrollY
     )
 
     /**
-     * 滚动预览里的滚动容器，让这个节点出现在它的可见范围里；没有可滚动的父容器时什么都不发生。
+     * 让这个节点出现在可见范围里：先请它所在的滚动容器滚（根布局是 ScrollView 这类时），
+     * 滚动容器没滚到的部分，预览比一屏高时由宿主自己滚（见 [requestChildRectangleOnScreen]）。
      * 只在换了一版布局之后调用（刚加进来的组件可能在屏幕外）。属性面板的开合不经过这里：
      * 面板是浮在预览上面的，预览自己一动不动。
      */
     fun reveal(uid: Int) {
         val view = view_by_uid[uid] ?: return
         view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), false)
+    }
+
+    /** 只是换了选中的节点、版面没变（见 [show]）：它整个在屏幕外面才滚进来看，露着一截的不动，点一下页面不跳。 */
+    private fun reveal_if_hidden(uid: Int) {
+        revealed_uid = uid
+        if (rect_of(uid) == null) reveal(uid)
+    }
+
+    /* 帧 / 相对布局按落点定位要的量（见 free_position）。都是虚拟屏幕坐标，各级滚动容器的滚动位置都已经算进去 */
+
+    override val px_per_dp: Float get() = resources.displayMetrics.density
+
+    // 吸附距离按手指在屏幕上挪过的距离算：预览缩小了多少，换成虚拟屏幕上的像素就放大多少
+    override val snap_distance_px: Float
+        get() = SNAP_DISTANCE_DP * resources.displayMetrics.density / scale
+
+    override fun node_rect(uid: Int): hit_rect? =
+        view_by_uid[uid]?.takeIf { it.width > 0 && it.height > 0 }?.let(::rect_in_scaler)
+
+    override fun container_of(uid: Int?): container_box? {
+        val view = if (uid == null) scaler.getChildAt(0) ?: return null else view_by_uid[uid] ?: return null
+        return container_box(
+            rect = rect_in_scaler(view),
+            padding_left = view.paddingLeft.toFloat(),
+            padding_top = view.paddingTop.toFloat(),
+            padding_right = view.paddingRight.toFloat(),
+            padding_bottom = view.paddingBottom.toFloat()
+        )
     }
 
     /* 滚动位置：重新渲染之后恢复，不然改一个属性预览就跳回顶部 */
@@ -586,6 +808,17 @@ internal fun designer_preview(
                     bridge.hit_test = { page, ignored ->
                         view.hit_test(page.x - host_origin.x, page.y - host_origin.y, ignored)
                     }
+                    // 帧 / 相对布局按落点定位要的两样：新组件有多大、落位的框在页面的哪儿
+                    bridge.measure_new = { tag -> measure_new_component(view.context, tag, project_dir, screen_px) }
+                    bridge.to_page_rect = { rect ->
+                        val in_host = view.to_host_rect(rect)
+                        RectF(
+                            host_origin.x + in_host.left,
+                            host_origin.y + in_host.top,
+                            host_origin.x + in_host.right,
+                            host_origin.y + in_host.bottom
+                        )
+                    }
                 },
                 onRelease = { view ->
                     bridge.clear()
@@ -618,8 +851,14 @@ internal fun designer_preview(
                 )
             } else if (selected == null && loaded != null) {
                 Text(
-                    text = "点按选中 · 长按后拖动可移动",
+                    text = if (host?.scrollable == true) {
+                        "点按选中 · 长按后拖动可移动\n内容比一屏高，上下拖动翻看"
+                    } else {
+                        "点按选中 · 长按后拖动可移动"
+                    },
                     fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    textAlign = TextAlign.Center,
                     color = colors.editor_hint,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -725,7 +964,8 @@ private fun load_layout(context: Context, snapshot: preview_snapshot, project_di
     val tmp = File.createTempFile("design", ".xml", context.cacheDir)
     try {
         tmp.writeText(snapshot.xml)
-        val result = runtime_layout_loader(context).load(tmp, project_dir)
+        // 预览在后台线程上构建，WebView 这类控件在那里建不出来：让加载器换成占位视图
+        val result = runtime_layout_loader(context, for_preview = true).load(tmp, project_dir)
         return loaded_layout(snapshot, result.root)
     } finally {
         tmp.delete()
@@ -760,7 +1000,7 @@ private fun DrawScope.draw_selection(rect: RectF, accent: Color, lifted: Boolean
 /**
  * 拖拽悬停时的落点提示，跟着 [drop_plan.hint] 走：
  * - 排列类容器：贴着两个兄弟之间的一条粗线；落点在前 / 中 / 后哪一段，线就只画那一段（表示会靠那一侧对齐）；
- * - 帧 / 相对布局：容器一圈细虚线，落点所在的那一格九宫格填色；
+ * - 帧 / 相对布局：组件跟着手指走，画出它松手后占的那块地方，吸到中线或边缘上时拉出参考线（见 [draw_free_position]）；
  * - 别的容器：整个容器描一圈；
  * - 布局为空时（新组件会成为根）把整个预览区框起来。
  */
@@ -773,7 +1013,7 @@ private fun DrawScope.draw_drop_target(plan: drop_plan, geometry: preview_geomet
     val container = geometry.rect_of(plan.container_uid) ?: return
     when (plan.hint) {
         drop_hint.LINE -> draw_insertion_line(plan, container, geometry, accent)
-        drop_hint.REGION -> draw_region(plan, container, accent)
+        drop_hint.POSITION -> draw_free_position(plan, container, geometry, accent)
         drop_hint.CONTAINER -> draw_container_highlight(container, accent)
     }
 }
@@ -793,36 +1033,6 @@ private fun DrawScope.draw_container_highlight(rect: RectF, accent: Color) {
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))
         )
     )
-}
-
-/** 帧 / 相对布局：容器一圈细虚线，落点那一格九宫格填色描边，一眼看出新组件会贴哪个角。 */
-private fun DrawScope.draw_region(plan: drop_plan, container: RectF, accent: Color) {
-    val outline_corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-    drawRoundRect(
-        color = accent.copy(alpha = 0.6f),
-        topLeft = Offset(container.left, container.top),
-        size = Size(container.width(), container.height()),
-        cornerRadius = outline_corner,
-        style = Stroke(
-            width = 1.5.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))
-        )
-    )
-    val cell_width = container.width() / 3f
-    val cell_height = container.height() / 3f
-    val inset = 5.dp.toPx()
-    val cell = RectF(
-        container.left + plan.region_column * cell_width + inset,
-        container.top + plan.region_row * cell_height + inset,
-        container.left + (plan.region_column + 1) * cell_width - inset,
-        container.top + (plan.region_row + 1) * cell_height - inset
-    )
-    if (cell.width() <= 0f || cell.height() <= 0f) return
-    val top_left = Offset(cell.left, cell.top)
-    val size = Size(cell.width(), cell.height())
-    val cell_corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-    drawRoundRect(accent.copy(alpha = 0.18f), top_left, size, cell_corner)
-    drawRoundRect(accent, top_left, size, cell_corner, style = Stroke(1.5.dp.toPx()))
 }
 
 /** 排列类容器：两个兄弟之间的插入线。落点那一侧不是默认的一侧时，线只画靠那一侧的三分之一。 */
