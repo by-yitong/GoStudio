@@ -24,16 +24,21 @@
 package io.github.rosemoe.sora.widget.component;
 
 import android.annotation.SuppressLint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.StringRes;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import io.github.rosemoe.sora.R;
 import io.github.rosemoe.sora.event.ColorSchemeUpdateEvent;
@@ -56,15 +61,18 @@ import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
  *
  * @author Rosemoe
  */
-public class EditorTextActionWindow extends EditorPopupWindow implements View.OnClickListener, EditorBuiltinComponent {
+public class EditorTextActionWindow extends EditorPopupWindow implements EditorBuiltinComponent {
     private final static long DELAY = 200;
     private final static long CHECK_FOR_DISMISS_INTERVAL = 100;
     private final CodeEditor editor;
-    private final ImageButton selectAllBtn;
-    private final ImageButton pasteBtn;
-    private final ImageButton copyBtn;
-    private final ImageButton cutBtn;
-    private final ImageButton longSelectBtn;
+    private final TextView selectAllBtn;
+    private final TextView pasteBtn;
+    private final TextView copyBtn;
+    private final TextView cutBtn;
+    private final TextView longSelectBtn;
+    private final LinearLayout actionContainer;
+    private final List<TextView> actions = new ArrayList<>();
+    private ColorStateList actionTextColor;
     private final View rootView;
     private final EditorTouchEventHandler handler;
     private final EventManager eventManager;
@@ -87,32 +95,65 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
         // Since popup window does provide decor view, we have to pass null to this method
         @SuppressLint("InflateParams")
         View root = this.rootView = LayoutInflater.from(editor.getContext()).inflate(R.layout.text_compose_panel, null);
-        selectAllBtn = root.findViewById(R.id.panel_btn_select_all);
-        cutBtn = root.findViewById(R.id.panel_btn_cut);
-        copyBtn = root.findViewById(R.id.panel_btn_copy);
-        longSelectBtn = root.findViewById(R.id.panel_btn_long_select);
-        pasteBtn = root.findViewById(R.id.panel_btn_paste);
-
-        selectAllBtn.setOnClickListener(this);
-        cutBtn.setOnClickListener(this);
-        copyBtn.setOnClickListener(this);
-        pasteBtn.setOnClickListener(this);
-        longSelectBtn.setOnClickListener(this);
+        actionContainer = root.findViewById(R.id.panel_actions);
 
         applyColorScheme();
+        cutBtn = addAction(android.R.string.cut, () -> {
+            if (editor.getCursor().isSelected()) {
+                editor.cutText();
+            }
+        });
+        copyBtn = addAction(android.R.string.copy, () -> {
+            editor.copyText();
+            editor.setSelection(editor.getCursor().getRightLine(), editor.getCursor().getRightColumn());
+        });
+        longSelectBtn = addAction(R.string.sora_editor_long_select, editor::beginLongSelect);
+        pasteBtn = addAction(android.R.string.paste, () -> {
+            editor.pasteText();
+            editor.setSelection(editor.getCursor().getRightLine(), editor.getCursor().getRightColumn());
+        });
+        selectAllBtn = addAction(android.R.string.selectAll, editor::selectAll, false);
+
         setContentView(root);
-        setSize(0, (int) (this.editor.getDpUnit() * 48));
+        setSize(0, (int) (this.editor.getDpUnit() * 40));
         getPopup().setAnimationStyle(R.style.text_action_popup_animation);
 
         subscribeEvents();
     }
 
-    protected void applyColorFilter(ImageButton btn, int color) {
-        var drawable = btn.getDrawable();
-        if (drawable == null) {
-            return;
-        }
-        btn.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_ATOP));
+    /**
+     * Add a text action to the end of the panel
+     *
+     * @param text   Text shown on the action
+     * @param action Action to run when the user clicks it, before the panel is dismissed
+     * @return The view of the action, so that its text and visibility can be updated later
+     */
+    public TextView addAction(@StringRes int text, @NonNull Runnable action) {
+        return addAction(editor.getContext().getString(text), action, true);
+    }
+
+    public TextView addAction(@NonNull CharSequence text, @NonNull Runnable action) {
+        return addAction(text, action, true);
+    }
+
+    private TextView addAction(@StringRes int text, @NonNull Runnable action, boolean dismissAfter) {
+        return addAction(editor.getContext().getString(text), action, dismissAfter);
+    }
+
+    private TextView addAction(@NonNull CharSequence text, @NonNull Runnable action, boolean dismissAfter) {
+        @SuppressLint("InflateParams")
+        var view = (TextView) LayoutInflater.from(editor.getContext()).inflate(R.layout.text_compose_action, null, false);
+        view.setText(text);
+        view.setOnClickListener(v -> {
+            action.run();
+            if (dismissAfter) {
+                dismiss();
+            }
+        });
+        actionContainer.addView(view);
+        actions.add(view);
+        applyTextColor(view);
+        return view;
     }
 
     protected void applyColorScheme() {
@@ -121,11 +162,19 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
         gd.setColor(editor.getColorScheme().getColor(EditorColorScheme.TEXT_ACTION_WINDOW_BACKGROUND));
         rootView.setBackground(gd);
         int color = editor.getColorScheme().getColor(EditorColorScheme.TEXT_ACTION_WINDOW_ICON_COLOR);
-        applyColorFilter(selectAllBtn, color);
-        applyColorFilter(cutBtn, color);
-        applyColorFilter(copyBtn, color);
-        applyColorFilter(pasteBtn, color);
-        applyColorFilter(longSelectBtn, color);
+        actionTextColor = new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
+                new int[]{Color.argb(97, Color.red(color), Color.green(color), Color.blue(color)), color}
+        );
+        for (var action : actions) {
+            applyTextColor(action);
+        }
+    }
+
+    private void applyTextColor(@NonNull TextView view) {
+        if (actionTextColor != null) {
+            view.setTextColor(actionTextColor);
+        }
     }
 
     protected void subscribeEvents() {
@@ -254,10 +303,7 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
      *
      * @see R.id#panel_root
      * @see R.id#panel_hv
-     * @see R.id#panel_btn_select_all
-     * @see R.id#panel_btn_copy
-     * @see R.id#panel_btn_cut
-     * @see R.id#panel_btn_paste
+     * @see R.id#panel_actions
      */
     public ViewGroup getView() {
         return (ViewGroup) getPopup().getContentView();
@@ -310,6 +356,7 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
         float handleLeftX = editor.getOffset(editor.getCursor().getLeftLine(), editor.getCursor().getLeftColumn());
         float handleRightX = editor.getOffset(editor.getCursor().getRightLine(), editor.getCursor().getRightColumn());
         int panelX = (int) ((handleLeftX + handleRightX) / 2f - rootView.getMeasuredWidth() / 2f);
+        panelX = Math.max(0, Math.min(panelX, editor.getWidth() - rootView.getMeasuredWidth()));
         setLocationAbsolutely(panelX, top);
         show();
     }
@@ -323,8 +370,9 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
         pasteBtn.setVisibility(editor.isEditable() ? View.VISIBLE : View.GONE);
         cutBtn.setVisibility((editor.getCursor().isSelected() && editor.isEditable()) ? View.VISIBLE : View.GONE);
         longSelectBtn.setVisibility((!editor.getCursor().isSelected() && editor.isEditable()) ? View.VISIBLE : View.GONE);
-        rootView.measure(View.MeasureSpec.makeMeasureSpec(1000000, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(100000, View.MeasureSpec.AT_MOST));
-        setSize(Math.min(rootView.getMeasuredWidth(), (int) (editor.getDpUnit() * 230)), getHeight());
+        int maxWidth = Math.max(0, editor.getWidth() - (int) (editor.getDpUnit() * 8));
+        rootView.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(100000, View.MeasureSpec.AT_MOST));
+        setSize(rootView.getMeasuredWidth(), getHeight());
     }
 
     @Override
@@ -333,28 +381,6 @@ public class EditorTextActionWindow extends EditorPopupWindow implements View.On
             return;
         }
         super.show();
-    }
-
-    @Override
-    public void onClick(View view) {
-        int id = view.getId();
-        if (id == R.id.panel_btn_select_all) {
-            editor.selectAll();
-            return;
-        } else if (id == R.id.panel_btn_cut) {
-            if (editor.getCursor().isSelected()) {
-                editor.cutText();
-            }
-        } else if (id == R.id.panel_btn_paste) {
-            editor.pasteText();
-            editor.setSelection(editor.getCursor().getRightLine(), editor.getCursor().getRightColumn());
-        } else if (id == R.id.panel_btn_copy) {
-            editor.copyText();
-            editor.setSelection(editor.getCursor().getRightLine(), editor.getCursor().getRightColumn());
-        } else if (id == R.id.panel_btn_long_select) {
-            editor.beginLongSelect();
-        }
-        dismiss();
     }
 
 }
