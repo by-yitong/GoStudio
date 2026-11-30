@@ -35,9 +35,12 @@ GoStudio 应用的界面文件（项目根的 layout.xml 及其他 *.xml 页面�
 ## 支持的控件
 
 - 布局容器：LinearLayout、FrameLayout、RelativeLayout、GridLayout、TableLayout、TableRow、
-  RadioGroup、ScrollView、HorizontalScrollView、NestedScrollView、ViewFlipper
+  RadioGroup、ScrollView、HorizontalScrollView、NestedScrollView、ViewFlipper、
+  CardView（圆角卡片）、Toolbar（标题栏）、DrawerLayout（侧滑抽屉，子控件用 `layout_gravity="start"` 分侧）、
+  TextInputLayout（输入框容器，里面放一个 EditText）、ChipGroup（一排标签片）
 - 基础控件：TextView、Button、EditText、AutoCompleteTextView、ImageView、ImageButton、
-  CheckBox、RadioButton、Switch、ToggleButton、ProgressBar、SeekBar、RatingBar、Space、View
+  CheckBox、RadioButton、Switch、ToggleButton、Chip（标签片）、ProgressBar、SeekBar、RatingBar、
+  FloatingActionButton（悬浮按钮）、MaterialDivider（分隔线）、Space、View
 - 选择/展示：Spinner、ListView、GridView、DatePicker、TimePicker、CalendarView、
   NumberPicker、Chronometer、TextClock、VideoView、WebView
 
@@ -52,11 +55,24 @@ GoStudio 应用的界面文件（项目根的 layout.xml 及其他 *.xml 页面�
 - 文本类：`text`、`hint`、`textSize="18sp"`、`textColor`、`textColorHint`
 - `inputType`：text、textMultiLine、textPassword、number、numberDecimal、phone
 - 文本行为：`singleLine="true"`、`lines`、`maxLines`
-- `orientation`：LinearLayout 方向，vertical（默认）/ horizontal
+- 字型：`textStyle="bold"`（normal / bold / italic / bold|italic）；省略号：`ellipsize="end"`
+  （none / start / middle / end / marquee，要配合 `singleLine` 或 `maxLines` 才生效）
+- `orientation`：LinearLayout 方向，vertical（默认）/ horizontal；GridLayout 也认它（GridLayout 默认横排）
 - `visibility`：visible / invisible / gone
-- `background="#F5F6F8"`、`src="images/a.png"`（项目相对路径）
+- `background`：颜色（`#F5F6F8`）或者项目里的图片（`images/bg.png`，铺满整个控件）
+- 形状（任何控件都认）：`cornerRadius="12dp"` 圆角、`strokeWidth="1dp"` + `strokeColor` 描边。
+  图片和子控件会按圆角裁剪；按钮、卡片、标签片、悬浮按钮走它们自己的圆角
+- 图标：按钮用 `icon="images/a.png"` + `iconGravity`（textStart / textEnd / start / end / top）+ `iconSize`；
+  文本类控件用 `drawableStart` / `drawableEnd` / `drawableTop` / `drawableBottom`，`drawablePadding` 调间距
+- 颜色：进度条 `indicatorColor`、`trackColor`；拖动条 `thumbTint`、`progressTint`、`progressBackgroundTint`；
+  开关 `thumbTint`、`trackTint`；复选 / 单选框 `buttonTint`；图片 `colorFilter`；列表分隔线 `dividerColor`
+- 进度条 `style="horizontal"` 是横条（不写是圆环）；列表 `choiceMode`（single / multiple）、`overScrollMode="never"` 关回弹
+- 文本：`autoLink="web|phone"` 自动识别链接、`maxLength`、`textIsSelectable="true"`、`justificationMode="true"` 两端对齐
+- `src="images/a.png"`（项目相对路径）
+- `url`：WebView 写在 XML 里，运行时直接加载这个网址（如 `url="https://example.com"`）
 - 选择类：`checked="true"`（CheckBox/Switch/RadioButton）
-- 进度类：`max`、`progress`（ProgressBar/SeekBar）；`numStars`、`rating`、`stepSize`（RatingBar）
+- 进度类：`max`、`progress`（ProgressBar 是圆形进度环，默认确定态，进度按 max/progress 显示；SeekBar 同）；
+  `indeterminate="true"` 让 ProgressBar 变成转圈的等待动画；`numStars`、`rating`、`stepSize`（RatingBar）
 - `numColumns`（GridView 列数）；`minValue` / `maxValue` / `value`（NumberPicker）
 - `autoStart="true"`、`flipInterval="3000"`（ViewFlipper 自动轮播，毫秒）
 - `scaleType`：fitXY、centerCrop、centerInside、fitCenter 等（ImageView）

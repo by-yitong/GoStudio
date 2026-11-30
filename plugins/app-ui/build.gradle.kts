@@ -73,6 +73,7 @@ dependencies {
     compileOnly(libs.androidx.activity.compose)
     compileOnly(libs.androidx.lifecycle.runtime.ktx)
     compileOnly(libs.androidx.drawerlayout)
+    compileOnly(libs.androidx.cardview)
     compileOnly(libs.com.google.android.material)
     compileOnly(libs.com.android.tools.build.apksig)
     implementation(libs.apache.commons.compress)
@@ -105,6 +106,7 @@ val hostPrefixes = listOf(
     "Landroidx/activity/",
     "Landroidx/lifecycle/",
     "Landroidx/drawerlayout/",
+    "Landroidx/cardview/",
     "Lcom/google/android/material/",
     "Lcom/android/apksig/",
     "Lcom/jmwl/gostudio/pluginapi/",
@@ -130,6 +132,7 @@ val hostModuleNames = mapOf(
         "lifecycle-process", "lifecycle-livedata", "lifecycle-livedata-core", "lifecycle-livedata-ktx"
     ),
     "androidx.drawerlayout" to setOf("drawerlayout"),
+    "androidx.cardview" to setOf("cardview"),
     "com.android.tools.build" to setOf("apksig")
 )
 
@@ -699,7 +702,8 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         "Landroidx/core/R",
         "Landroidx/activity/R",
         "Landroidx/lifecycle/R",
-        "Landroidx/drawerlayout/R"
+        "Landroidx/drawerlayout/R",
+        "Landroidx/cardview/R"
     )
     fun is_host_r_class(descriptor: String): Boolean =
         descriptor.endsWith(";") && host_r_prefixes.any { prefix ->

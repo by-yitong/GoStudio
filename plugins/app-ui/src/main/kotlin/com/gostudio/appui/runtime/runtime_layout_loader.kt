@@ -1,22 +1,33 @@
 package com.gostudio.appui.runtime
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
+import android.text.TextUtils
 import android.util.TypedValue
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AutoCompleteTextView
-import android.widget.Button
+import android.view.ViewOutlineProvider
+import android.widget.AbsListView
+import android.widget.AbsSeekBar
+import android.widget.CompoundButton
 import android.widget.CalendarView
-import android.widget.CheckBox
 import android.widget.Chronometer
 import android.widget.DatePicker
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.widget.GridLayout
 import android.widget.GridView
 import android.widget.HorizontalScrollView
@@ -25,8 +36,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.NumberPicker
-import android.widget.ProgressBar
-import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.RatingBar
 import android.widget.RelativeLayout
@@ -34,7 +43,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Space
 import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TableLayout
 import android.widget.TableRow
 import android.widget.TextClock
@@ -43,9 +51,27 @@ import android.widget.TimePicker
 import android.widget.ToggleButton
 import android.widget.ViewFlipper
 import android.webkit.WebView
+import androidx.appcompat.widget.SwitchCompat
+import androidx.appcompat.widget.Toolbar
+import androidx.cardview.widget.CardView
 import androidx.core.widget.NestedScrollView
 import androidx.drawerlayout.widget.DrawerLayout
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.divider.MaterialDivider
+import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.shape.ShapeAppearanceModel
+import com.google.android.material.textfield.TextInputLayout
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.BaseProgressIndicator
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import com.google.android.material.radiobutton.MaterialRadioButton
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textview.MaterialTextView
 import java.io.File
 import java.lang.reflect.Method
@@ -58,8 +84,77 @@ fun strip_xml_comments(xml: String): String {
 
 private val xml_comment_regex = Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL))
 
-class runtime_layout_loader(private val context: Context) {
+internal fun text_style_of(raw: String): Int {
+    var style = Typeface.NORMAL
+    raw.split("|", ",").forEach { part ->
+        when (part.trim().lowercase()) {
+            "bold" -> style = style or Typeface.BOLD
+            "italic" -> style = style or Typeface.ITALIC
+        }
+    }
+    return style
+}
 
+internal fun truncate_at_of(raw: String): TextUtils.TruncateAt? = when (raw.trim().lowercase()) {
+    "start" -> TextUtils.TruncateAt.START
+    "middle" -> TextUtils.TruncateAt.MIDDLE
+    "end" -> TextUtils.TruncateAt.END
+    "marquee" -> TextUtils.TruncateAt.MARQUEE
+    else -> null
+}
+
+internal fun link_mask_of(raw: String): Int {
+    var mask = 0
+    raw.split("|", ",").forEach { part ->
+        when (part.trim().lowercase()) {
+            "web" -> mask = mask or android.text.util.Linkify.WEB_URLS
+            "email" -> mask = mask or android.text.util.Linkify.EMAIL_ADDRESSES
+            "phone" -> mask = mask or android.text.util.Linkify.PHONE_NUMBERS
+            "map" -> mask = mask or android.text.util.Linkify.MAP_ADDRESSES
+            "all" -> mask = android.text.util.Linkify.ALL
+        }
+    }
+    return mask
+}
+
+internal fun choice_mode_of(raw: String): Int = when (raw.trim().lowercase()) {
+    "single" -> android.widget.AbsListView.CHOICE_MODE_SINGLE
+    "multiple", "multi" -> android.widget.AbsListView.CHOICE_MODE_MULTIPLE
+    else -> android.widget.AbsListView.CHOICE_MODE_NONE
+}
+
+internal fun over_scroll_mode_of(raw: String): Int = when (raw.trim().lowercase()) {
+    "always" -> View.OVER_SCROLL_ALWAYS
+    "never" -> View.OVER_SCROLL_NEVER
+    else -> View.OVER_SCROLL_IF_CONTENT_SCROLLS
+}
+
+internal fun grid_alignment_mode_of(raw: String): Int =
+    if (raw.trim().equals("alignBounds", ignoreCase = true)) GridLayout.ALIGN_BOUNDS else GridLayout.ALIGN_MARGINS
+
+internal fun grid_stretch_mode_of(raw: String): Int = when (raw.trim()) {
+    "spacingWidth" -> android.widget.GridView.STRETCH_SPACING
+    "spacingWidthUniform" -> android.widget.GridView.STRETCH_SPACING_UNIFORM
+    "none" -> android.widget.GridView.NO_STRETCH
+    else -> android.widget.GridView.STRETCH_COLUMN_WIDTH
+}
+
+internal fun show_dividers_of(raw: String): Int {
+    var flags = 0
+    raw.split("|", ",").forEach { part ->
+        when (part.trim().lowercase()) {
+            "beginning" -> flags = flags or android.widget.LinearLayout.SHOW_DIVIDER_BEGINNING
+            "middle" -> flags = flags or android.widget.LinearLayout.SHOW_DIVIDER_MIDDLE
+            "end" -> flags = flags or android.widget.LinearLayout.SHOW_DIVIDER_END
+        }
+    }
+    return flags
+}
+
+class runtime_layout_loader(
+    private val context: Context,
+    private val for_preview: Boolean = false
+) {
     private var base_dir: File? = null
 
     fun load(file: File, project_dir: File? = null): Result {
@@ -94,22 +189,34 @@ class runtime_layout_loader(private val context: Context) {
         "HorizontalScrollView" to { HorizontalScrollView(it) },
         "NestedScrollView" to { NestedScrollView(it) },
         "ViewFlipper" to { ViewFlipper(it) },
+
         "DrawerLayout" to { DrawerLayout(it) },
+
+        "CardView" to { CardView(it) },
+        "Chip" to { Chip(it) },
+        "ChipGroup" to { ChipGroup(it) },
+        "TextInputLayout" to { TextInputLayout(it) },
+        "MaterialDivider" to { MaterialDivider(it) },
+        "Toolbar" to { Toolbar(it) },
+        "FloatingActionButton" to { FloatingActionButton(it) },
+
         "TextView" to { MaterialTextView(it) },
         "Button" to { MaterialButton(it) },
-        "EditText" to { EditText(it) },
-        "AutoCompleteTextView" to { AutoCompleteTextView(it) },
+        "EditText" to { TextInputEditText(it) },
+        "AutoCompleteTextView" to { MaterialAutoCompleteTextView(it) },
         "ImageView" to { ImageView(it) },
         "ImageButton" to { ImageButton(it) },
-        "CheckBox" to { CheckBox(it) },
-        "RadioButton" to { RadioButton(it) },
-        "Switch" to { Switch(it) },
+        "CheckBox" to { MaterialCheckBox(it) },
+        "RadioButton" to { MaterialRadioButton(it) },
+        "Switch" to { MaterialSwitch(it) },
         "ToggleButton" to { ToggleButton(it) },
-        "ProgressBar" to { ProgressBar(it) },
+
+        "ProgressBar" to { CircularProgressIndicator(it) },
         "SeekBar" to { SeekBar(it) },
         "RatingBar" to { RatingBar(it) },
         "Space" to { Space(it) },
         "View" to { View(it) },
+
         "Spinner" to { Spinner(it) },
         "ListView" to { ListView(it) },
         "GridView" to { GridView(it) },
@@ -123,21 +230,28 @@ class runtime_layout_loader(private val context: Context) {
         "WebView" to { WebView(it) }
     )
 
+    private val preview_placeholders: Map<String, (Context) -> View> = mapOf(
+        "WebView" to { layout_preview_placeholder(it) },
+        "AutoCompleteTextView" to { EditText(it) },
+        "DrawerLayout" to { FrameLayout(it) }
+    )
+
     private fun build_view(
         parser: XmlPullParser,
         parent: ViewGroup?,
         is_root: Boolean,
         views: MutableMap<String, View>
     ): View {
-        val factory = view_factories[parser.name]
-            ?: error("不支持的控件: ${parser.name}")
-        val view = factory(context)
-        theme_runtime.apply_to_view(view)
-
         val attrs = mutableMapOf<String, String>()
         for (index in 0 until parser.attributeCount) {
             attrs[parser.getAttributeName(index)] = parser.getAttributeValue(index)
         }
+        val factory = (if (for_preview) preview_placeholders[parser.name] else null)
+            ?: factory_for(parser.name, attrs, parent)
+            ?: error("不支持的控件: ${parser.name}")
+        val view = factory(context)
+
+        theme_runtime.apply_to_view(view)
 
         val default_size = if (is_root) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
         val params: ViewGroup.LayoutParams = when (parent) {
@@ -146,6 +260,9 @@ class runtime_layout_loader(private val context: Context) {
             is TableLayout -> TableLayout.LayoutParams(default_size, default_size)
             is LinearLayout -> LinearLayout.LayoutParams(default_size, default_size)
             is FrameLayout -> FrameLayout.LayoutParams(default_size, default_size)
+            is Toolbar -> Toolbar.LayoutParams(default_size, default_size)
+
+            is ChipGroup -> FrameLayout.LayoutParams(default_size, default_size)
             is RelativeLayout -> RelativeLayout.LayoutParams(default_size, default_size)
             is DrawerLayout -> DrawerLayout.LayoutParams(default_size, default_size)
             else -> ViewGroup.LayoutParams(default_size, default_size)
@@ -160,12 +277,11 @@ class runtime_layout_loader(private val context: Context) {
 
         apply_padding(view, attrs)
 
-        attrs["background"]?.let { background ->
-            parse_color(background)?.let { view.setBackgroundColor(it) }
-                ?: view.setBackgroundResource(android_resource(background))
-        }
+        apply_shape(view, attrs)
 
         apply_common_attributes(view, attrs)
+
+        apply_compound_drawables(view, attrs)
 
         view.layoutParams = params
         parent?.addView(view)
@@ -196,6 +312,7 @@ class runtime_layout_loader(private val context: Context) {
                 is LinearLayout.LayoutParams -> params.gravity = gravity(raw)
                 is FrameLayout.LayoutParams -> params.gravity = gravity(raw)
                 is DrawerLayout.LayoutParams -> params.gravity = gravity(raw)
+                is Toolbar.LayoutParams -> params.gravity = gravity(raw)
             }
             "layout_row" -> (params as? GridLayout.LayoutParams)?.rowSpec = grid_spec(raw, attrs["layout_rowSpan"])
             "layout_column" -> when (params) {
@@ -275,17 +392,28 @@ class runtime_layout_loader(private val context: Context) {
     }
 
     private fun apply_common_attributes(view: View, attrs: Map<String, String>) {
+        if (view is BaseProgressIndicator<*>) {
+            attrs["indeterminate"]?.let { apply_known_attribute(view, "indeterminate", it) }
+        }
         attrs.forEach { (key, raw) ->
             when (key) {
                 "id", "background" -> {}
+
+                "style", "cornerRadius", "strokeWidth", "strokeColor",
+                "drawableStart", "drawableEnd", "drawableLeft", "drawableRight", "drawableTop", "drawableBottom" -> {}
                 "padding", "paddingLeft", "paddingTop", "paddingRight", "paddingBottom" -> {}
                 "text", "hint", "textSize", "textColor", "textColorHint", "gravity",
                 "orientation", "visibility", "enabled", "singleLine", "lines", "maxLines",
-                "inputType", "scaleType", "src", "ellipsize", "textStyle", "layout_weight",
+                "inputType", "scaleType", "src", "ellipsize", "textStyle", "url", "layout_weight",
                 "checked", "max", "progress", "numStars", "rating", "stepSize",
                 "numColumns", "autoStart", "flipInterval", "minValue", "maxValue", "value",
-                "format12Hour", "format24Hour" -> {
-                    apply_known_attribute(view, key, raw)
+                "format12Hour", "format24Hour",
+                "autoLink", "justificationMode", "maxLength", "indicatorColor",
+                "buttonTint", "thumbTint", "trackTint", "progressTint", "progressBackgroundTint",
+                "chipBackgroundColor", "chipStrokeColor", "javaScriptEnabled", "boxBackgroundMode",
+                "dividerColor", "choiceMode", "overScrollMode", "alignmentMode", "stretchMode",
+                "icon", "iconGravity", "iconTint", "showDividers", "divider" -> {
+                    apply_known_attribute(view, key, raw, attrs)
                 }
                 else -> {
                     if (!key.startsWith("layout_")) apply_reflection_attribute(view, key, raw)
@@ -294,10 +422,13 @@ class runtime_layout_loader(private val context: Context) {
         }
     }
 
-    private fun apply_known_attribute(view: View, key: String, raw: String) {
+    private fun apply_known_attribute(view: View, key: String, raw: String, attrs: Map<String, String> = emptyMap()) {
         when (key) {
             "text" -> (view as? TextView)?.text = raw
-            "hint" -> (view as? TextView)?.hint = raw
+            "hint" -> {
+                (view as? TextView)?.hint = raw
+                (view as? TextInputLayout)?.hint = raw
+            }
             "inputType" -> (view as? TextView)?.inputType = input_type(raw)
             "numColumns" -> (view as? GridView)?.numColumns = raw.toIntOrNull() ?: 2
             "flipInterval" -> (view as? ViewFlipper)?.flipInterval = raw.toIntOrNull() ?: 3000
@@ -312,6 +443,8 @@ class runtime_layout_loader(private val context: Context) {
                 } else if (text_view != null) {
                     raw.toFloatOrNull()?.let { text_view.textSize = it }
                 }
+
+                px?.let { (view as? NumberPicker)?.setTextSize(it.toFloat()) }
             }
             "src" -> set_local_image(view, raw)
             "scaleType" -> (view as? ImageView)?.scaleType = when (raw) {
@@ -324,14 +457,21 @@ class runtime_layout_loader(private val context: Context) {
                 "fitXY" -> ImageView.ScaleType.FIT_XY
                 else -> ImageView.ScaleType.FIT_CENTER
             }
-            "textColor" -> parse_color(raw)?.let { (view as? TextView)?.setTextColor(it) }
+            "textColor" -> parse_color(raw)?.let { color ->
+                (view as? TextView)?.setTextColor(color)
+                (view as? NumberPicker)?.setTextColor(color)
+            }
             "textColorHint" -> parse_color(raw)?.let { (view as? TextView)?.setHintTextColor(it) }
             "gravity" -> {
                 (view as? TextView)?.gravity = gravity(raw)
                 (view as? LinearLayout)?.gravity = gravity(raw)
+                (view as? Spinner)?.gravity = gravity(raw)
+                (view as? GridView)?.gravity = gravity(raw)
             }
-            "orientation" -> (view as? LinearLayout)?.orientation =
-                if (raw == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            "orientation" -> when (view) {
+                is LinearLayout -> view.orientation = if (raw == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                is GridLayout -> view.orientation = if (raw == "horizontal") GridLayout.HORIZONTAL else GridLayout.VERTICAL
+            }
             "visibility" -> view.visibility = when (raw) {
                 "visible" -> View.VISIBLE; "invisible" -> View.INVISIBLE; "gone" -> View.GONE
                 else -> View.VISIBLE
@@ -342,8 +482,182 @@ class runtime_layout_loader(private val context: Context) {
                 val text_view = view as? TextView ?: return@let
                 if (key == "lines") text_view.setLines(count) else text_view.maxLines = count
             }
+
+            "textStyle" -> (view as? TextView)?.let { text_view ->
+                text_view.typeface = Typeface.create(text_view.typeface ?: Typeface.DEFAULT, text_style_of(raw))
+            }
+
+            "ellipsize" -> (view as? TextView)?.ellipsize = truncate_at_of(raw)
+            "url" -> (view as? WebView)?.loadUrl(raw)
+
+            "autoLink" -> (view as? TextView)?.autoLinkMask = link_mask_of(raw)
+
+            "justificationMode" -> (view as? TextView)?.justificationMode =
+                if (boolean(raw)) android.text.Layout.JUSTIFICATION_MODE_INTER_WORD else android.text.Layout.JUSTIFICATION_MODE_NONE
+            "maxLength" -> raw.toIntOrNull()?.let { (view as? TextView)?.filters = arrayOf(InputFilter.LengthFilter(it)) }
+            "indicatorColor" -> parse_color(raw)?.let { (view as? BaseProgressIndicator<*>)?.setIndicatorColor(it) }
+
+            "buttonTint" -> parse_color(raw)?.let { (view as? CompoundButton)?.buttonTintList = ColorStateList.valueOf(it) }
+            "thumbTint" -> parse_color(raw)?.let { color ->
+                when (view) {
+                    is SwitchCompat -> view.thumbTintList = ColorStateList.valueOf(color)
+                    is AbsSeekBar -> view.thumbTintList = ColorStateList.valueOf(color)
+                }
+            }
+            "trackTint" -> parse_color(raw)?.let { color ->
+                when (view) {
+                    is SwitchCompat -> view.setTrackTintList(ColorStateList.valueOf(color))
+                }
+            }
+            "progressTint" -> parse_color(raw)?.let { (view as? ProgressBar)?.progressTintList = ColorStateList.valueOf(it) }
+            "progressBackgroundTint" -> parse_color(raw)?.let {
+                (view as? ProgressBar)?.progressBackgroundTintList = ColorStateList.valueOf(it)
+            }
+            "chipBackgroundColor" -> parse_color(raw)?.let { (view as? Chip)?.setChipBackgroundColor(ColorStateList.valueOf(it)) }
+            "chipStrokeColor" -> parse_color(raw)?.let { (view as? Chip)?.setChipStrokeColor(ColorStateList.valueOf(it)) }
+            "javaScriptEnabled" -> (view as? WebView)?.settings?.javaScriptEnabled = boolean(raw)
+            "boxBackgroundMode" -> (view as? TextInputLayout)?.let { apply_box_background_mode(it, box_background_mode_of(raw), attrs) }
+            "dividerColor" -> parse_color(raw)?.let { color ->
+                (view as? ListView)?.divider = ColorDrawable(color)
+
+                (view as? LinearLayout)?.let { line ->
+                    val thin = context.resources.displayMetrics.density.toInt().coerceAtLeast(1)
+                    line.dividerDrawable = GradientDrawable().apply { setColor(color); setSize(thin, thin) }
+                }
+            }
+            "choiceMode" -> (view as? AbsListView)?.choiceMode = choice_mode_of(raw)
+            "overScrollMode" -> view.overScrollMode = over_scroll_mode_of(raw)
+            "alignmentMode" -> (view as? GridLayout)?.alignmentMode = grid_alignment_mode_of(raw)
+            "stretchMode" -> (view as? GridView)?.stretchMode = grid_stretch_mode_of(raw)
+            "icon" -> load_drawable(raw)?.let { (view as? MaterialButton)?.setIcon(it) }
+            "iconGravity" -> (view as? MaterialButton)?.iconGravity = button_icon_gravity_of(raw)
+            "iconTint" -> parse_color(raw)?.let { (view as? MaterialButton)?.iconTint = ColorStateList.valueOf(it) }
+            "showDividers" -> (view as? LinearLayout)?.showDividers = show_dividers_of(raw)
+            "divider" -> load_drawable(raw)?.let { drawable ->
+                (view as? LinearLayout)?.dividerDrawable = drawable
+                (view as? ListView)?.divider = drawable
+            }
             else -> apply_reflection_attribute(view, key, raw)
         }
+    }
+
+    private fun box_background_mode_of(raw: String): Int = when (raw.trim().lowercase()) {
+        "filled" -> TextInputLayout.BOX_BACKGROUND_FILLED
+        "outline" -> TextInputLayout.BOX_BACKGROUND_OUTLINE
+        else -> TextInputLayout.BOX_BACKGROUND_NONE
+    }
+
+    private fun button_icon_gravity_of(raw: String): Int = when (raw.trim()) {
+        "start" -> MaterialButton.ICON_GRAVITY_START
+        "end" -> MaterialButton.ICON_GRAVITY_END
+        "top" -> MaterialButton.ICON_GRAVITY_TOP
+        "textTop" -> MaterialButton.ICON_GRAVITY_TEXT_TOP
+        "textEnd" -> MaterialButton.ICON_GRAVITY_TEXT_END
+        else -> MaterialButton.ICON_GRAVITY_TEXT_START
+    }
+
+    private fun apply_shape(view: View, attrs: Map<String, String>) {
+        val background = attrs["background"]
+        val color = background?.let(::parse_color)
+        val corner = attrs["cornerRadius"]?.let(::dimension) ?: 0
+        val stroke = attrs["strokeWidth"]?.let(::dimension) ?: 0
+        val stroke_color = attrs["strokeColor"]?.let(::parse_color)
+        val has_stroke = stroke > 0 && stroke_color != null
+
+        when {
+            view is CardView -> {
+                color?.let { view.setCardBackgroundColor(it) }
+                if (corner > 0) view.radius = corner.toFloat()
+            }
+
+            view is Chip -> Unit
+            view is FloatingActionButton -> {
+                color?.let { view.backgroundTintList = ColorStateList.valueOf(it) }
+
+                if (corner > 0) {
+                    view.shapeAppearanceModel = ShapeAppearanceModel.builder().setAllCornerSizes(corner.toFloat()).build()
+                }
+            }
+            view is MaterialButton -> {
+                color?.let { view.setBackgroundColor(it) }
+                if (corner > 0) view.cornerRadius = corner
+                if (stroke > 0) view.strokeWidth = stroke
+                stroke_color?.let { view.strokeColor = ColorStateList.valueOf(it) }
+            }
+            else -> {
+                val image = if (color == null && background != null) load_drawable(background) else null
+                when {
+                    image != null -> view.background = image
+
+                    color != null && corner == 0 && !has_stroke -> view.setBackgroundColor(color)
+                    color != null || has_stroke -> view.background = GradientDrawable().apply {
+                        setColor(color ?: Color.TRANSPARENT)
+                        if (corner > 0) cornerRadius = corner.toFloat()
+                        if (has_stroke) setStroke(stroke, stroke_color)
+                    }
+
+                    background != null -> view.setBackgroundResource(android_resource(background))
+                }
+                if (corner > 0) clip_to_rounded_rect(view, corner)
+            }
+        }
+    }
+
+    private fun clip_to_rounded_rect(view: View, radius: Int) {
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radius.toFloat())
+            }
+        }
+        view.clipToOutline = true
+    }
+
+    private fun load_drawable(path: String): Drawable? {
+        val raw_file = File(path.removePrefix("./"))
+        val file = if (raw_file.isAbsolute) raw_file else File(base_dir ?: context.filesDir, raw_file.path)
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+        return BitmapDrawable(context.resources, bitmap)
+    }
+
+    private fun apply_compound_drawables(view: View, attrs: Map<String, String>) {
+        val text_view = view as? TextView ?: return
+        val start = attrs["drawableStart"] ?: attrs["drawableLeft"]
+        val end = attrs["drawableEnd"] ?: attrs["drawableRight"]
+        val top = attrs["drawableTop"]
+        val bottom = attrs["drawableBottom"]
+        if (start == null && end == null && top == null && bottom == null) return
+        text_view.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            start?.let(::load_drawable), top?.let(::load_drawable), end?.let(::load_drawable), bottom?.let(::load_drawable)
+        )
+    }
+
+    private fun factory_for(tag: String, attrs: Map<String, String>, parent: ViewGroup?): ((Context) -> View)? = when {
+        tag == "ProgressBar" && attrs["style"] == "horizontal" -> {
+            { LinearProgressIndicator(it) }
+        }
+        tag == "EditText" && parent is TextInputLayout -> {
+            val style = if (parent.boxBackgroundMode == TextInputLayout.BOX_BACKGROUND_OUTLINE) {
+                com.google.android.material.R.style.Widget_Material3_TextInputEditText_OutlinedBox
+            } else {
+                com.google.android.material.R.style.Widget_Material3_TextInputEditText_FilledBox
+            }
+            { EditText(it, null, 0, style) }
+        }
+        else -> view_factories[tag]
+    }
+
+    private fun apply_box_background_mode(layout: TextInputLayout, mode: Int, attrs: Map<String, String>) {
+        layout.boxBackgroundMode = mode
+        if (mode != TextInputLayout.BOX_BACKGROUND_OUTLINE) return
+        val density = context.resources.displayMetrics.density
+        val corner = 4 * density
+        layout.setBoxCornerRadii(corner, corner, corner, corner)
+        if ("boxBackgroundColor" !in attrs) layout.boxBackgroundColor = Color.TRANSPARENT
+        if ("boxStrokeColor" !in attrs) {
+            layout.boxStrokeColor = MaterialColors.getColor(layout, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
+        }
+        if ("boxStrokeWidth" !in attrs) layout.boxStrokeWidth = density.toInt().coerceAtLeast(1)
+        if ("boxStrokeWidthFocused" !in attrs) layout.boxStrokeWidthFocused = (2 * density).toInt().coerceAtLeast(1)
     }
 
     private fun apply_reflection_attribute(view: View, key: String, raw: String) {
@@ -383,11 +697,13 @@ class runtime_layout_loader(private val context: Context) {
         "wrap_content" to -2, "wrap" to -2,
         "match_parent" to -1, "match" to -1, "fill_parent" to -1, "fill" to -1,
         "vertical" to 1, "horizontal" to 0,
+
         "center" to Gravity.CENTER, "center_horizontal" to Gravity.CENTER_HORIZONTAL,
         "center_vertical" to Gravity.CENTER_VERTICAL, "left" to Gravity.LEFT,
         "right" to Gravity.RIGHT, "top" to Gravity.TOP, "bottom" to Gravity.BOTTOM,
         "start" to Gravity.START, "end" to Gravity.END,
         "fill_horizontal" to Gravity.FILL_HORIZONTAL, "fill_vertical" to Gravity.FILL_VERTICAL,
+
         "visible" to 0, "invisible" to 4, "gone" to 8,
         "true" to 1, "false" to 0
     )
@@ -438,4 +754,10 @@ class runtime_layout_loader(private val context: Context) {
     private fun android_resource(raw: String): Int = 0
 
     data class Result(val root: View, val views: Map<String, View>)
+}
+
+class layout_preview_placeholder(context: Context) : View(context) {
+    init {
+        setBackgroundColor(Color.WHITE)
+    }
 }

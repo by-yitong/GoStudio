@@ -23,7 +23,7 @@
 | 协程 | `org.jetbrains.kotlinx:kotlinx-coroutines-core`、`kotlinx-coroutines-android` | 挂起函数、Flow、Channel |
 | Compose | `androidx.compose.runtime`、`androidx.compose.ui`(含 ui-graphics / ui-text 等)、`androidx.compose.foundation`、`androidx.compose.animation`、`androidx.compose.material3`、`androidx.compose.material:material-ripple` | 界面 |
 | Material 组件 | `com.google.android.material:material` | 原生 Material 控件 |
-| AndroidX 基础库 | `androidx.appcompat`、`androidx.core`(core / core-ktx)、`androidx.activity`、`androidx.lifecycle`(runtime / viewmodel / livedata 等常用几个)、`androidx.drawerlayout` | Activity、生命周期等 |
+| AndroidX 基础库 | `androidx.appcompat`、`androidx.core`(core / core-ktx)、`androidx.activity`、`androidx.lifecycle`(runtime / viewmodel / livedata 等常用几个)、`androidx.drawerlayout`、`androidx.cardview` | Activity、生命周期等 |
 | APK 签名库 | `com.android.tools.build:apksig` | 打 APK 用 |
 | HTTP 客户端 | `com.squareup.okhttp3:okhttp`、`com.squareup.okio:okio` | 网络请求(okhttp 的运行依赖就是 okio) |
 | JSON 解析 | `com.google.code.gson:gson` | Gson 反射解析(带 TypeToken 泛型的用法两边都可用) |

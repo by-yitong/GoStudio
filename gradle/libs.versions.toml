@@ -13,6 +13,7 @@ kotlinxCoroutines = "1.10.2"
 material = "1.12.0"
 apksig = "8.5.2"
 drawerlayout = "1.2.0"
+cardview = "1.0.0"
 junit = "4.13.2"
 truth = "1.4.5"
 json = "20240303"
@@ -53,6 +54,7 @@ androidx-material-icons-extended = { group = "androidx.compose.material", name =
 permissions-dispatcher-processor = { module = "com.github.permissions-dispatcher:permissionsdispatcher-processor", version.ref = "permissionsDispatcher" }
 com-google-android-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-drawerlayout = { group = "androidx.drawerlayout", name = "drawerlayout", version.ref = "drawerlayout" }
+androidx-cardview = { group = "androidx.cardview", name = "cardview", version.ref = "cardview" }
 androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activityCompose" }
 com-android-tools-build-apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
 junit4 = { group = "junit", name = "junit", version.ref = "junit" }

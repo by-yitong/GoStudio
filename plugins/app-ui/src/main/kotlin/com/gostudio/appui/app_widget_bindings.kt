@@ -30,7 +30,9 @@ private val binding_supported_tags = setOf(
     "TextView", "Button", "EditText", "AutoCompleteTextView", "ImageView", "ImageButton",
     "CheckBox", "RadioButton", "Switch", "ToggleButton", "ProgressBar", "SeekBar", "RatingBar",
     "Space", "View", "Spinner", "ListView", "GridView", "DatePicker", "TimePicker",
-    "CalendarView", "NumberPicker", "Chronometer", "TextClock", "VideoView", "WebView"
+    "CalendarView", "NumberPicker", "Chronometer", "TextClock", "VideoView", "WebView",
+    "DrawerLayout", "CardView", "Chip", "ChipGroup", "TextInputLayout", "MaterialDivider", "Toolbar",
+    "FloatingActionButton"
 )
 
 private fun go_field_name(id: String, used: MutableSet<String>): String {
@@ -165,9 +167,9 @@ fun insert_bind_call(entry_content: String, bind_func: String): bind_call_insert
 
 private val text_widgets = setOf(
     "TextView", "EditText", "AutoCompleteTextView", "Button", "CheckBox",
-    "RadioButton", "Switch", "ToggleButton", "Chronometer", "TextClock"
+    "RadioButton", "Switch", "ToggleButton", "Chip", "Chronometer", "TextClock"
 )
-private val checked_widgets = setOf("CheckBox", "RadioButton", "Switch", "ToggleButton")
+private val checked_widgets = setOf("CheckBox", "RadioButton", "Switch", "ToggleButton", "Chip")
 private val adapter_widgets = setOf("Spinner", "ListView", "GridView")
 
 data class component_event_template(
