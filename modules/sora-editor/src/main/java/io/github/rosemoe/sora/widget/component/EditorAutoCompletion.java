@@ -303,8 +303,10 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
      * 放下全部候选项需要的高度，不超过当前允许的最大高度；还没有候选项时保持现有高度
      */
     protected int wantedHeight() {
-        int contentHeight = adapter.getItemHeight() * adapter.getCount();
-        return contentHeight > 0 ? Math.min(contentHeight, maxHeight) : getHeight();
+        // 适配器要等候选发布过一次才能取行高(那之前它还没连到窗口上),没有候选项时保持现有高度
+        int count = adapter.getCount();
+        if (count == 0) return getHeight();
+        return Math.min(adapter.getItemHeight() * count, maxHeight);
     }
 
     /**
