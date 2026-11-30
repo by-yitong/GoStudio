@@ -125,6 +125,31 @@ object Chars {
     }
 
     /**
+     * Get the dot-separated segment of the word [start, end) that holds [pressed].
+     *
+     * @return The segment's start and end, or `null` when the word has nothing to narrow down to.
+     */
+    @JvmStatic
+    fun pressedSegment(text: CharSequence, start: Int, end: Int, pressed: Int): Pair<Int, Int>? {
+        if (end <= start || pressed < start || pressed > end) return null
+        val anchor = if (pressed == end) pressed - 1 else pressed
+        if (!isSegmentChar(text, anchor)) return null
+        var segmentStart = anchor
+        while (segmentStart > start && isSegmentChar(text, segmentStart - 1)) segmentStart--
+        var segmentEnd = anchor + 1
+        while (segmentEnd < end && isSegmentChar(text, segmentEnd)) segmentEnd++
+        if (segmentStart == start && segmentEnd == end) return null
+        return segmentStart to segmentEnd
+    }
+
+    private fun isSegmentChar(text: CharSequence, index: Int): Boolean {
+        val char = text[index]
+        return char.isLetterOrDigit() || char == '_' ||
+            (char == '.' && index > 0 && index + 1 < text.length &&
+                text[index - 1].isDigit() && text[index + 1].isDigit())
+    }
+
+    /**
      * Find the next/previous offset after/before [offset] skipping all the whitespaces.
      *
      * @param text The text.

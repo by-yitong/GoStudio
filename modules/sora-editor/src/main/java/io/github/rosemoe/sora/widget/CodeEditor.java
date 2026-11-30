@@ -3894,7 +3894,8 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
      */
     public void selectCurrentWord() {
         final var left = getCursor().left();
-        selectWord(left.line, left.column);
+        final var range = getWordRange(left.line, left.column);
+        selectRange(range);
     }
 
     /**
@@ -3907,7 +3908,20 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
         final var range = getWordRange(line, column);
         final var start = range.getStart();
         final var end = range.getEnd();
-        setSelectionRegion(start.line, start.column, end.line, end.column, SelectionChangeEvent.CAUSE_LONG_PRESS);
+        if (start.line != end.line) {
+            selectRange(range);
+            return;
+        }
+        final var segment = Chars.pressedSegment(getText().getLine(line), start.column, end.column, column);
+        if (segment == null) {
+            selectRange(range);
+            return;
+        }
+        setSelectionRegion(line, segment.getFirst(), line, segment.getSecond(), SelectionChangeEvent.CAUSE_LONG_PRESS);
+    }
+
+    private void selectRange(TextRange range) {
+        setSelectionRegion(range.getStart().line, range.getStart().column, range.getEnd().line, range.getEnd().column, SelectionChangeEvent.CAUSE_LONG_PRESS);
     }
 
     /**
