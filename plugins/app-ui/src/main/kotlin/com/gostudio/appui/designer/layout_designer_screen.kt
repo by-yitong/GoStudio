@@ -182,7 +182,8 @@ internal fun designer_screen(
             placement: Map<String, String> = emptyMap(),
             positioned: Boolean = false
         ) {
-            val node = new_node(tag, doc.tree, uids)
+            val parent = container?.takeIf { it.is_container } ?: doc.tree
+            val node = new_node(tag, doc.tree, uids, horizontal_parent = is_horizontal_container(parent))
             if (positioned) apply_free_position(node, placement) else node.attrs.putAll(placement)
             doc.tree = insert_node(doc.tree, node, container, index)
             commit(select_uid = node.uid, merge_key = "add:${node.uid}")
@@ -232,6 +233,7 @@ internal fun designer_screen(
                 } else {
                     pieces.forEach { piece ->
                         release_empty_container_size(parent)
+                        fit_example_piece(piece, parent)
                         parent.children.add(piece)
                         piece.parent = parent
                         reassign_ids(piece, doc.tree ?: parent)

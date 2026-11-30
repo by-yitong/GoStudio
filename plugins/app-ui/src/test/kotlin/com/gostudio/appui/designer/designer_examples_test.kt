@@ -88,6 +88,23 @@ class designer_examples_test {
         assertThat(panel_tabs_for(groups, is_root = true)).doesNotContain("事件")
     }
 
+    @Test
+    fun `an example block fills the width of the layout it lands in unless that layout is horizontal`() {
+        fun layout(tag: String, vararg attrs: Pair<String, String>) = d_node(tag, attrs.toMap().toMutableMap(), uid = 0)
+
+        val column = layout("LinearLayout")
+        fit_example_piece(column, layout("FrameLayout"))
+        assertThat(column.attrs["layout_width"]).isEqualTo("match_parent")
+
+        val in_row = layout("LinearLayout")
+        fit_example_piece(in_row, layout("LinearLayout", "orientation" to "horizontal"))
+        assertThat(in_row.attrs).doesNotContainKey("layout_width")
+
+        val fixed = layout("LinearLayout", "layout_width" to "220dp")
+        fit_example_piece(fixed, layout("FrameLayout"))
+        assertThat(fixed.attrs["layout_width"]).isEqualTo("220dp")
+    }
+
     private fun subtree_tags(node: d_node): List<String> = listOf(node.tag) + node.children.flatMap(::subtree_tags)
 }
 

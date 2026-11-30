@@ -740,7 +740,17 @@ private val EMPTY_SIZED_CONTAINERS = setOf(
     "GridLayout", "TableLayout", "TableRow", "RadioGroup", "CardView", "ChipGroup", "TextInputLayout"
 )
 
-internal fun default_attrs(tag: String, root: d_node, sized_when_empty: Boolean = true): MutableMap<String, String> {
+private val HORIZONTAL_CAPABLE_CONTAINERS = setOf("LinearLayout", "RadioGroup")
+
+internal fun is_horizontal_container(node: d_node?): Boolean =
+    node != null && node.tag in HORIZONTAL_CAPABLE_CONTAINERS && node.attrs["orientation"] == "horizontal"
+
+internal fun default_attrs(
+    tag: String,
+    root: d_node,
+    sized_when_empty: Boolean = true,
+    horizontal_parent: Boolean = false
+): MutableMap<String, String> {
     val m = mutableMapOf(
         "layout_width" to "wrap_content",
         "layout_height" to "wrap_content",
@@ -793,9 +803,17 @@ internal fun default_attrs(tag: String, root: d_node, sized_when_empty: Boolean 
             m.remove("layout_marginTop")
         }
     }
-    if (sized_when_empty && tag in EMPTY_SIZED_CONTAINERS) {
-        if (m["layout_width"] == "wrap_content") m["layout_width"] = EMPTY_CONTAINER_WIDTH
-        if (m["layout_height"] == "wrap_content") m["layout_height"] = EMPTY_CONTAINER_HEIGHT
+    if (tag in EMPTY_SIZED_CONTAINERS) {
+        if (sized_when_empty) {
+            if (m["layout_width"] == "wrap_content") {
+                m["layout_width"] = if (horizontal_parent) EMPTY_CONTAINER_WIDTH else "match_parent"
+            }
+            if (m["layout_height"] == "wrap_content") m["layout_height"] = EMPTY_CONTAINER_HEIGHT
+        } else {
+            if (m["layout_width"] == "wrap_content") m["layout_width"] = "match_parent"
+            if (m["layout_height"] == "wrap_content") m["layout_height"] = "match_parent"
+            m.remove("layout_marginTop")
+        }
     }
     return m
 }

@@ -26,9 +26,14 @@ internal fun new_node(
     tag: String,
     root: d_node?,
     uids: designer_uids,
-    sized_when_empty: Boolean = root != null
+    sized_when_empty: Boolean = root != null,
+    horizontal_parent: Boolean = false
 ): d_node =
-    d_node(tag, default_attrs(tag, root ?: d_node("", uid = uids.next()), sized_when_empty), uid = uids.next())
+    d_node(
+        tag,
+        default_attrs(tag, root ?: d_node("", uid = uids.next()), sized_when_empty, horizontal_parent),
+        uid = uids.next()
+    )
 
 internal fun release_empty_container_size(container: d_node) {
     if (container.children.isNotEmpty()) return

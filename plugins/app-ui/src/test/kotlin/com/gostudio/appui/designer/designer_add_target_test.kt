@@ -61,39 +61,63 @@ class designer_add_target_test {
     }
 
     @Test
-    fun `an empty layout starts with a size it can be found by`() {
+    fun `a new layout fills the width and starts with a height it can be found by`() {
         val uids = designer_uids()
 
         val column = new_node("LinearLayout", node("LinearLayout"), uids)
-        assertThat(column.attrs["layout_width"]).isEqualTo("160dp")
+        assertThat(column.attrs["layout_width"]).isEqualTo("match_parent")
         assertThat(column.attrs["layout_height"]).isEqualTo("96dp")
 
         val card = new_node("CardView", node("LinearLayout"), uids)
         assertThat(card.attrs["layout_width"]).isEqualTo("match_parent")
         assertThat(card.attrs["layout_height"]).isEqualTo("96dp")
 
+        val frame = new_node("FrameLayout", node("FrameLayout"), uids)
+        assertThat(frame.attrs["layout_width"]).isEqualTo("match_parent")
+        assertThat(frame.attrs["layout_height"]).isEqualTo("96dp")
+
         val text = new_node("TextView", node("LinearLayout"), uids)
         assertThat(text.attrs["layout_width"]).isEqualTo("wrap_content")
         assertThat(text.attrs["layout_height"]).isEqualTo("wrap_content")
-
-        val root = new_node("LinearLayout", null, uids)
-        assertThat(root.attrs["layout_width"]).isEqualTo("wrap_content")
-        assertThat(root.attrs["layout_height"]).isEqualTo("wrap_content")
     }
 
     @Test
-    fun `the first child releases the placeholder size, later children leave the sizes alone`() {
-        val box = node("FrameLayout", "layout_width" to "160dp", "layout_height" to "96dp")
+    fun `inside a horizontal layout a new layout keeps a placeholder width so it does not push its neighbours out`() {
+        val uids = designer_uids()
+        val row = node("LinearLayout", "orientation" to "horizontal")
+
+        val in_row = new_node("LinearLayout", row, uids, horizontal_parent = is_horizontal_container(row))
+
+        assertThat(in_row.attrs["layout_width"]).isEqualTo("160dp")
+        assertThat(in_row.attrs["layout_height"]).isEqualTo("96dp")
+        assertThat(is_horizontal_container(node("LinearLayout", "orientation" to "vertical"))).isFalse()
+        assertThat(is_horizontal_container(node("RadioGroup", "orientation" to "horizontal"))).isTrue()
+        assertThat(is_horizontal_container(node("FrameLayout", "orientation" to "horizontal"))).isFalse()
+        assertThat(is_horizontal_container(null)).isFalse()
+    }
+
+    @Test
+    fun `a layout added as the root fills the screen`() {
+        val root = new_node("LinearLayout", null, designer_uids())
+
+        assertThat(root.attrs["layout_width"]).isEqualTo("match_parent")
+        assertThat(root.attrs["layout_height"]).isEqualTo("match_parent")
+        assertThat(root.attrs).doesNotContainKey("layout_marginTop")
+    }
+
+    @Test
+    fun `the first child gives the placeholder height back to wrap content and a filled width stays filled`() {
+        val box = node("FrameLayout", "layout_width" to "match_parent", "layout_height" to "96dp")
         val root = node("LinearLayout", children = listOf(box))
 
         insert_node(root, node("TextView"), box, 0)
 
-        assertThat(box.attrs["layout_width"]).isEqualTo("wrap_content")
+        assertThat(box.attrs["layout_width"]).isEqualTo("match_parent")
         assertThat(box.attrs["layout_height"]).isEqualTo("wrap_content")
 
-        box.attrs["layout_width"] = "160dp"
+        box.attrs["layout_height"] = "96dp"
         insert_node(root, node("TextView"), box, 1)
-        assertThat(box.attrs["layout_width"]).isEqualTo("160dp")
+        assertThat(box.attrs["layout_height"]).isEqualTo("96dp")
 
         val own_size = node("LinearLayout", "layout_width" to "220dp", "layout_height" to "96dp")
         root.children.add(own_size).let { own_size.parent = root }
@@ -101,7 +125,13 @@ class designer_add_target_test {
         assertThat(own_size.attrs["layout_width"]).isEqualTo("220dp")
         assertThat(own_size.attrs["layout_height"]).isEqualTo("wrap_content")
 
-        val empty = node("LinearLayout", "layout_width" to "160dp", "layout_height" to "96dp")
+        val in_row = node("LinearLayout", "layout_width" to "160dp", "layout_height" to "96dp")
+        root.children.add(in_row).let { in_row.parent = root }
+        insert_node(root, node("TextView"), in_row, 0)
+        assertThat(in_row.attrs["layout_width"]).isEqualTo("wrap_content")
+        assertThat(in_row.attrs["layout_height"]).isEqualTo("wrap_content")
+
+        val empty = node("LinearLayout", "layout_height" to "96dp")
         release_empty_container_size(empty)
         assertThat(empty.attrs["layout_height"]).isEqualTo("wrap_content")
     }

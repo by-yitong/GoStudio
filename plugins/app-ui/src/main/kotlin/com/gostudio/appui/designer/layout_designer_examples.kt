@@ -645,6 +645,10 @@ internal fun example_pieces_for(sample: d_node, container_tag: String?): List<d_
     return if (same_direction) sample.children.toList() else listOf(sample)
 }
 
+internal fun fit_example_piece(piece: d_node, parent: d_node) {
+    if ("layout_width" !in piece.attrs && !is_horizontal_container(parent)) piece.attrs["layout_width"] = "match_parent"
+}
+
 internal fun example_target_for(selected: d_node?, root: d_node?): d_node? {
     val target = add_target_for(selected).container ?: root ?: return null
     val only_child = target.children.singleOrNull()
