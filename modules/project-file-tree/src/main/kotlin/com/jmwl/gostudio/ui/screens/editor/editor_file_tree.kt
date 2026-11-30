@@ -5,6 +5,7 @@ import com.jmwl.gostudio.editor.model.editor_file_node
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -276,7 +277,6 @@ private fun file_tree_row(
     on_click: () -> Unit,
     on_long_press: () -> Unit
 ) {
-    val file_icon = editor_file_icon(node.name)
     val indent_width = if (node.depth > 0) (node.depth * 24).dp else 8.dp
     val icon_gap = 8.dp
     val icon_slot_width = if (node.is_directory) 41.dp else 34.dp
@@ -387,19 +387,17 @@ private fun file_tree_row(
                         .offset(x = indent_width + icon_gap)
                         .size(16.dp)
                 )
-                Icon(
-                    painter = painterResource(if (expanded) R.drawable.ic_folder_opened else R.drawable.ic_folder),
+                Image(
+                    painter = painterResource(editor_folder_icon_res(node.name, expanded)),
                     contentDescription = null,
-                    tint = Color(0xFF004DEA),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(icon_size)
                 )
             } else {
-                Icon(
-                    imageVector = file_icon.icon,
+                Image(
+                    painter = painterResource(editor_file_icon_res(node.name, colors.dark)),
                     contentDescription = null,
-                    tint = file_icon.tint,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(icon_size)

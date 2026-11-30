@@ -68,10 +68,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.luminance
+import com.jmwl.gostudio.ui.screens.editor.editor_file_icon_res
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -273,11 +277,9 @@ fun editor_tabs_bar(
                                 Spacer(modifier = Modifier.width(4.dp))
                             }
 
-                            val tab_icon = editor_file_icon(tab.title)
-                            Icon(
-                                imageVector = tab_icon.icon,
+                            Image(
+                                painter = painterResource(editor_file_icon_res(tab.title, colors.editor_bg.luminance() < 0.5f)),
                                 contentDescription = null,
-                                tint = tab_icon.tint,
                                 modifier = Modifier.size(14.dp)
                             )
 

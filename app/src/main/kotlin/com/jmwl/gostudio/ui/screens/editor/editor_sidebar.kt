@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
 import com.jmwl.gostudio.pluginruntime.view_def
 import com.jmwl.gostudio.project_file_tree.project_file_tree_colors
 import com.jmwl.gostudio.ui.dialogs.editor.file_tree_extra_action
@@ -163,7 +164,8 @@ internal fun editor_sidebar(
                                     editor_icon = colors.editor_icon,
                                     editor_text = colors.editor_text,
                                     danger = colors.danger,
-                                    danger_bg = colors.danger_bg
+                                    danger_bg = colors.danger_bg,
+                                    dark = colors.editor_bg.luminance() < 0.5f
                                 ),
                                 modifier = Modifier.fillMaxSize()
                             )

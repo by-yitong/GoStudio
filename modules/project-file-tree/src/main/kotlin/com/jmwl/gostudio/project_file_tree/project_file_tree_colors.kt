@@ -10,5 +10,6 @@ data class project_file_tree_colors(
     val editor_icon: Color,
     val editor_text: Color,
     val danger: Color,
-    val danger_bg: Color
+    val danger_bg: Color,
+    val dark: Boolean = true
 )

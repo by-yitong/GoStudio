@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+        <path android:pathData="M15.885 2.1 C8.785 2.1 9.234 5.17 9.234 5.17 L9.234 8.36 L15.986 8.36 L15.986 9.36 L6.545 9.36 C6.545 9.36 2 8.8 2 16.005 C2 23.21 6.013 22.917 6.013 22.917 L8.33 22.917 L8.33 19.556 C8.33 19.556 8.2 15.543 12.23 15.543 L18.992 15.543 C18.992 15.543 22.764 15.603 22.764 11.891 L22.764 5.8 C22.764 5.8 23.336 2.088 15.922 2.088 Z M12.153 4.237 C12.644 4.225 13.094 4.509 13.293 4.958 C13.492 5.407 13.402 5.931 13.063 6.287 C12.725 6.643 12.206 6.76 11.747 6.584 C11.289 6.407 10.982 5.972 10.97 5.481 L10.97 5.461 C10.97 5.139 11.098 4.83 11.326 4.603 C11.553 4.375 11.862 4.247 12.184 4.247 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient xmlns:android="http://schemas.android.com/apk/res/android" android:type="linear" android:startX="4.767" android:startY="4.823" android:endX="18.024" android:endY="18.110" android:startColor="#FF387EB8" android:endColor="#FF366994" android:tileMode="clamp"/>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M16.085 29.91 C23.185 29.91 22.736 26.83 22.736 26.83 L22.736 23.65 L15.985 23.65 L15.985 22.65 L25.455 22.65 C25.455 22.65 30 23.158 30 15.995 C30 8.832 25.987 9.083 25.987 9.083 L23.64 9.083 L23.64 12.4 C23.64 12.4 23.77 16.413 19.74 16.413 L12.975 16.413 C12.975 16.413 9.2 16.356 9.2 20.068 L9.2 26.2 C9.2 26.2 8.628 29.912 16.042 29.912 L16.082 29.912 Z M19.817 27.763 C19.326 27.775 18.876 27.491 18.677 27.042 C18.478 26.593 18.568 26.069 18.907 25.713 C19.245 25.357 19.764 25.24 20.223 25.416 C20.681 25.593 20.988 26.028 21 26.519 L21 26.549 C21 27.219 20.456 27.763 19.786 27.763 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient xmlns:android="http://schemas.android.com/apk/res/android" android:type="linear" android:startX="12.628" android:startY="13.459" android:endX="27.778" android:endY="26.745" android:startColor="#FFFFE052" android:endColor="#FFFFC331" android:tileMode="clamp"/>
+            </aapt:attr>
+        </path>
+</vector>

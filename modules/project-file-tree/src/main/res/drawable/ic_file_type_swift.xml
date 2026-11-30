@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+        <path android:pathData="M19.422 4.007 C19.422 4.007 25.639 7.561 27.266 13.207 C28.732 18.307 27.558 20.741 27.558 20.741 C28.308 21.558 28.899 22.507 29.3 23.541 C30.118 24.889 30.226 26.551 29.59 27.994 C29.59 27.994 29.49 25.914 26.39 25.483 C23.549 25.083 22.516 27.849 17.09 27.715 C10.986 27.6 5.335 24.468 2 19.354 C4.651 20.8 8.124 23.045 12.449 22.7 C16.774 22.355 17.677 21.026 17.677 21.026 C12.816 17.178 8.513 12.674 4.891 7.643 C8.291 10.488 16.713 16.15 16.517 16.006 C13.437 12.995 10.619 9.728 8.092 6.24 C8.092 6.24 20.728 16.629 21.745 16.563 C22.163 15.702 24.324 11.245 19.421 4.006 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient xmlns:android="http://schemas.android.com/apk/res/android" android:type="linear" android:startX="16.440" android:startY="13.607" android:endX="15.720" android:endY="27.999" android:startColor="#FFF88535" android:endColor="#FFFD2221" android:tileMode="clamp"/>
+            </aapt:attr>
+        </path>
+</vector>
