@@ -39,9 +39,14 @@ fun MarkdownCodeHighlighterRegistry.withEditorHighlighter(editorContextProvider:
 
 class EditorMarkdownCodeHighlighter(
     val editorLanguage: Language,
-    val editorSchema: EditorColorScheme
+    private val schemaProvider: () -> EditorColorScheme
 ) :
     AsyncMarkdownCodeHighlighter() {
+
+    constructor(editorLanguage: Language, editorSchema: EditorColorScheme) : this(editorLanguage, { editorSchema })
+
+    val editorSchema: EditorColorScheme
+        get() = schemaProvider()
 
     private val mutex = Mutex()
 

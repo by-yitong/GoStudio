@@ -16,9 +16,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.jmwl.gostudio.ui.components.install_host_code_editor_factory
 import com.jmwl.gostudio.utils.app_lifecycle_observer
+import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
 import io.github.rosemoe.sora.langs.textmate.registry.FileProviderRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.GrammarRegistry
+import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
+import io.github.rosemoe.sora.lsp.editor.text.MarkdownCodeHighlighterRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import org.eclipse.tm4e.core.internal.oniguruma.Oniguruma
 import java.io.File
@@ -68,6 +71,7 @@ class gostudio_application : Application() {
         plugin_manager.release_builtin_plugins(this)
 
         init_textmate()
+        install_markdown_code_highlighter()
         install_host_code_editor_factory()
 
         com.jmwl.gostudio.plugins.host.plugin_host.init(this)
@@ -105,6 +109,22 @@ class gostudio_application : Application() {
             textmate_initialized = true
         } catch (e: Exception) {
             logger_manager.e("gostudio_application", "Failed to init TextMate: ${e.message}", e)
+        }
+    }
+
+    private fun install_markdown_code_highlighter() {
+        if (!textmate_initialized) return
+        val token_scheme = runCatching {
+            TextMateColorScheme.create(ThemeRegistry.getInstance())
+        }.getOrNull() ?: return
+        with(MarkdownCodeHighlighterRegistry.global) {
+            addAlias("golang", "go")
+            withProvider(
+                com.jmwl.gostudio.lsp.markdown_code_highlighter_provider(
+                    ::create_textmate_language,
+                    token_scheme
+                )
+            )
         }
     }
 

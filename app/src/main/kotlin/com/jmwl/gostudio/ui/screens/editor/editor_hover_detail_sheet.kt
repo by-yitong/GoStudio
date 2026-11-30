@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.lsp.gopls.gopls_hover_detail
+import com.jmwl.gostudio.ui.components.highlight_code
+import com.jmwl.gostudio.ui.components.markdown_text
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 /**
@@ -129,8 +131,7 @@ internal fun editor_hover_detail_sheet(
                         ) {
                             detail?.signature?.let { signature ->
                                 Text(
-                                    text = signature,
-                                    color = colors.dialog_text,
+                                    text = highlight_code(signature, "go", colors),
                                     fontSize = 12.sp,
                                     lineHeight = 18.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -141,14 +142,9 @@ internal fun editor_hover_detail_sheet(
                                         .padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
-                            detail?.documentation?.let { documentation ->
+                            detail?.documentation?.takeIf { it.isNotBlank() }?.let { documentation ->
                                 if (detail.signature != null) Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = documentation,
-                                    color = colors.dialog_text,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp
-                                )
+                                markdown_text(text = documentation, color = colors.dialog_text)
                             }
                         }
                     }
