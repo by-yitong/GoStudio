@@ -41,6 +41,7 @@ KEEP_PREFIXES=(
   "androidx.activity."
   "androidx.lifecycle."
   "androidx.drawerlayout."
+  "androidx.cardview."
   "com.android.apksig."
 )
 

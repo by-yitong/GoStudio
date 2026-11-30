@@ -938,3 +938,14 @@ com.android.apksig.**(已有规则)
 ## 17. 接口等级 2:AI 助手、编辑器侧边面板、首页扩展点、编辑器现场
 
 等级 2 补齐三类能力。一,编辑器里需要 AI 与小工具,但现有的整页容器会把人带回主界面、打断编辑状态,所以新增 `editor.side` 容器与 `ui.openSide`:面板从编辑器右侧滑入,不离开编辑现场。二,AI 不再由宿主内置:宿主不内置任何 AI 实现,只认清单里的 `assistant` 声明,把工具栏、选中、错误面板等入口交给「默认 AI 助手」,因此可以同时装多个助手插件。三,首页开放 `homeTabs` / `homeCards` 两个轻量扩展点,配套 `context.editor`(现场与诊断)、`context.secrets`(加密存储)、`context.peers`(发现其他插件)。旧的 AI / Git / 学习 / JSON 转 Go 实现将整体迁成内置插件,与第三方插件走同一套接口。旧实现已删除,宿主不再包含任何 AI / Git / 学习 / JSON 转换的业务代码。
+
+## 18. 接口等级 3:插件教程
+
+等级 3 只加一类声明式插槽:`tutorials`。功能拆成插件以后(AI 助手、Git、App 界面各是一个插件),教程应当跟着功能走——由提供功能的插件自己写、随自己的版本更新;学习插件(`com.gostudio.learn`)负责统一呈现:它读注册表里所有已启用插件的教程,和自带的 Go 课程一起列在首页「学习」页,按教程的 `category` 分组(缺省用插件名)。用户停用某个插件,它的教程随之消失。
+
+- **清单**:`tutorials[]`,每个教程有 `id` / `title` / `summary` / `category` / `lessons[]`,每课有 `id` / `title` / `file`(相对于插件包 `assets/` 的 Markdown 文件)。校验:`api ≥ 3`、每个插件最多 5 个、id 合法且不重复、`file` 是 `assets/` 内的相对路径且以 `.md` 结尾、每个教程至少一课。课程正文不解析进注册表:注册表只存目录,学习页打开时才读文件。
+- **注册表**:`registry.tutorials: StateFlow<List<tutorial_def>>`,和其他贡献一样按插件汇总、随停用撤下。
+- **服务**:`context.tutorials.all: List<Tutorial>`。`Tutorial` 带所属插件的 `owner_id` / `owner_name` 和 `assets_dir`(找不到插件记录时为 null),课程文件由使用方自己读。接口只加不改:新接口 `Tutorials` 在 `PluginContext` 里带默认实现(等级低于 3 的宿主上是空列表),`PluginApi.LEVEL` 升到 3,接口快照随之更新。
+- **学习页的呈现**:每课按 Markdown 的 `#` / `##` / `###` 标题分成几步,支持正文(`**粗体**`、`` `行内代码` ``)、列表、代码块和提示框;进度按「插件 id / 教程 id / 课程 id」记录。读不到或空白的课跳过,一课不剩的教程不显示。
+
+Markdown 子集的写法见 `docs/plugins/extension-points.md`。
