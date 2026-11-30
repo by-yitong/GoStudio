@@ -1,5 +1,6 @@
 package com.gostudio.appui
 
+import com.gostudio.appui.designer.designer_build_state
 import com.gostudio.appui.designer.designer_input
 import com.gostudio.appui.designer.designer_result
 import com.gostudio.appui.runtime.apk_packer
@@ -16,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +58,62 @@ internal class app_ui_commands(private val services: PluginContext) {
             } else {
                 services.ui.toast("构建失败")
             }
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    suspend fun run_from_designer(project: ProjectHandle, state: designer_build_state) {
+        if (!enter_busy()) {
+            services.ui.toast("任务正在运行中")
+            return
+        }
+        val process_ref = AtomicReference<ProcessHandle?>(null)
+        try {
+            upgrade_sdk(project)
+            val settings = read_app_project_settings(services.workspace, project)
+            val bin_dir = File(project.root, "bin").apply { mkdirs() }
+            val output = File(bin_dir, HOST_BINARY_NAME).absolutePath
+            withContext(Dispatchers.Main) {
+                state.reset()
+                state.running = true
+                state.append("正在构建…")
+            }
+            val ok = try {
+                coroutineScope {
+                    val handle = services.processes.start(
+                        ProcessSpec(
+                            command = go_build_command(settings) + " -o " + shell_quote(output) + " " + shell_quote(settings.run_entry),
+                            workingDir = project.root.absolutePath,
+                            env = mapOf("GOOS" to settings.goos, "GOARCH" to settings.goarch)
+                        )
+                    )
+                    process_ref.set(handle)
+                    val stdout_job = launch { for (line in handle.stdout) withContext(Dispatchers.Main) { state.append(line) } }
+                    val stderr_job = launch { for (line in handle.stderr) withContext(Dispatchers.Main) { state.append(line) } }
+                    val code = handle.awaitExit()
+                    stdout_job.join()
+                    stderr_job.join()
+                    code == 0
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    process_ref.get()?.stop()
+                    withContext(Dispatchers.Main) {
+                        state.append("构建已停止")
+                        state.finish(true)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    state.append("错误: ${e.message}")
+                    state.finish(false)
+                }
+                false
+            }
+            withContext(Dispatchers.Main) { state.finish(ok) }
+            if (ok) services.ui.openScreen("runtime", input = project.root.absolutePath)
         } finally {
             busy.set(false)
         }

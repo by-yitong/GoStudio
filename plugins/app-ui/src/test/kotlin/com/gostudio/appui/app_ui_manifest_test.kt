@@ -1,5 +1,6 @@
 package com.gostudio.appui
 
+import com.gostudio.appui.designer.designer_settings
 import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.PluginApi
 import com.jmwl.gostudio.pluginruntime.plugin_manifest_parser
@@ -49,10 +50,20 @@ class app_ui_manifest_test {
     }
 
     @Test
-    fun `runtime view has empty title so the host hides the top bar`() {
+    fun `runtime and designer views have empty titles so the host hides its top bar`() {
         val views = manifest().views.associateBy { it.id }
         assertThat(views["runtime"]!!.title).isEmpty()
-        assertThat(views["designer"]!!.title).isNotEmpty()
+        assertThat(views["designer"]!!.title).isEmpty()
+    }
+
+    @Test
+    fun `designer settings are declared for the plugin detail page`() {
+        val settings = manifest().configurations.associateBy { it.key }
+        val auto_open = settings[designer_settings.SETTING_OPEN_PROPERTIES_AFTER_ADD]!!
+
+        assertThat(auto_open.type).isEqualTo("boolean")
+        assertThat(auto_open.default).isEqualTo(false)
+        assertThat(auto_open.scope).isEqualTo("plugin")
     }
 
     @Test

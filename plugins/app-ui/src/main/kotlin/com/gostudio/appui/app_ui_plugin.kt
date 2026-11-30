@@ -25,7 +25,7 @@ class app_ui_plugin : GostudioPlugin {
         }
         context.views.register("designer") { scope ->
             CompositionLocalProvider(local_appui_icons provides icons) {
-                designer_view(scope, context)
+                designer_view(scope, context, commands)
             }
         }
         context.commands.register("run") { args -> commands.run(args) }

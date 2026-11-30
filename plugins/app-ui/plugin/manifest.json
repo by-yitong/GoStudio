@@ -18,6 +18,14 @@
       "type": "boolean",
       "default": true,
       "scope": "plugin"
+    },
+    {
+      "key": "openPropertiesAfterAdd",
+      "title": "添加组件后打开属性",
+      "description": "可视化设计器里每添加一个组件就自动打开它的属性面板。默认不打开：选中组件后再点一下，或者点预览下面的「属性」",
+      "type": "boolean",
+      "default": false,
+      "scope": "plugin"
     }
   ],
   "commands": [
@@ -33,7 +41,7 @@
     { "location": "editor.more", "command": "bindings", "when": { "projectKind": "app-ui-project" } }
   ],
   "views": [
-    { "id": "designer", "title": "可视化设计器", "icon": "Edit", "container": "screen" },
+    { "id": "designer", "title": "", "icon": "Edit", "container": "screen" },
     { "id": "runtime", "title": "", "icon": "PlayArrow", "container": "screen" }
   ],
   "projectTemplates": [
