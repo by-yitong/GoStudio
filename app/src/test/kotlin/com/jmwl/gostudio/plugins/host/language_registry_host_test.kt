@@ -85,7 +85,8 @@ class language_registry_host_test {
         install(
             language("go", extensions = listOf(".go"), line_comment = "//", block_comment = listOf("/*", "*/")),
             language("json", extensions = listOf(".json")),
-            language("dotenv", extensions = listOf(".env"), line_comment = "#")
+            language("dotenv", extensions = listOf(".env"), line_comment = "#"),
+            language("xml", extensions = listOf(".xml"), block_comment = listOf("<!--", "-->"))
         )
         assertThat(language_registry_host.line_comment_for("main.go")).isEqualTo("//")
         assertThat(language_registry_host.block_comment_for("main.go")).containsExactly("/*", "*/").inOrder()
@@ -94,6 +95,20 @@ class language_registry_host_test {
         assertThat(language_registry_host.line_comment_for("a.json")).isNull()
         assertThat(language_registry_host.block_comment_for("a.json")).isNull()
         assertThat(language_registry_host.line_comment_for("main.py")).isNull()
+        assertThat(language_registry_host.line_comment_for("layout.xml")).isNull()
+        assertThat(language_registry_host.block_comment_for("layout.xml")).containsExactly("<!--", "-->").inOrder()
+    }
+
+    @Test
+    fun `builtin languages ship their grammar and configuration files`() {
+        val assets = File("src/main/assets")
+
+        assertThat(builtin_language_contributions.languages().map { it.id }).containsExactly("go", "json", "dotenv", "xml")
+        for (language in builtin_language_contributions.languages()) {
+            for (path in listOfNotNull(language.grammar_path, language.configuration_path)) {
+                assertThat(File(assets, path).isFile).isTrue()
+            }
+        }
     }
 
     @Test

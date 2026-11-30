@@ -155,6 +155,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.ui.graphics.vector.ImageVector
 
 object host_icon_registry {
 
@@ -337,10 +338,10 @@ object host_icon_registry {
         "UnfoldMore", "Waves",
         "AccessTime", "AddCircle", "Adjust", "Apps", "ArrowDownward", "ArrowDropDownCircle",
         "AspectRatio", "Bookmarks", "CalendarToday", "CheckBox", "CreditCard", "Crop",
-        "CropDin", "CropSquare", "DonutLarge", "Event", "Exposure", "FlipToFront",
+        "Crop169", "CropDin", "CropSquare", "DonutLarge", "Event", "Exposure", "FlipToFront",
         "GridView", "HorizontalRule", "ImageSearch", "Input", "LinearScale", "Movie",
         "Notes", "RadioButtonChecked", "Remove", "ShortText", "SpaceBar", "StarHalf",
         "SwapVert", "TableRows", "Timer", "ToggleOn", "VerticalSplit", "ViewAgenda",
-        "ViewStream", "Crop169"
+        "ViewStream"
     )
 }
