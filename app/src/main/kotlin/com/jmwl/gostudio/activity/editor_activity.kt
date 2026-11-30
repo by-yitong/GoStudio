@@ -135,6 +135,26 @@ class editor_activity : ComponentActivity() {
     private var sheet_actions by mutableStateOf(emptyList<com.jmwl.gostudio.lsp.gopls.gopls_code_action>())
     private var sheet_actions_loading by mutableStateOf(false)
     private var sheet_actions_job: Job? = null
+    private val quick_fix_controller: com.jmwl.gostudio.ui.screens.editor.editor_quick_fix_controller by lazy {
+        com.jmwl.gostudio.ui.screens.editor.editor_quick_fix_controller(
+            scope = lifecycleScope,
+            line_diagnostics = { line -> file_diagnostics.filter { it.line == line } },
+            request_actions = { target, line ->
+                val project = go_lsp_project()
+                val path = state.current_file_path
+                if (project == null || path == null) {
+                    emptyList()
+                } else {
+                    project.request_code_actions(File(path), target, line, quick_fix_only = true)
+                }
+            },
+            on_ready = { diagnostic, actions ->
+                sheet_diagnostic = diagnostic
+                sheet_actions = actions
+                sheet_actions_loading = false
+            }
+        )
+    }
     private var hover_sheet_open by mutableStateOf(false)
     private var hover_detail by mutableStateOf<com.jmwl.gostudio.lsp.gopls.gopls_hover_detail?>(null)
     private var hover_detail_loading by mutableStateOf(false)
@@ -664,6 +684,7 @@ class editor_activity : ComponentActivity() {
             tab.cursor_line = line
             tab.cursor_column = column
         }
+        if (changed_editor === editor) quick_fix_controller.attach(changed_editor)
     }
 
     private fun update_editor_settings(settings: editor_settings_state) {
@@ -2004,6 +2025,7 @@ class editor_activity : ComponentActivity() {
         update_history_state()
         editor.requestFocus()
         schedule_block_end_hints_update()
+        quick_fix_controller.attach(editor)
         connect_language_service_if_needed(tab)
     }
 
@@ -2161,11 +2183,12 @@ class editor_activity : ComponentActivity() {
     private fun refresh_file_diagnostics() {
         val project = go_lsp_project()
         val path = state.current_file_path
-        if (project == null || path == null) {
-            file_diagnostics = emptyList()
-            return
+        file_diagnostics = if (project == null || path == null) {
+            emptyList()
+        } else {
+            project.current_diagnostics(File(path))
         }
-        file_diagnostics = project.current_diagnostics(File(path))
+        quick_fix_controller.recheck()
     }
 
     /** 打开诊断详情弹层：跳到该行并异步查询快速修复。 */

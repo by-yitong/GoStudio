@@ -30,6 +30,7 @@ data class gopls_diagnostic(
 /** 一个可执行的快速修复（内部持有 lsp4j CodeAction，app 层只拿标题）。 */
 class gopls_code_action internal constructor(internal val action: CodeAction) {
     val title: String get() = action.title
+    val is_quick_fix: Boolean get() = action.kind?.startsWith("quickfix") == true
 }
 
 /** severity 枚举转 1..4 整数（缺省 3=信息）。 */
@@ -57,12 +58,14 @@ fun gopls_lsp_project.current_diagnostics(file: File): List<gopls_diagnostic> {
 
 /**
  * 请求 [line] 行（0 起始）相关的快速修复（textDocument/codeAction）。
+ * [quick_fix_only] 为 true 时只要修复类的动作，不带重构。
  * 超时 6s 或无结果返回空表。
  */
 suspend fun gopls_lsp_project.request_code_actions(
     file: File,
     editor: CodeEditor,
-    line: Int
+    line: Int,
+    quick_fix_only: Boolean = false
 ): List<gopls_code_action> = withTimeoutOrNull(6000L) {
     val lsp_editor = safe_editor(file) ?: return@withTimeoutOrNull emptyList()
     val request_manager = lsp_editor.requestManager ?: return@withTimeoutOrNull emptyList()
@@ -78,12 +81,12 @@ suspend fun gopls_lsp_project.request_code_actions(
     val params = CodeActionParams(
         lsp_editor.uri.createTextDocumentIdentifier(),
         Range(start, end),
-        CodeActionContext(line_diagnostics)
+        if (quick_fix_only) CodeActionContext(line_diagnostics, listOf("quickfix")) else CodeActionContext(line_diagnostics)
     )
     val result = request_manager.codeAction(params)?.await() ?: return@withTimeoutOrNull emptyList()
     result.mapNotNull { either ->
         either.right?.let { gopls_code_action(it) }
-    }
+    }.filter { !quick_fix_only || it.is_quick_fix }
 }.orEmpty()
 
 /**
