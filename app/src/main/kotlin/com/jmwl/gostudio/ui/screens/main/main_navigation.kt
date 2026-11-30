@@ -51,6 +51,7 @@ import com.jmwl.gostudio.plugins.host.ai_entry_action
 import com.jmwl.gostudio.plugins.host.ai_entry_route_of
 import com.jmwl.gostudio.plugins.host.assistant_registry
 import com.jmwl.gostudio.plugins.host.plugin_command_launcher
+import com.jmwl.gostudio.plugins.host.plugin_host
 import com.jmwl.gostudio.ui.dialogs.common.install_progress_dialog
 import com.jmwl.gostudio.ui.toast.app_toast
 import com.jmwl.gostudio.ui.dialogs.main.import_source_dialog
@@ -125,6 +126,15 @@ fun main_navigation(
         }
     }
 
+    fun open_plugin_settings(plugin_id: String) {
+        val pages = plugin_host.runtime.registry.settings_pages.value.filter { it.owner == plugin_id }
+        if (pages.size == 1) {
+            coroutine_scope.launch { main_plugin_navigator.open_page(plugin_id, pages.first().view, null) }
+        } else {
+            nav_controller.navigate("plugin_settings/$plugin_id")
+        }
+    }
+
     // 首页双击返回退出：第一次提示，2 秒内再按才退到后台
     var last_back_press_at by remember { mutableStateOf(0L) }
 
@@ -186,7 +196,7 @@ fun main_navigation(
                     recent_projects = recent_projects,
                     on_tools = { nav_controller.navigate("tools") },
                     on_plugins = { nav_controller.navigate("plugins") },
-                    on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") },
+                    on_open_plugin_settings = { plugin_id -> open_plugin_settings(plugin_id) },
                     on_terminal = on_terminal,
                     on_theme_click = { nav_controller.navigate("theme_settings") },
                     on_editor_theme_click = { nav_controller.navigate("editor_theme_settings") },
@@ -263,7 +273,19 @@ fun main_navigation(
                     on_about_click = { nav_controller.navigate("about") },
                     on_feedback_click = { nav_controller.navigate("feedback") },
                     on_plugins_click = { nav_controller.navigate("plugins") },
-                    on_open_plugin_detail = { plugin_id -> nav_controller.navigate("plugin_detail/$plugin_id") }
+                    on_open_plugin_settings = { plugin_id -> open_plugin_settings(plugin_id) }
+                )
+            }
+            page(
+                route = "plugin_settings/{id}",
+                arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
+            ) { entry ->
+                val plugin_id = entry.arguments?.getString("id").orEmpty()
+                com.jmwl.gostudio.ui.screens.main.plugin_detail_screen(
+                    plugin_id = plugin_id,
+                    on_back = { nav_controller.popBackStack() },
+                    on_open_log = { nav_controller.navigate("plugin_log/$plugin_id") },
+                    settings_only = true
                 )
             }
             page("about") {

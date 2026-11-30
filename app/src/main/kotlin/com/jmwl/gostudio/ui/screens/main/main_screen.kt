@@ -72,7 +72,7 @@ fun main_screen(
     on_open_project: () -> Unit = {},
     on_tools: () -> Unit = {},
     on_plugins: () -> Unit = {},
-    on_open_plugin_detail: (String) -> Unit = {},
+    on_open_plugin_settings: (String) -> Unit = {},
     on_terminal: () -> Unit = {},
     on_theme_click: () -> Unit = {},
     on_editor_theme_click: () -> Unit = {},
@@ -176,7 +176,7 @@ fun main_screen(
                         on_feedback_click = on_feedback_click,
                         on_tools_click = on_tools,
                         on_plugins_click = on_plugins,
-                        on_open_plugin_detail = on_open_plugin_detail
+                        on_open_plugin_settings = on_open_plugin_settings
                     )
                 }
                 else -> {
@@ -604,7 +604,7 @@ private fun settings_tab_page(
     on_feedback_click: () -> Unit,
     on_tools_click: () -> Unit,
     on_plugins_click: () -> Unit,
-    on_open_plugin_detail: (String) -> Unit
+    on_open_plugin_settings: (String) -> Unit
 ) {
     main_settings_content(
         on_theme_click = on_theme_click,
@@ -615,7 +615,7 @@ private fun settings_tab_page(
         on_feedback_click = on_feedback_click,
         on_tools_click = on_tools_click,
         on_plugins_click = on_plugins_click,
-        on_open_plugin_detail = on_open_plugin_detail
+        on_open_plugin_settings = on_open_plugin_settings
     )
 }
 

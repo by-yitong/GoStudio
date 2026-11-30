@@ -84,7 +84,8 @@ import kotlinx.coroutines.withContext
 fun plugin_detail_screen(
     plugin_id: String,
     on_back: () -> Unit,
-    on_open_log: () -> Unit
+    on_open_log: () -> Unit,
+    settings_only: Boolean = false
 ) {
     val colors = app_theme_provider.colors
     val scope = rememberCoroutineScope()
@@ -112,7 +113,7 @@ fun plugin_detail_screen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("插件详情", color = colors.title_large) },
+                title = { Text(if (settings_only) "插件设置" else "插件详情", color = colors.title_large) },
                 navigationIcon = {
                     IconButton(onClick = on_back) {
                         Icon(
@@ -238,30 +239,36 @@ fun plugin_detail_screen(
                 }
             }
 
-            if (instance.manifest.description.isNotBlank()) {
-                Text(
-                    instance.manifest.description,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.card_text_subtitle
+            if (settings_only) {
+                if (plugin_scope_settings.isEmpty() && owner_settings_pages.isEmpty()) {
+                    Text("该插件没有设置项。", fontSize = 13.sp, lineHeight = 19.sp, color = colors.card_text_subtitle)
+                }
+            } else {
+                if (instance.manifest.description.isNotBlank()) {
+                    Text(
+                        instance.manifest.description,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.card_text_subtitle
+                    )
+                }
+
+                plugin_permission_card(manifest_v2?.permissions.orEmpty(), current_card.builtin, data_only = !instance.is_code)
+
+                plugin_capability_groups(
+                    instance = instance,
+                    commands = owner_commands,
+                    views = owner_views,
+                    tools = owner_tools,
+                    templates = owner_templates,
+                    kinds = owner_kinds,
+                    languages = owner_languages,
+                    toolchains = owner_toolchains,
+                    other_settings = other_settings,
+                    skills = skills,
+                    on_view_skill = { viewing_skill = it }
                 )
             }
-
-            plugin_permission_card(manifest_v2?.permissions.orEmpty(), current_card.builtin, data_only = !instance.is_code)
-
-            plugin_capability_groups(
-                instance = instance,
-                commands = owner_commands,
-                views = owner_views,
-                tools = owner_tools,
-                templates = owner_templates,
-                kinds = owner_kinds,
-                languages = owner_languages,
-                toolchains = owner_toolchains,
-                other_settings = other_settings,
-                skills = skills,
-                on_view_skill = { viewing_skill = it }
-            )
 
             val settings = settings_service
             if (plugin_scope_settings.isNotEmpty() && settings != null) {
@@ -305,11 +312,11 @@ fun plugin_detail_screen(
                 }
             }
 
-            if (current_card.broken != null) {
+            if (!settings_only && current_card.broken != null) {
                 plugin_broken_section(current_card.broken, on_open_log)
             }
 
-            if (plugin_scope_settings.isEmpty() &&
+            if (!settings_only && plugin_scope_settings.isEmpty() &&
                 owner_commands.isEmpty() && owner_views.isEmpty() && owner_tools.isEmpty() &&
                 owner_templates.isEmpty() && owner_kinds.isEmpty() && owner_languages.isEmpty() &&
                 owner_toolchains.isEmpty() && other_settings.isEmpty() && skills_state?.isEmpty() == true
@@ -318,7 +325,7 @@ fun plugin_detail_screen(
             }
         }
 
-        Column(
+        if (!settings_only) Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),

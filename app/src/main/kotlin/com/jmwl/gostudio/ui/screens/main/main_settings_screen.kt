@@ -48,7 +48,7 @@ fun main_settings_screen(
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
     on_plugins_click: () -> Unit = {},
-    on_open_plugin_detail: (String) -> Unit = {}
+    on_open_plugin_settings: (String) -> Unit = {}
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -64,7 +64,7 @@ fun main_settings_screen(
             on_feedback_click = on_feedback_click,
             on_tools_click = on_tools_click,
             on_plugins_click = on_plugins_click,
-            on_open_plugin_detail = on_open_plugin_detail,
+            on_open_plugin_settings = on_open_plugin_settings,
             show_title = false,
             modifier = Modifier.padding(padding_values)
         )
@@ -86,7 +86,7 @@ fun main_settings_content(
     on_feedback_click: () -> Unit = {},
     on_tools_click: () -> Unit = {},
     on_plugins_click: () -> Unit = {},
-    on_open_plugin_detail: (String) -> Unit = {},
+    on_open_plugin_settings: (String) -> Unit = {},
     show_title: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -264,21 +264,60 @@ fun main_settings_content(
             )
         }
 
-        if (plugin_group.entries.isNotEmpty() || plugin_group.commands.isNotEmpty()) {
+        val show_ai_settings_entry = remember(registry_assistants, plugin_runtime_states, assistant_tick) {
+            com.jmwl.gostudio.plugins.host.ai_entry_visible(
+                com.jmwl.gostudio.plugins.host.ai_entry_action.settings,
+                assistant_registry.default()
+            )
+        }
+        val assistant_items = listOfNotNull(
+            if (show_ai_settings_entry && plugin_group.entries.none { it.id == default_assistant_owner }) {
+                settings_plugin_group_item(
+                    key = "ai",
+                    icon = Icons.Default.AutoAwesome,
+                    title = "AI 助手",
+                    subtitle = "提供商、API Key、工具与 MCP"
+                ) {
+                    on_ai_click
+                }
+            } else {
+                null
+            },
+            if (assistant_choices.size >= 2) {
+                settings_plugin_group_item(
+                    key = "default_assistant",
+                    icon = Icons.Default.SmartToy,
+                    title = "默认 AI 助手",
+                    subtitle = assistant_choices.firstOrNull { it.owner == default_assistant_owner }?.name ?: "未设置"
+                ) {
+                    show_default_assistant_dialog = true
+                }
+            } else {
+                null
+            }
+        )
+        if (plugin_group.entries.isNotEmpty() || plugin_group.commands.isNotEmpty() || assistant_items.isNotEmpty()) {
             Spacer(modifier = Modifier.height(22.dp))
 
             settings_group(colors = colors, title = "插件") {
-                val items: List<settings_plugin_group_item> =
-                    plugin_group.entries.map { entry ->
-                        settings_plugin_group_item(
-                            key = "plugin:${entry.id}",
-                            icon = Icons.Default.Extension,
-                            title = entry.name,
-                            subtitle = entry.subtitle
-                        ) {
-                            on_open_plugin_detail(entry.id)
-                        }
-                    } + plugin_group.commands.map { def ->
+                val entry_items = plugin_group.entries.map { entry ->
+                    settings_plugin_group_item(
+                        key = "plugin:${entry.id}",
+                        icon = if (entry.assistant) Icons.Default.AutoAwesome else Icons.Default.Extension,
+                        title = entry.name,
+                        subtitle = entry.subtitle
+                    ) {
+                        on_open_plugin_settings(entry.id)
+                    }
+                }
+                val default_assistant_index = entry_items.indexOfFirst { it.key == "plugin:$default_assistant_owner" }
+                val plugin_items: List<settings_plugin_group_item> =
+                    if (default_assistant_index >= 0) {
+                        entry_items.take(default_assistant_index + 1) + assistant_items + entry_items.drop(default_assistant_index + 1)
+                    } else {
+                        entry_items + assistant_items
+                    }
+                val items: List<settings_plugin_group_item> = plugin_items + plugin_group.commands.map { def ->
                         settings_plugin_group_item(
                             key = "command:${def.key}",
                             icon = plugin_command_icon(def.icon),
@@ -309,44 +348,6 @@ fun main_settings_content(
                     if (index < items.lastIndex) {
                         Spacer(modifier = Modifier.height(1.dp))
                     }
-                }
-            }
-        }
-
-        val show_ai_settings_entry = remember(registry_assistants, plugin_runtime_states, assistant_tick) {
-            com.jmwl.gostudio.plugins.host.ai_entry_visible(
-                com.jmwl.gostudio.plugins.host.ai_entry_action.settings,
-                assistant_registry.default()
-            )
-        }
-        if (show_ai_settings_entry || assistant_choices.size >= 2) {
-            Spacer(modifier = Modifier.height(22.dp))
-
-            settings_group(colors = colors, title = "AI") {
-                if (show_ai_settings_entry) {
-                    main_settings_card_item(
-                        icon = Icons.Default.AutoAwesome,
-                        title = "AI 助手",
-                        subtitle = "提供商、API Key、工具与 MCP",
-                        colors = colors,
-                        onClick = on_ai_click,
-                        is_top = true,
-                        is_bottom = assistant_choices.size < 2
-                    )
-                }
-                if (assistant_choices.size >= 2) {
-                    if (show_ai_settings_entry) {
-                        Spacer(modifier = Modifier.height(1.dp))
-                    }
-                    main_settings_card_item(
-                        icon = Icons.Default.SmartToy,
-                        title = "默认 AI 助手",
-                        subtitle = assistant_choices.firstOrNull { it.owner == default_assistant_owner }?.name ?: "未设置",
-                        colors = colors,
-                        onClick = { show_default_assistant_dialog = true },
-                        is_top = !show_ai_settings_entry,
-                        is_bottom = true
-                    )
                 }
             }
         }
@@ -417,7 +418,7 @@ private fun settings_group(
     }
 }
 
-private data class settings_plugin_entry(val id: String, val name: String, val subtitle: String)
+private data class settings_plugin_entry(val id: String, val name: String, val subtitle: String, val assistant: Boolean)
 
 private data class settings_plugin_group(
     val entries: List<settings_plugin_entry>,
@@ -437,6 +438,7 @@ private fun remember_settings_plugin_group(): settings_plugin_group {
     val registry = com.jmwl.gostudio.plugins.host.plugin_host.runtime.registry
     val configurations by registry.configurations.collectAsState()
     val settings_pages by registry.settings_pages.collectAsState()
+    val assistants by registry.assistants.collectAsState()
     val commands by registry.commands.collectAsState()
     var generation_tick by remember { mutableStateOf(0) }
     DisposableEffect(Unit) {
@@ -448,7 +450,7 @@ private fun remember_settings_plugin_group(): settings_plugin_group {
         onDispose { plugin_manager.remove_listener(listener) }
     }
     val settings_commands = remember(commands) { registry.menu("settings.main", menu_context()) }
-    return remember(generation_tick, configurations, settings_pages, settings_commands) {
+    return remember(generation_tick, configurations, settings_pages, assistants, settings_commands) {
         val entries = plugin_manager.all()
             .filter { it.enabled && it.compatible }
             .mapNotNull { instance ->
@@ -459,7 +461,7 @@ private fun remember_settings_plugin_group(): settings_plugin_group {
                     defs.takeIf { it.isNotEmpty() }?.let { "${it.size} 项设置" },
                     pages.takeIf { it.isNotEmpty() }?.let { "设置页" }
                 ).joinToString(" · ")
-                settings_plugin_entry(instance.id, instance.manifest.name, summary)
+                settings_plugin_entry(instance.id, instance.manifest.name, summary, assistants.any { it.owner == instance.id })
             }
         settings_plugin_group(entries, settings_commands)
     }
