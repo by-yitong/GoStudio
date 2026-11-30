@@ -18,7 +18,8 @@ import com.jmwl.gostudio.ui.theme.app_theme_provider
 /**
  * 顶栏正下方的编辑工具栏：撤销 · 重做 · 搜索 · 保存 · 格式化 · 展开参数 · 插件工具（json2code 等）。
  * 收编原右上角浮动条（22dp 热区过小且遮挡代码），纯文字按钮（11sp）：
- * 高 36dp、宽度随内容（左右 8dp 内边距撑开热区），整行 44dp。
+ * 整行 36dp 高、宽度随内容（左右 7dp 内边距撑开热区）。启用的插件工具多到超出一屏时整行可横向滚动，
+ * 不会像定宽 Row 那样把靠后的按钮裁掉。
  */
 @Composable
 fun editor_toolbar(
@@ -51,11 +52,11 @@ fun editor_toolbar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(36.dp)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             editor_toolbar_text_button(
                 label = "撤销",
@@ -121,7 +122,7 @@ private fun editor_toolbar_text_button(
     }
 }
 
-/** 工具栏点击位：高 36dp、宽度随内容（左右 8dp 内边距撑开热区）、纯文字无底色，禁用态不可点击。 */
+/** 工具栏点击位：高度占满整行（36dp）、宽度随内容（左右 7dp 内边距撑开热区），纯文字无底色，禁用态不可点击。 */
 @Composable
 private fun editor_toolbar_tap_target(
     enabled: Boolean,
@@ -130,9 +131,9 @@ private fun editor_toolbar_tap_target(
 ) {
     Box(
         modifier = Modifier
-            .height(36.dp)
+            .fillMaxHeight()
             .clickable(enabled = enabled, onClick = on_click)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         content()

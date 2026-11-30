@@ -6,6 +6,17 @@ import com.jmwl.gostudio.editor.core.R
 import com.jmwl.gostudio.editor.model.editor_tab_item
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,10 +25,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -30,19 +43,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import com.jmwl.gostudio.ui.theme.motion
 import io.github.rosemoe.sora.widget.CodeEditor
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -61,6 +80,7 @@ fun editor_tabs_bar(
 ) {
     val colors = app_theme_provider.colors
     val outline = MaterialTheme.colorScheme.outlineVariant
+    val card_shape = RoundedCornerShape(8.dp)
 
     Column(
         modifier = modifier
@@ -70,15 +90,15 @@ fun editor_tabs_bar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
-                .padding(vertical = 4.dp),
+                .height(36.dp)
+                .padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .width(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -90,7 +110,7 @@ fun editor_tabs_bar(
                     imageVector = if (toolbar_visible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = if (toolbar_visible) "隐藏工具栏" else "显示工具栏",
                     tint = colors.editor_tab_add_icon,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
@@ -99,9 +119,9 @@ fun editor_tabs_bar(
                     .weight(1f)
                     .fillMaxHeight()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (tabs.isEmpty()) {
                     Text(
@@ -115,34 +135,37 @@ fun editor_tabs_bar(
                 tabs.forEach { tab ->
                     val selected = tab.path == selected_tab_path
                     val text_color = if (selected) colors.editor_tab_selected_text else colors.editor_tab_unselected_content
-                    val card_shape = RoundedCornerShape(11.dp)
                     val card_border = if (selected) {
                         BorderStroke(1.dp, colors.title_highlight.copy(alpha = 0.48f))
                     } else {
-                        BorderStroke(1.dp, outline.copy(alpha = 0.38f))
+                        null
                     }
                     var menu_expanded by remember(tab.path) { mutableStateOf(false) }
 
-                    Box {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    if (!selected) on_select_tab(tab.path)
+                                },
+                                onLongClick = { menu_expanded = true }
+                            )
+                    ) {
                         Row(
                             modifier = Modifier
-                                .widthIn(min = 112.dp, max = 230.dp)
-                                .height(32.dp)
+                                .align(Alignment.Center)
+                                .widthIn(min = 104.dp, max = 230.dp)
+                                .height(28.dp)
                                 .background(
                                     color = if (selected) colors.editor_tab_selected_bg else Color.Transparent,
                                     shape = card_shape
                                 )
-                                .border(card_border, card_shape)
+                                .then(card_border?.let { Modifier.border(it, card_shape) } ?: Modifier)
                                 .clip(card_shape)
-                                .combinedClickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {
-                                        if (!selected) on_select_tab(tab.path)
-                                    },
-                                    onLongClick = { menu_expanded = true }
-                                )
-                                .padding(start = 10.dp, end = 5.dp),
+                                .padding(start = 9.dp, end = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (tab.pinned) {
@@ -189,8 +212,8 @@ fun editor_tabs_bar(
                             Box(
                                 modifier = Modifier
                                     .padding(start = 3.dp)
-                                    .size(24.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(7.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -296,14 +319,14 @@ fun editor_top_bar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 2.dp
+        color = colors.editor_bg,
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 6.dp),
+                .height(48.dp)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             editor_sidebar_toggle_button(
@@ -320,7 +343,7 @@ fun editor_top_bar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 4.dp)
             )
 
             toolbar_commands.forEach { command ->
@@ -379,7 +402,8 @@ fun editor_top_bar(
                 )
                 editor_dropdown_menu(
                     expanded = more_menu_open,
-                    on_dismiss_request = { more_menu_open = false }
+                    on_dismiss_request = { more_menu_open = false },
+                    pivot_x = 1f
                 ) {
                     merged_more_commands.forEach { command ->
                         editor_menu_item(
@@ -408,26 +432,84 @@ fun editor_top_bar(
     }
 }
 
+internal fun editor_dropdown_mounted(previously_mounted: Boolean, expanded: Boolean): Boolean =
+    previously_mounted || expanded
+
 @Composable
-private fun editor_dropdown_menu(
+private fun BoxScope.editor_dropdown_menu(
     expanded: Boolean,
     on_dismiss_request: () -> Unit,
+    pivot_x: Float = 0f,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = on_dismiss_request,
-        offset = DpOffset(0.dp, 6.dp),
-        shape = RoundedCornerShape(16.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
-        modifier = Modifier.border(
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            RoundedCornerShape(16.dp)
-        ),
-        content = content
+    var anchor_height_px by remember { mutableIntStateOf(0) }
+    Spacer(
+        modifier = Modifier
+            .matchParentSize()
+            .onSizeChanged { anchor_height_px = it.height }
     )
+
+    var mounted by remember { mutableStateOf(expanded) }
+    LaunchedEffect(expanded) { mounted = editor_dropdown_mounted(mounted, expanded) }
+    if (!mounted) return
+
+    val gap_px = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    LaunchedEffect(expanded) { visibility.targetState = expanded }
+    LaunchedEffect(visibility.currentState, visibility.targetState) {
+        if (!visibility.targetState && visibility.isIdle) mounted = false
+    }
+    val transform_origin = TransformOrigin(pivot_x, 0f)
+    val shape = RoundedCornerShape(16.dp)
+
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = IntOffset(0, anchor_height_px + gap_px),
+        onDismissRequest = on_dismiss_request,
+        properties = PopupProperties(focusable = true)
+    ) {
+        AnimatedVisibility(
+            visibleState = visibility,
+            enter = fadeIn(tween(motion.FAST, easing = motion.soft)) +
+                expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = tween(motion.FAST, easing = motion.soft)
+                ) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    transformOrigin = transform_origin,
+                    animationSpec = tween(motion.FAST, easing = motion.soft)
+                ),
+            exit = fadeOut(tween(motion.FAST / 2, easing = motion.soft)) +
+                shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = tween(motion.FAST, easing = motion.soft)
+                ) +
+                scaleOut(
+                    targetScale = 0.94f,
+                    transformOrigin = transform_origin,
+                    animationSpec = tween(motion.FAST, easing = motion.soft)
+                )
+        ) {
+            Surface(
+                modifier = Modifier.border(
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    shape
+                ),
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 0.dp,
+                shadowElevation = 14.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 196.dp, max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    content = content
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -485,24 +567,44 @@ private fun editor_top_bar_icon_button(
     on_click: () -> Unit,
     enabled: Boolean = true
 ) {
+    editor_header_icon_button(on_click = on_click, enabled = enabled) {
+        Icon(
+            imageVector = icon,
+            contentDescription = content_description,
+            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun editor_header_icon_button(
+    on_click: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    val interaction_source = remember { MutableInteractionSource() }
+    val pressed by interaction_source.collectIsPressedAsState()
+    val background by animateColorAsState(
+        targetValue = if (pressed) colors.editor_sidebar_selected_bg else Color.Transparent,
+        animationSpec = if (pressed) snap() else tween(motion.FAST, easing = motion.soft),
+        label = "header_icon_button_background"
+    )
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(36.dp)
             .clip(RoundedCornerShape(10.dp))
+            .background(background)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction_source,
                 indication = null,
                 enabled = enabled,
                 onClick = on_click
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = content_description,
-            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-            modifier = Modifier.size(21.dp)
-        )
+        content()
     }
 }
 
@@ -519,17 +621,7 @@ private fun editor_sidebar_toggle_button(
 ) {
     val outline = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = on_click
-            ),
-        contentAlignment = Alignment.Center
-    ) {
+    editor_header_icon_button(on_click = on_click) {
         Canvas(modifier = Modifier.size(width = 19.dp, height = 15.dp)) {
             val f = fraction().coerceIn(0f, 1f)
             val stroke = 1.5.dp.toPx()
