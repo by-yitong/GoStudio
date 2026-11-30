@@ -23,10 +23,10 @@ import android.widget.AbsListView
 import android.widget.AbsSeekBar
 import android.widget.Button
 import android.widget.CompoundButton
-import android.widget.EditText
 import android.widget.CalendarView
 import android.widget.Chronometer
 import android.widget.DatePicker
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.GridLayout
@@ -178,8 +178,15 @@ internal fun show_dividers_of(raw: String): Int {
  *       <TextView id="tv" text="你好" textSize="22sp"/>
  *       <Button id="btn" text="点我"/>
  *   </LinearLayout>
+ *
+ * @param for_preview 给可视设计器的预览用。预览在后台线程上构建视图树，有的控件在那里
+ *   建不出来（WebView、AutoCompleteTextView 构造时需要带 Looper 的线程），这时换成外观相同
+ *   或相近的占位视图，见 [layout_preview_placeholder]。运行 App 时保持 false，用的都是真控件。
  */
-class runtime_layout_loader(private val context: Context) {
+class runtime_layout_loader(
+    private val context: Context,
+    private val for_preview: Boolean = false
+) {
 
     /** 加载结果：根视图 + 按 id 索引的控件表。base_dir 用于解析 images/xxx 这类项目相对资源。 */
     private var base_dir: File? = null
@@ -263,6 +270,16 @@ class runtime_layout_loader(private val context: Context) {
         "WebView" to { WebView(it) }
     )
 
+    // ---- 预览用的占位视图：只在 [for_preview] 时生效 ----
+    // 这些控件没法在预览的后台线程上创建：WebView 和 AutoCompleteTextView 构造时都要在带 Looper
+    // 的线程上建 Handler。占位视图的尺寸、边距、背景照常按布局来；控件专属的属性（url 之类）在
+    // 占位视图上找不到对应的方法，会被忽略。
+    private val preview_placeholders: Map<String, (Context) -> View> = mapOf(
+        "WebView" to { layout_preview_placeholder(it) },
+        "AutoCompleteTextView" to { EditText(it) },
+        "DrawerLayout" to { FrameLayout(it) }
+    )
+
     private fun build_view(
         parser: XmlPullParser,
         parent: ViewGroup?,
@@ -274,7 +291,8 @@ class runtime_layout_loader(private val context: Context) {
         for (index in 0 until parser.attributeCount) {
             attrs[parser.getAttributeName(index)] = parser.getAttributeValue(index)
         }
-        val factory = factory_for(parser.name, attrs, parent)
+        val factory = (if (for_preview) preview_placeholders[parser.name] else null)
+            ?: factory_for(parser.name, attrs, parent)
             ?: error("不支持的控件: ${parser.name}")
         val view = factory(context)
         // Go 设置过主题种子时给控件套 M3 动态色；未设置时是空操作，保持 Material 默认
@@ -829,4 +847,14 @@ class runtime_layout_loader(private val context: Context) {
     private fun android_resource(raw: String): Int = 0
 
     data class Result(val root: View, val views: Map<String, View>)
+}
+
+/**
+ * 预览里顶替 WebView 的空视图。底色和没加载内容的 WebView 一样是白色，
+ * 布局里写了 background 就以布局为准。
+ */
+class layout_preview_placeholder(context: Context) : View(context) {
+    init {
+        setBackgroundColor(Color.WHITE)
+    }
 }

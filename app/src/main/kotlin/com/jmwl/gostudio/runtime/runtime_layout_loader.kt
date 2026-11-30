@@ -276,7 +276,8 @@ class runtime_layout_loader(
     // 占位视图上找不到对应的方法，会被忽略。
     private val preview_placeholders: Map<String, (Context) -> View> = mapOf(
         "WebView" to { layout_preview_placeholder(it) },
-        "AutoCompleteTextView" to { EditText(it) }
+        "AutoCompleteTextView" to { EditText(it) },
+        "DrawerLayout" to { FrameLayout(it) }
     )
 
     private fun build_view(
