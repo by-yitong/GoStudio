@@ -128,6 +128,12 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
         subscribeEventForHide(EditorLanguageChangeEvent.class, null);
         subscribeEventForHide(EditorFocusChangeEvent.class, e -> !e.isGainFocus());
         subscribeEventForHide(SnippetEvent.class, e -> e.getAction() == SnippetEvent.ACTION_SHIFT);
+        // 键盘弹出、收起时编辑器高度会变：窗口跟着重新定位，并把被键盘压掉的高度还回去
+        editor.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (bottom - top != oldBottom - oldTop && isShowing()) {
+                updateCompletionWindowPosition(false);
+            }
+        });
     }
 
     protected <T extends Event> void subscribeEventForHide(Class<T> clazz, Function1<T, Boolean> predicate) {
@@ -286,10 +292,19 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
             // follow cursor mode
             width = (int) Math.min(300 * dp, editor.getWidth() / 2f);
         }
-        int height = getHeight();
         setMaxHeight((int) restY);
+        // 高度按内容重算：光标下方空间变大（键盘收起）时恢复成完整高度，而不是沿用上次被压小的值
+        int height = wantedHeight();
         setLocation((int) panelX + editor.getOffsetX(), (int) panelY + editor.getOffsetY());
         setSize(width, height);
+    }
+
+    /**
+     * 放下全部候选项需要的高度，不超过当前允许的最大高度；还没有候选项时保持现有高度
+     */
+    protected int wantedHeight() {
+        int contentHeight = adapter.getItemHeight() * adapter.getCount();
+        return contentHeight > 0 ? Math.min(contentHeight, maxHeight) : getHeight();
     }
 
     /**
