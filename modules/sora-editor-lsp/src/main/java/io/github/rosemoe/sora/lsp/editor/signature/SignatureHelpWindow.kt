@@ -35,6 +35,7 @@ import io.github.rosemoe.sora.event.TextSizeChangeEvent
 import io.github.rosemoe.sora.event.subscribeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.base.EditorPopupWindow
+import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import io.github.rosemoe.sora.widget.component.EditorDiagnosticTooltipWindow
 import io.github.rosemoe.sora.widget.getComponent
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import org.eclipse.lsp4j.SignatureHelp
+import java.util.function.IntSupplier
 
 open class SignatureHelpWindow(
     editor: CodeEditor,
@@ -56,8 +58,19 @@ open class SignatureHelpWindow(
     private val maxWidth = (editor.width * 0.727).toInt()
     private val maxHeight = (editor.dpUnit * 220).toInt()
     private val buffer = FloatArray(2)
+    private val minListRoom = (editor.dpUnit * 100).toInt()
     protected val eventManager = editor.createSubEventManager()
     private var signatureHelp: SignatureHelp? = null
+    private val completion = editor.getComponent<EditorAutoCompletion>()
+    private val completionListener = EditorPopupWindow.VisibilityListener { showing ->
+        onCompletionVisibilityChanged(showing)
+    }
+    private val completionInset = IntSupplier {
+        if (isShowing && !aboveLine) insetForCompletion() else 0
+    }
+    private var heldForCompletion = false
+    private var aboveLine = true
+    private var bottomOnView = 0
 
     private var layoutImpl: SignatureHelpLayout = DefaultSignatureHelpLayout()
     private val renderJob = SupervisorJob(coroutineScope.coroutineContext[Job])
@@ -94,8 +107,10 @@ open class SignatureHelpWindow(
                 return@subscribeEvent
             }
             if (isShowing) {
-                if (!isSelectionVisible() || !updateWindowPosition()) {
+                if (!isSelectionVisible()) {
                     dismiss()
+                } else if (!updateWindowPosition()) {
+                    yieldToCompletion()
                 }
             }
         }
@@ -105,7 +120,7 @@ open class SignatureHelpWindow(
             if (isShowing) {
                 renderSignatureHelp()
                 if (!updateWindowSizeAndLocation()) {
-                    dismiss()
+                    yieldToCompletion()
                 }
             }
         }
@@ -115,6 +130,9 @@ open class SignatureHelpWindow(
                 dismiss()
             }
         }
+
+        completion.addVisibilityListener(completionListener)
+        completion.setTopInsetProvider(completionInset)
     }
 
     fun isEnabled() = eventManager.isEnabled
@@ -122,6 +140,8 @@ open class SignatureHelpWindow(
     fun setEnabled(enabled: Boolean) {
         eventManager.isEnabled = enabled
         if (!enabled) {
+            completion.removeVisibilityListener(completionListener)
+            completion.setTopInsetProvider(null)
             dismiss()
         }
     }
@@ -140,15 +160,57 @@ open class SignatureHelpWindow(
         this.signatureHelp = signatureHelp
         renderSignatureHelp()
         if (!updateWindowSizeAndLocation()) {
-            dismiss()
+            yieldToCompletion()
             return
         }
+        heldForCompletion = false
         show()
+        relayoutCompletion()
     }
 
     override fun dismiss() {
+        heldForCompletion = false
+        signatureHelp = null
         cancelRenderJobs()
         super.dismiss()
+        relayoutCompletion()
+    }
+
+    private fun yieldToCompletion() {
+        holdForCompletion()
+        relayoutCompletion()
+    }
+
+    private fun holdForCompletion() {
+        heldForCompletion = true
+        cancelRenderJobs()
+        super.dismiss()
+    }
+
+    private fun relayoutCompletion() {
+        if (completion.isShowing) {
+            completion.updateCompletionWindowPosition(false)
+        }
+    }
+
+    private fun insetForCompletion(): Int {
+        if (!hasListRoom()) {
+            holdForCompletion()
+            return 0
+        }
+        val cursor = editor.cursor.left()
+        val listTop = editor.getCharOffsetY(cursor.line, cursor.column) - editor.rowHeight / 2f
+        return (bottomOnView - listTop).toInt().coerceAtLeast(0)
+    }
+
+    private fun onCompletionVisibilityChanged(showing: Boolean) {
+        if (showing) {
+            if (isShowing && !aboveLine && !hasListRoom()) {
+                holdForCompletion()
+            }
+        } else if (heldForCompletion && editor.hasFocus()) {
+            signatureHelp?.let { show(it) }
+        }
     }
 
     protected fun isSelectionVisible(): Boolean {
@@ -177,34 +239,40 @@ open class SignatureHelpWindow(
         val selection = editor.cursor.left()
         val charX = editor.getCharOffsetX(selection.line, selection.column)
         val margin = editor.dpUnit * 10
-        val cursorTop = editor.getCharOffsetY(selection.line, selection.column)
+        val cursorBottom = editor.getCharOffsetY(selection.line, selection.column)
         val maxY = (editor.height - height).coerceAtLeast(0)
         val windowX = (charX - width / 2).coerceAtLeast(0f)
 
-        val aboveTop = cursorTop - editor.rowHeight - margin - height
-        if (aboveTop >= 0) {
-            setLocationAbsolutely(windowX.toInt(), aboveTop.coerceAtMost(maxY.toFloat()).toInt())
-            return true
-        }
+        val aboveTop = cursorBottom - editor.rowHeight - margin - height
+        val belowTop = cursorBottom + editor.rowHeight + margin
+        aboveLine = aboveTop >= 0
+        val pinnedToBottom = !aboveLine && belowTop > maxY
         // 上方放不下时退到光标行下方：小屏（键盘+符号栏压缩编辑区）时上方常不足，
-        // 原实现直接放弃导致签名提示永远弹不出。补全列表显示时本来就不会走到这里（show() 已拦截）。
-        val belowTop = cursorTop + editor.rowHeight + margin
-        if (belowTop <= maxY) {
-            setLocationAbsolutely(windowX.toInt(), belowTop.toInt())
-            return true
-        }
+        // 原实现直接放弃导致签名提示永远弹不出。
         // 上下都放不下（光标行贴近编辑区底部且弹窗较高）：夹到编辑区底部显示，
         // 并向上滚动编辑区把光标行露出到弹窗上方——正在编辑的行永远不被遮挡
-        setLocationAbsolutely(windowX.toInt(), maxY)
-        val cursor_viewport_y = cursorTop - editor.offsetY + editor.rowHeight
-        if (cursor_viewport_y > maxY) {
-            editor.scrollTo(
-                editor.offsetX,
-                (cursorTop - maxY + editor.rowHeight + margin).toInt().coerceAtLeast(0)
-            )
+        if (pinnedToBottom && cursorBottom > maxY - margin) {
+            val target = (editor.offsetY + cursorBottom - (maxY - margin)).toInt().coerceIn(0, editor.scrollMaxY)
+            if (target != editor.offsetY) {
+                editor.scroller.startScroll(editor.offsetX, target, 0, 0, 0)
+                editor.invalidate()
+                return updateWindowPosition()
+            }
         }
+        val top = when {
+            aboveLine -> aboveTop.coerceAtMost(maxY.toFloat()).toInt()
+            pinnedToBottom -> maxY
+            else -> belowTop.toInt()
+        }
+        bottomOnView = top + height
+        if (!aboveLine && completion.isShowing && !hasListRoom()) {
+            return false
+        }
+        setLocationAbsolutely(windowX.toInt(), top)
         return true
     }
+
+    private fun hasListRoom() = editor.height - bottomOnView >= minListRoom
 
     private fun renderSignatureHelp() {
         val data = signatureHelp ?: return

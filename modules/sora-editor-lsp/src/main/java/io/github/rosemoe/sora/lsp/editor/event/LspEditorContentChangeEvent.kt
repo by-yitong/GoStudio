@@ -35,9 +35,9 @@ import io.github.rosemoe.sora.lsp.events.diagnostics.queryDocumentDiagnostics
 import io.github.rosemoe.sora.lsp.events.document.documentChange
 import io.github.rosemoe.sora.lsp.events.highlight.DocumentHighlightEvent
 import io.github.rosemoe.sora.lsp.events.highlight.documentHighlight
-import io.github.rosemoe.sora.lsp.events.signature.signatureHelp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.eclipse.lsp4j.DocumentDiagnosticReport
 
 private const val DIAGNOSTIC_QUERY_SOURCE = "sora.lsp.query"
@@ -54,10 +54,8 @@ class LspEditorContentChangeEvent(private val editor: LspEditor) :
             // send to server
             editor.eventManager.emitAsync(EventType.documentChange, event)
 
-            if (editor.hitReTrigger(event.changedText)) {
-                editor.showSignatureHelp(null)
-            } else {
-                editor.eventManager.emitAsync(EventType.signatureHelp, event.changeStart)
+            withContext(Dispatchers.Main) {
+                editor.syncSignatureHelp()
             }
 
             editor.eventManager.emitAsync(EventType.documentHighlight) {

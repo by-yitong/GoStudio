@@ -75,14 +75,14 @@ internal class LspEditorUIDelegate(private val editor: LspEditor) {
                 return
             }
             field = value
-            if (value) {
-                currentEditorRef.get()?.let {
-                    signatureHelpWindowRef.clear()
-                    signatureHelpWindowRef = WeakReference(SignatureHelpWindow(it, editor.coroutineScope))
-                }
-            } else {
+            currentEditorRef.get()?.let { codeEditor ->
                 signatureHelpWindow?.setEnabled(false)
                 signatureHelpWindowRef.clear()
+                codeEditor.getComponent<EditorAutoCompletion>()
+                    .setNoCompletionAfter(if (value) editor.signatureHelpTriggers else emptyList())
+                if (value) {
+                    signatureHelpWindowRef = WeakReference(SignatureHelpWindow(codeEditor, editor.coroutineScope))
+                }
             }
         }
 
@@ -131,11 +131,14 @@ internal class LspEditorUIDelegate(private val editor: LspEditor) {
 
         currentEditorRef.clear()
         hoverWindowRef.clear()
+        signatureHelpWindow?.setEnabled(false)
         signatureHelpWindowRef.clear()
         codeActionWindowRef.clear()
 
         currentEditorRef = WeakReference(codeEditor)
 
+        codeEditor.getComponent<EditorAutoCompletion>()
+            .setNoCompletionAfter(if (isEnableSignatureHelp) editor.signatureHelpTriggers else emptyList())
         if (isEnableSignatureHelp) {
             signatureHelpWindowRef = WeakReference(SignatureHelpWindow(codeEditor, editor.coroutineScope))
         }

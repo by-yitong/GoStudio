@@ -53,6 +53,7 @@ class SignatureHelpEvent : AsyncEventListener() {
     override suspend fun doHandleAsync(context: EventContext) = withContext(Dispatchers.IO) {
         val editor = context.get<LspEditor>("lsp-editor")
         val position = context.getByClass<CharPosition>() ?: return@withContext
+        if (!editor.isEnableSignatureHelp) return@withContext
 
         val requestManager = editor.requestManager
 
@@ -63,9 +64,15 @@ class SignatureHelpEvent : AsyncEventListener() {
 
         // VS Code 式"不轻易放弃"：包冷启动（如 net/http 首次触达）时 gopls 响应慢或为空，
         // 首次尝试失败后延迟重试一次，期间不硬性放弃，让晚到的答案仍能弹出。
+        val generation = editor.signatureHelpGeneration.get()
+        val keepCurrent = editor.isShowSignatureHelp
         var signatureHelp: SignatureHelp? = null
         var attempt = 0
         while (attempt < 2 && signatureHelp?.signatures.isNullOrEmpty()) {
+            if (attempt == 1 && keepCurrent) {
+                return@withContext
+            }
+
             attempt++
             val future = requestManager.signatureHelp(signatureHelpParams) ?: return@withContext
             this@SignatureHelpEvent.future = future.thenAccept { }
@@ -81,7 +88,12 @@ class SignatureHelpEvent : AsyncEventListener() {
         }
 
         if (signatureHelp?.signatures.isNullOrEmpty()) {
-            editor.showSignatureHelp(null)
+            if (!editor.isCursorInsideParens()) {
+                editor.showSignatureHelp(null)
+            }
+            return@withContext
+        }
+        if (generation != editor.signatureHelpGeneration.get()) {
             return@withContext
         }
         val translatedSignatureHelp = editor.project.documentationTranslator.translateSignatureHelp(signatureHelp)

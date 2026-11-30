@@ -7,10 +7,6 @@ import io.github.rosemoe.sora.lsp.editor.LspEditor
 import io.github.rosemoe.sora.lsp.events.EventType
 import io.github.rosemoe.sora.lsp.events.highlight.DocumentHighlightEvent
 import io.github.rosemoe.sora.lsp.events.highlight.documentHighlight
-import io.github.rosemoe.sora.lsp.events.signature.signatureHelp
-import io.github.rosemoe.sora.lsp.utils.isCursorInsideParens
-import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
-import io.github.rosemoe.sora.widget.getComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -21,47 +17,31 @@ class LspEditorSelectionChangeEvent(private val editor: LspEditor) :
             return
         }
 
-        // 输入字符产生的选区变化由 ContentChangeEvent 处理，此处跳过避免重复请求
-        val causedByTextModification = event.cause == SelectionChangeEvent.CAUSE_TEXT_MODIFICATION
-
-        // 先清掉旧的签名 / 悬浮显示
-        editor.showSignatureHelp(null)
         editor.showHover(null)
 
+        val typed = event.cause == SelectionChangeEvent.CAUSE_TEXT_MODIFICATION
+        val explicitMove = when (event.cause) {
+            SelectionChangeEvent.CAUSE_TAP,
+            SelectionChangeEvent.CAUSE_MOUSE_INPUT,
+            SelectionChangeEvent.CAUSE_KEYBOARD_OR_CODE -> true
+            else -> false
+        }
+
         editor.coroutineScope.launch(Dispatchers.IO) {
+            if (!typed) {
+                if (explicitMove && !event.isSelected) {
+                    editor.syncSignatureHelp()
+                } else {
+                    editor.showSignatureHelp(null)
+                }
+            }
+
             editor.eventManager.emitAsync(EventType.documentHighlight) {
                 put(
                     DocumentHighlightEvent.DocumentHighlightRequest(
                         event.left.fromThis()
                     )
                 )
-            }
-        }
-
-        val originEditor = editor.editor ?: return
-
-        // 在补全列表显示时不弹签名 / 悬浮，避免遮挡
-        val isInCompletion = originEditor.getComponent<EditorAutoCompletion>().isShowing
-        if (isInCompletion) return
-
-        // 输入字符时交给 ContentChangeEvent 处理；IME 输入过程中的选区变化也不能触发签名提示。
-        // 签名提示只响应明确的光标定位：点击、鼠标定位、物理键盘/代码控制移动。
-        val canRequestSignatureHelp = when (event.cause) {
-            SelectionChangeEvent.CAUSE_TAP,
-            SelectionChangeEvent.CAUSE_MOUSE_INPUT,
-            SelectionChangeEvent.CAUSE_KEYBOARD_OR_CODE -> true
-            else -> false
-        }
-        if (causedByTextModification || !canRequestSignatureHelp) return
-
-        val text = editor.editor?.text ?: return
-        val cursorIndex = event.left.index
-
-        editor.coroutineScope.launch(Dispatchers.IO) {
-            if (isCursorInsideParens(text, cursorIndex)) {
-                // 光标在 () 括号内 → 请求 signatureHelp（显示参数及类型，高亮当前参数）。
-                // 标识符（如函数名）上的 hover 详情不再自动弹出，由长按工具栏的「详情」按钮主动触发。
-                editor.eventManager.emitAsync(EventType.signatureHelp, event.left)
             }
         }
     }

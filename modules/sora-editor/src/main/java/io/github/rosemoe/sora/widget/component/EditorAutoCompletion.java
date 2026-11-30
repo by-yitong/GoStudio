@@ -32,8 +32,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 import io.github.rosemoe.sora.event.ClickEvent;
 import io.github.rosemoe.sora.event.ColorSchemeUpdateEvent;
@@ -99,6 +102,8 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
     protected CompletionLayout layout;
     protected EventManager eventManager;
     private int completionWndPosMode = WINDOW_POS_MODE_AUTO;
+    private Collection<String> noCompletionAfter = Collections.emptyList();
+    private IntSupplier topInsetProvider;
     private CharPosition previousSelection;
     private long requestShow = 0;
     private long requestHide = -1;
@@ -159,6 +164,10 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
         var needCompletion = false;
         switch (event.getAction()) {
             case ContentChangeEvent.ACTION_INSERT -> {
+                if (suppressesCompletion(event.getChangedText())) {
+                    hide();
+                    return;
+                }
                 if ((!editor.hasComposingText() || editor.getProps().autoCompletionOnComposing) && end.column != 0 && start.line == end.line) {
                     needCompletion = true;
                 } else {
@@ -270,7 +279,8 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
         float panelX = editor.updateCursorAnchor() + dp * 20;
         var rowHeight = editor.getRowHeight();
         float[] rightLayoutOffset = editor.getLayout().getCharLayoutOffset(cursor.getRightLine(), cursor.getRightColumn());
-        float panelY = rightLayoutOffset[0] - editor.getOffsetY() + rowHeight / 2f;
+        int topInset = topInsetProvider == null ? 0 : Math.max(0, topInsetProvider.getAsInt());
+        float panelY = rightLayoutOffset[0] - editor.getOffsetY() + rowHeight / 2f + topInset;
         float restY = editor.getHeight() - panelY;
         if (restY > dp * 200) {
             restY = dp * 200;
@@ -292,11 +302,44 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
             // follow cursor mode
             width = (int) Math.min(300 * dp, editor.getWidth() / 2f);
         }
-        setMaxHeight((int) restY);
+        setMaxHeight((int) Math.max(restY, 0));
         // 高度按内容重算：光标下方空间变大（键盘收起）时恢复成完整高度，而不是沿用上次被压小的值
         int height = wantedHeight();
         setLocation((int) panelX + editor.getOffsetX(), (int) panelY + editor.getOffsetY());
         setSize(width, height);
+    }
+
+    /**
+     * Texts after which the completion window should not pop up, such as the characters
+     * that open a call's argument list.
+     *
+     * @param texts Texts to match inside the inserted text
+     */
+    public void setNoCompletionAfter(@NonNull Collection<String> texts) {
+        noCompletionAfter = new ArrayList<>(texts);
+    }
+
+    /**
+     * Push the completion window down below another window attached to the cursor line,
+     * such as the signature hint
+     *
+     * @param provider Supplies the extra distance in pixels, or `null` to drop the offset
+     */
+    public void setTopInsetProvider(@Nullable IntSupplier provider) {
+        topInsetProvider = provider;
+    }
+
+    private boolean suppressesCompletion(CharSequence text) {
+        if (noCompletionAfter.isEmpty()) {
+            return false;
+        }
+        var inserted = text.toString();
+        for (var trigger : noCompletionAfter) {
+            if (inserted.contains(trigger)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

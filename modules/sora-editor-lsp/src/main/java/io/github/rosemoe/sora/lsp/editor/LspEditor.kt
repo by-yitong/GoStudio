@@ -35,10 +35,12 @@ import io.github.rosemoe.sora.lsp.events.diagnostics.publishDiagnostics
 import io.github.rosemoe.sora.lsp.events.document.documentClose
 import io.github.rosemoe.sora.lsp.events.document.documentOpen
 import io.github.rosemoe.sora.lsp.events.document.documentSave
+import io.github.rosemoe.sora.lsp.events.signature.signatureHelp
 import io.github.rosemoe.sora.lsp.requests.Timeout
 import io.github.rosemoe.sora.lsp.requests.Timeouts
 import io.github.rosemoe.sora.lsp.utils.FileUri
 import io.github.rosemoe.sora.lsp.utils.clearVersions
+import io.github.rosemoe.sora.lsp.utils.isCursorInsideParens
 import io.github.rosemoe.sora.text.CharPosition
 import io.github.rosemoe.sora.widget.CodeEditor
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ import org.eclipse.lsp4j.TextDocumentSyncKind
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 
 class LspEditor(
     val project: LspProject,
@@ -342,8 +345,27 @@ class LspEditor(
         }
     }
 
+    internal val signatureHelpGeneration = AtomicInteger()
+
     fun showSignatureHelp(signatureHelp: SignatureHelp?) {
+        if (signatureHelp == null) {
+            signatureHelpGeneration.incrementAndGet()
+        }
         uiDelegate.showSignatureHelp(signatureHelp)
+    }
+
+    suspend fun syncSignatureHelp() {
+        if (isCursorInsideParens()) {
+            val position = editor?.cursor?.left() ?: return
+            eventManager.emitAsync(EventType.signatureHelp, position)
+        } else {
+            showSignatureHelp(null)
+        }
+    }
+
+    fun isCursorInsideParens(): Boolean {
+        val codeEditor = editor ?: return false
+        return isCursorInsideParens(codeEditor.text, codeEditor.cursor.left().index)
     }
 
     fun showHoverLoading() {

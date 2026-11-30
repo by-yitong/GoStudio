@@ -30,6 +30,7 @@ import android.widget.PopupWindow;
 import androidx.annotation.NonNull;
 
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import io.github.rosemoe.sora.event.EventReceiver;
 import io.github.rosemoe.sora.event.ScrollEvent;
@@ -69,6 +70,7 @@ public class EditorPopupWindow {
     private final int[] locationBuffer = new int[2];
     private final EventReceiver<ScrollEvent> scrollListener;
     private final View.OnLayoutChangeListener editorLayoutChangeListener;
+    private final CopyOnWriteArrayList<VisibilityListener> visibilityListeners = new CopyOnWriteArrayList<>();
     private boolean registerFlag;
     private boolean registered;
     private boolean layoutChangeListenerRegistered;
@@ -177,6 +179,26 @@ public class EditorPopupWindow {
 
     public boolean isShowing() {
         return getPopup().isShowing();
+    }
+
+    public interface VisibilityListener {
+
+        void onVisibilityChanged(boolean showing);
+
+    }
+
+    public void addVisibilityListener(@NonNull VisibilityListener listener) {
+        visibilityListeners.add(listener);
+    }
+
+    public void removeVisibilityListener(@NonNull VisibilityListener listener) {
+        visibilityListeners.remove(listener);
+    }
+
+    private void notifyVisibilityChanged(boolean showing) {
+        for (VisibilityListener listener : visibilityListeners) {
+            listener.onVisibilityChanged(showing);
+        }
     }
 
     /**
@@ -323,6 +345,9 @@ public class EditorPopupWindow {
             return;
         }
         applyWindowAttributes(true);
+        if (isShowing()) {
+            notifyVisibilityChanged(true);
+        }
     }
 
     /**
@@ -331,6 +356,7 @@ public class EditorPopupWindow {
     public void dismiss() {
         if (isShowing()) {
             window.dismiss();
+            notifyVisibilityChanged(false);
         }
     }
 
