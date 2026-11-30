@@ -31,7 +31,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.jmwl.gostudio.core.logging.logger_manager
@@ -75,11 +74,9 @@ import com.jmwl.gostudio.ui.dialogs.editor.editor_exit_confirm_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_unsaved_file_dialog
 import com.jmwl.gostudio.ui.screens.editor.*
 import com.jmwl.gostudio.ui.theme.app_theme_provider
-import com.jmwl.gostudio.ui.theme.motion
 import com.jmwl.gostudio.gostudio_application
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
-import io.github.rosemoe.sora.lsp.editor.LspEditor
 import io.github.rosemoe.sora.lsp.editor.LspLanguage
 import io.github.rosemoe.sora.lsp.editor.LspEditorStatus
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -415,6 +412,7 @@ class editor_activity : ComponentActivity() {
             on_close_tab = { path -> request_close_tab(path) },
             on_close_other_tabs = { path -> request_close_other_tabs(path) },
             on_close_all_tabs = { request_close_all_tabs() },
+            on_reorder_tabs = { paths -> reorder_tabs(paths) },
             on_build = { handle_build_button_click() },
             on_run = { run_project_run_action() },
             on_save = { request_save_file() },
@@ -1895,6 +1893,14 @@ class editor_activity : ComponentActivity() {
         tab.pinned = !tab.pinned
         reorder_tabs_keep_active()
         save_pinned_tabs()
+        persist_editor_session()
+    }
+
+    private fun reorder_tabs(file_paths: List<String>) {
+        capture_active_tab_state()
+        val reordered = order_tabs_like(state.open_tabs.toList(), file_paths) { it.file_path } ?: return
+        state.open_tabs.clear()
+        state.open_tabs.addAll(reordered)
         persist_editor_session()
     }
 

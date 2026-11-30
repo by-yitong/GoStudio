@@ -14,7 +14,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -101,6 +100,7 @@ internal fun editor_screen(
     on_close_tab: (String) -> Unit,
     on_close_other_tabs: (String) -> Unit,
     on_close_all_tabs: () -> Unit,
+    on_reorder_tabs: (List<String>) -> Unit = {},
     on_build: () -> Unit,
     on_run: () -> Unit,
     plugin_task_running: Boolean = false,
@@ -424,7 +424,8 @@ internal fun editor_screen(
                             on_pin_tab = on_pin_tab,
                             on_close_tab = on_close_tab,
                             on_close_other_tabs = on_close_other_tabs,
-                            on_close_all_tabs = on_close_all_tabs
+                            on_close_all_tabs = on_close_all_tabs,
+                            on_reorder_tabs = on_reorder_tabs
                         )
                     }
                 }

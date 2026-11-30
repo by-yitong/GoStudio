@@ -2,7 +2,6 @@ package com.jmwl.gostudio.ui.screens.editor
 
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import com.jmwl.gostudio.editor.core.R
 import com.jmwl.gostudio.editor.model.editor_tab_item
 
 import androidx.compose.foundation.BorderStroke
@@ -37,7 +36,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -52,7 +50,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,9 +57,26 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 import io.github.rosemoe.sora.widget.CodeEditor
+
+private const val TAB_LIFT_SCALE = 1.06f
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -76,11 +90,48 @@ fun editor_tabs_bar(
     on_close_tab: (String) -> Unit,
     on_close_other_tabs: (String) -> Unit,
     on_close_all_tabs: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    on_reorder_tabs: (List<String>) -> Unit = {}
 ) {
     val colors = app_theme_provider.colors
     val outline = MaterialTheme.colorScheme.outlineVariant
     val card_shape = RoundedCornerShape(8.dp)
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val tab_spacing_px = with(density) { 4.dp.roundToPx() }
+    val tab_row_start_px = with(density) { 6.dp.roundToPx() }
+    val tab_edge_px = with(density) { 48.dp.roundToPx() }
+    val tab_scroll_step_px = with(density) { 6.dp.roundToPx() }
+    val tab_scroll = rememberScrollState()
+    val tab_paths = tabs.map { it.path }
+    var tab_order by remember(tabs) { mutableStateOf(tab_paths) }
+    var moving_tab by remember { mutableStateOf<String?>(null) }
+    var moved_tab by remember { mutableStateOf(false) }
+    var drag_offset by remember { mutableFloatStateOf(0f) }
+    val tab_widths = remember { mutableStateMapOf<String, Int>() }
+    var tab_row_width_px by remember { mutableIntStateOf(0) }
+    val ordered_tabs = tab_order.mapNotNull { path -> tabs.firstOrNull { it.path == path } } +
+        tabs.filter { it.path !in tab_order }
+
+    LaunchedEffect(moving_tab) {
+        val moving = moving_tab ?: return@LaunchedEffect
+        while (moving_tab == moving) {
+            withFrameNanos { }
+            val width = tab_widths[moving] ?: 0
+            val left = tab_slot_x(tab_order, tab_widths, moving, tab_spacing_px, tab_row_start_px) + drag_offset - tab_scroll.value
+            val step = when {
+                left + width > tab_row_width_px - tab_edge_px && tab_scroll.canScrollForward -> tab_scroll_step_px.toFloat()
+                left < tab_edge_px && tab_scroll.canScrollBackward -> -tab_scroll_step_px.toFloat()
+                else -> 0f
+            }
+            if (step != 0f) {
+                val scrolled = tab_scroll.scrollBy(step)
+                val shift = tab_drag_shift(tab_order, tab_order.map { tab_widths[it] ?: 0 }, moving, drag_offset + scrolled, tab_spacing_px)
+                tab_order = shift.order
+                drag_offset = shift.offset
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -118,7 +169,8 @@ fun editor_tabs_bar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(tab_scroll)
+                    .onSizeChanged { tab_row_width_px = it.width }
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -132,8 +184,9 @@ fun editor_tabs_bar(
                     )
                 }
 
-                tabs.forEach { tab ->
+                ordered_tabs.forEach { tab ->
                     val selected = tab.path == selected_tab_path
+                    val lifting = moving_tab == tab.path
                     val text_color = if (selected) colors.editor_tab_selected_text else colors.editor_tab_unselected_content
                     val card_border = if (selected) {
                         BorderStroke(1.dp, colors.title_highlight.copy(alpha = 0.48f))
@@ -145,13 +198,55 @@ fun editor_tabs_bar(
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
+                            .zIndex(if (lifting) 1f else 0f)
+                            .graphicsLayer {
+                                if (lifting) {
+                                    scaleX = TAB_LIFT_SCALE
+                                    scaleY = TAB_LIFT_SCALE
+                                }
+                            }
+                            .offset { IntOffset(if (lifting) drag_offset.roundToInt() else 0, 0) }
+                            .onSizeChanged { if (it.width > 0) tab_widths[tab.path] = it.width }
+                            .pointerInput(tab_paths) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        view.performHapticFeedback(
+                                            HapticFeedbackConstants.LONG_PRESS,
+                                            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+                                        )
+                                        moved_tab = false
+                                        moving_tab = tab.path
+                                        drag_offset = 0f
+                                    },
+                                    onDragEnd = {
+                                        moving_tab = null
+                                        when {
+                                            !moved_tab -> menu_expanded = true
+                                            tab_order != tab_paths -> on_reorder_tabs(tab_order)
+                                        }
+                                    },
+                                    onDragCancel = { moving_tab = null },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        moved_tab = moved_tab || abs(amount.x) > 0.5f
+                                        val shift = tab_drag_shift(
+                                            tab_order,
+                                            tab_order.map { tab_widths[it] ?: 0 },
+                                            tab.path,
+                                            drag_offset + amount.x,
+                                            tab_spacing_px
+                                        )
+                                        tab_order = shift.order
+                                        drag_offset = shift.offset
+                                    }
+                                )
+                            }
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
                                     if (!selected) on_select_tab(tab.path)
-                                },
-                                onLongClick = { menu_expanded = true }
+                                }
                             )
                     ) {
                         Row(
