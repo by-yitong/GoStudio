@@ -103,7 +103,7 @@ class theme_runtime_test {
         assertThat(theme_runtime.keep_screen_on).isFalse()
         assertThat(theme_runtime.orientation_mode).isNull()
         assertThat(theme_runtime.status_bar_color).isNull()
-        assertThat(theme_runtime.status_bar_transparent).isFalse()
+        assertThat(theme_runtime.status_bar_transparent).isTrue()
         assertThat(theme_runtime.nav_bar_color).isNull()
         assertThat(theme_runtime.nav_bar_transparent).isFalse()
     }

@@ -146,6 +146,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewList
@@ -315,6 +317,8 @@ object host_icon_registry {
         "verticalsplit" -> Icons.Default.VerticalSplit
         "viewagenda" -> Icons.Default.ViewAgenda
         "viewstream" -> Icons.Default.ViewStream
+        "verticalaligntop" -> Icons.Default.VerticalAlignTop
+        "verticalalignbottom" -> Icons.Default.VerticalAlignBottom
         else -> null
     }
 
@@ -342,6 +346,6 @@ object host_icon_registry {
         "GridView", "HorizontalRule", "ImageSearch", "Input", "LinearScale", "Movie",
         "Notes", "RadioButtonChecked", "Remove", "ShortText", "SpaceBar", "StarHalf",
         "SwapVert", "TableRows", "Timer", "ToggleOn", "VerticalSplit", "ViewAgenda",
-        "ViewStream"
+        "ViewStream", "VerticalAlignBottom", "VerticalAlignTop"
     )
 }

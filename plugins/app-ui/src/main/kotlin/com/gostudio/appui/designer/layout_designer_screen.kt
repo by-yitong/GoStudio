@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -589,7 +591,7 @@ internal fun designer_screen(
         val current_drag = drag
 
         Column(Modifier.fillMaxSize()) {
-            Column {
+            Column(Modifier.statusBarsPadding()) {
                 designer_top_bar(
                     has_unsaved_changes = doc.has_unsaved_changes,
                     building = build.running,
@@ -693,6 +695,7 @@ internal fun designer_screen(
                     modifier = Modifier.weight(1f)
                 )
             }
+            Spacer(Modifier.navigationBarsPadding())
         }
 
         Box(Modifier.fillMaxSize()) {

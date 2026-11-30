@@ -40,7 +40,8 @@ GoStudio 应用的界面文件（项目根的 layout.xml 及其他 *.xml 页面�
   TextInputLayout（输入框容器，里面放一个 EditText）、ChipGroup（一排标签片）
 - 基础控件：TextView、Button、EditText、AutoCompleteTextView、ImageView、ImageButton、
   CheckBox、RadioButton、Switch、ToggleButton、Chip（标签片）、ProgressBar、SeekBar、RatingBar、
-  FloatingActionButton（悬浮按钮）、MaterialDivider（分隔线）、Space、View
+  FloatingActionButton（悬浮按钮）、MaterialDivider（分隔线）、Space、View、
+  StatusBarSpacer（状态栏占位，高度自动等于状态栏）、NavigationBarSpacer（导航栏占位）
 - 选择/展示：Spinner、ListView、GridView、DatePicker、TimePicker、CalendarView、
   NumberPicker、Chronometer、TextClock、VideoView、WebView
 
@@ -81,6 +82,24 @@ GoStudio 应用的界面文件（项目根的 layout.xml 及其他 *.xml 页面�
 - GridLayout 子格：`layout_row`、`layout_column`、`layout_rowSpan`、`layout_columnSpan`
 - 其余属性走反射兜底：属性名首字母大写找单参数 setXxx（参数为 String/int/float/boolean），
   例如 `alpha="0.5"`；找不到对应方法的属性被静默忽略
+
+## 状态栏与导航栏
+
+应用默认是沉浸式（edge-to-edge）：状态栏透明，布局铺到它后面。想让内容避开状态栏和导航栏，三选一：
+
+```xml
+<!-- 1. 给根布局（或任意布局、控件）勾上这个，它自己让出状态栏和导航栏的位置（按内边距留白） -->
+<LinearLayout orientation="vertical" fitsSystemWindows="true"> ... </LinearLayout>
+
+<!-- 2. 顶部栏颜色铺到状态栏后面：状态栏占位 + 顶栏同色 -->
+<StatusBarSpacer background="#1976D2"/>
+<Toolbar title="首页" background="#1976D2" titleTextColor="#FFFFFF" layout_width="match_parent" layout_height="56dp"/>
+
+<!-- 3. 贴底的内容不被导航栏挡住 -->
+<NavigationBarSpacer background="#FFFFFF"/>
+```
+
+Go 侧 `app.SetStatusBarColor("#RRGGBB")` 改回不透明的彩色状态栏，`"transparent"` 回到沉浸式。
 
 ## Go 侧事件绑定（appsdk）
 

@@ -62,7 +62,7 @@ class host_icon_registry_test {
     }
 
     @Test
-    fun `图标集去重后共 154 个名字`() {
-        assertThat(host_icon_registry.names).hasSize(154)
+    fun `图标集去重后共 156 个名字`() {
+        assertThat(host_icon_registry.names).hasSize(156)
     }
 }

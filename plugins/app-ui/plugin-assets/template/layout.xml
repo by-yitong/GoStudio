@@ -1,4 +1,4 @@
-<LinearLayout orientation="vertical" gravity="center" padding="24dp">
+<LinearLayout orientation="vertical" gravity="center" padding="24dp" fitsSystemWindows="true">
 
     <TextView
         id="tv"

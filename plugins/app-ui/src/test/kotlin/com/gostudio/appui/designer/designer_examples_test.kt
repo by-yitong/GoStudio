@@ -10,7 +10,7 @@ class designer_examples_test {
     fun `every component in the palette has an example that parses and shows the component`() {
         val tags = LAYOUT_TAGS + WIDGET_TAGS + CONTAINERS_LIST
 
-        assertThat(tags.distinct()).hasSize(45)
+        assertThat(tags.distinct()).hasSize(47)
         tags.distinct().forEach { tag ->
             val example = component_example_for(tag)
             assertWithMessage("没有 $tag 的示例").that(example).isNotNull()

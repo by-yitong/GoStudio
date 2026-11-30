@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -381,6 +383,32 @@ private val EXAMPLES: List<component_example> = listOf(
         listOf("layout_width", "layout_height")
     ),
     example(
+        "StatusBarSpacer", "状态栏占位：高度自动等于状态栏的高度。应用默认铺到状态栏后面，把它放在竖向布局的最上面，就能把下面的内容顶到状态栏下面；给它设背景色，颜色会铺满状态栏。",
+        """
+        <LinearLayout orientation="vertical">
+            <StatusBarSpacer background="#1976D2"/>
+            <Toolbar title="蓝色工具栏，顶到状态栏下面" background="#1976D2" titleTextColor="#FFFFFF" layout_width="match_parent" layout_height="56dp"/>
+            <TextView text="页面内容" layout_margin="16dp"/>
+        </LinearLayout>
+        """,
+        listOf("高度跟着真机走，不用自己填", "想改回「内容不铺到状态栏后面」，也可以给根布局勾上「避开系统栏」", "预览里按这台设备的状态栏高度画"),
+        listOf("background", "layout_width", "alpha")
+    ),
+    example(
+        "NavigationBarSpacer", "导航栏占位：高度自动等于底部导航栏的高度。放在最底下，让贴底的内容不被手势条或虚拟按键挡住。",
+        """
+        <FrameLayout layout_width="match_parent" layout_height="220dp" background="#FAFAFA">
+            <TextView text="页面内容" layout_gravity="center" textColor="#666666"/>
+            <LinearLayout orientation="vertical" layout_gravity="bottom" layout_width="match_parent">
+                <Button id="btn_bottom" text="贴底的按钮" layout_width="match_parent"/>
+                <NavigationBarSpacer background="#FFFFFF"/>
+            </LinearLayout>
+        </FrameLayout>
+        """,
+        listOf("全屏手势和三键导航的高度不一样，它自己会变", "根布局勾上「避开系统栏」就不需要它"),
+        listOf("background", "layout_gravity", "alpha")
+    ),
+    example(
         "LinearLayout", "线性布局：里面的组件一个接一个排，orientation 决定是竖着排还是横着排。最常用。",
         """
         <LinearLayout orientation="vertical" padding="16dp">
@@ -640,7 +668,7 @@ internal fun example_view(ui_scope: UiScope) {
             .background(colors.editor_bg)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val back_interaction = remember { MutableInteractionSource() }
@@ -750,7 +778,7 @@ internal fun example_view(ui_scope: UiScope) {
             Spacer(Modifier.height(16.dp))
         }
 
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Button(onClick = { ui_scope.close(example_result(example.xml)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("把示例加到我的布局", fontSize = 14.sp)
             }

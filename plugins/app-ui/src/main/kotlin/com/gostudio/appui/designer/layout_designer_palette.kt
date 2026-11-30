@@ -64,7 +64,8 @@ internal val PALETTE_WIDGET_ORDER = listOf(
     "TextView", "EditText", "Button", "ImageView", "ImageButton", "CheckBox", "Switch", "RadioButton",
     "ToggleButton", "Chip", "FloatingActionButton", "AutoCompleteTextView", "SeekBar", "ProgressBar",
     "RatingBar", "Spinner", "ListView", "GridView", "NumberPicker", "DatePicker", "TimePicker",
-    "CalendarView", "VideoView", "WebView", "Chronometer", "TextClock", "MaterialDivider", "View", "Space"
+    "CalendarView", "VideoView", "WebView", "Chronometer", "TextClock", "MaterialDivider", "View", "Space",
+    "StatusBarSpacer", "NavigationBarSpacer"
 )
 internal val PALETTE_LAYOUT_ORDER = listOf(
     "LinearLayout", "FrameLayout", "RelativeLayout", "CardView", "ScrollView", "GridLayout", "Toolbar",
@@ -118,6 +119,8 @@ internal fun designer_tag_icon_name(tag: String): String = when (tag) {
     "WebView" -> "Public"
     "View" -> "CropSquare"
     "Space" -> "SpaceBar"
+    "StatusBarSpacer" -> "VerticalAlignTop"
+    "NavigationBarSpacer" -> "VerticalAlignBottom"
     "LinearLayout" -> "ViewAgenda"
     "FrameLayout" -> "CropDin"
     "RelativeLayout" -> "AspectRatio"

@@ -83,6 +83,15 @@ internal class preview_bridge {
 
 internal class loaded_layout(val snapshot: preview_snapshot, val root: View)
 
+internal fun without_ime(insets: android.view.WindowInsets): android.view.WindowInsets {
+    if (android.os.Build.VERSION.SDK_INT < 30) return insets
+    val ime = android.view.WindowInsets.Type.ime()
+    return android.view.WindowInsets.Builder(insets)
+        .setInsets(ime, android.graphics.Insets.NONE)
+        .setVisible(ime, false)
+        .build()
+}
+
 internal interface preview_geometry {
     fun rect_of(uid: Int): RectF?
 
@@ -119,6 +128,7 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
     private var uid_by_view = IdentityHashMap<View, Int>()
     private var container_uids: Set<Int> = emptySet()
     private var shown: loaded_layout? = null
+    private var last_bar_insets: android.view.WindowInsets? = null
 
     var selected_uid: Int? = null
 
@@ -193,6 +203,9 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
         (layout.root.parent as? ViewGroup)?.removeView(layout.root)
         scaler.addView(layout.root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         shown = layout
+        last_bar_insets?.let { bars ->
+            scaler.post { if (shown === layout) scaler.dispatchApplyWindowInsets(bars) }
+        }
 
         view_by_uid = bind_preview_views(layout.snapshot, layout.root) { view ->
             if (view is ViewGroup) (0 until view.childCount).map(view::getChildAt) else emptyList()
@@ -217,6 +230,12 @@ internal class designer_preview_host(context: Context) : FrameLayout(context), p
         uid_by_view.clear()
         container_uids = emptySet()
         shown = null
+    }
+
+    override fun dispatchApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val bars = without_ime(insets)
+        last_bar_insets = bars
+        return super.dispatchApplyWindowInsets(bars)
     }
 
     fun release() {

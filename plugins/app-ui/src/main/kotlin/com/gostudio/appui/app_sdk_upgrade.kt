@@ -27,6 +27,15 @@ internal object sdk_upgrade {
         )
         if (sdk_is_current && mod_is_current) return emptyList()
 
+        val previous_version = File(sdk_dir, "sdk_version.txt").takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+        if (previous_version != null && previous_version < EDGE_TO_EDGE_VERSION) {
+            com.gostudio.appui.designer.layout_xml_files_in(project_dir).forEach { layout ->
+                val updated = keep_clear_of_system_bars(layout.readText()) ?: return@forEach
+                layout.writeText(updated)
+                changed_paths += layout.absolutePath
+            }
+        }
+
         sdk_dir.mkdirs()
         template_sdk_dir.listFiles()?.filter { it.isFile }?.forEach { file ->
             file.copyTo(File(sdk_dir, file.name), overwrite = true)
@@ -67,3 +76,32 @@ internal object sdk_upgrade {
         return changed_paths
     }
 }
+
+private const val EDGE_TO_EDGE_VERSION = 9
+
+internal fun keep_clear_of_system_bars(layout_text: String): String? {
+    var tag_start = layout_text.indexOf('<')
+    while (tag_start >= 0 && layout_text.getOrNull(tag_start + 1)?.isLetter() != true) {
+        tag_start = layout_text.indexOf('<', tag_start + 1)
+    }
+    if (tag_start < 0) return null
+    var quote = ' '
+    var index = tag_start
+    while (index < layout_text.length) {
+        val character = layout_text[index]
+        if (quote == ' ') {
+            if (character == '"') quote = character
+            if (character == '\u0027') quote = character
+            if (character == '>') break
+        } else if (character == quote) {
+            quote = ' '
+        }
+        index++
+    }
+    if (index >= layout_text.length) return null
+    val tag = layout_text.substring(tag_start, index)
+    if (Regex("\\bfitsSystemWindows\\s*=").containsMatchIn(tag)) return null
+    val insert_at = if (tag.endsWith("/")) index - 1 else index
+    return layout_text.substring(0, insert_at) + " fitsSystemWindows=\"true\"" + layout_text.substring(insert_at)
+}
+

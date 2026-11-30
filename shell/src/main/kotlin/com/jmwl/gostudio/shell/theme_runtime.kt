@@ -36,7 +36,7 @@ object theme_runtime {
 
     var orientation_mode: String? = null
     var status_bar_color: Int? = null
-    var status_bar_transparent: Boolean = false
+    var status_bar_transparent: Boolean = true
     var nav_bar_color: Int? = null
     var nav_bar_transparent: Boolean = false
 
@@ -51,7 +51,7 @@ object theme_runtime {
         keep_screen_on = false
         orientation_mode = null
         status_bar_color = null
-        status_bar_transparent = false
+        status_bar_transparent = true
         nav_bar_color = null
         nav_bar_transparent = false
         light_scheme = null

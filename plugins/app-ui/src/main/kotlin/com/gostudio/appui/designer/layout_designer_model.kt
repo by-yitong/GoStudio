@@ -42,7 +42,8 @@ internal val WIDGET_TAGS = listOf(
     "CheckBox", "RadioButton", "Switch", "ToggleButton", "Chip", "ProgressBar", "SeekBar",
     "RatingBar", "Spinner", "ListView", "GridView", "DatePicker", "TimePicker",
     "CalendarView", "NumberPicker", "Chronometer", "TextClock", "VideoView",
-    "WebView", "FloatingActionButton", "MaterialDivider", "View", "Space"
+    "WebView", "FloatingActionButton", "MaterialDivider", "View", "Space",
+    "StatusBarSpacer", "NavigationBarSpacer"
 )
 internal val LAYOUT_TAGS = listOf(
     "LinearLayout", "FrameLayout", "RelativeLayout", "GridLayout", "TableLayout",
@@ -66,7 +67,8 @@ private val TAG_CN = mapOf(
     "CalendarView" to "日历", "NumberPicker" to "数字选择器", "Chronometer" to "计时器",
     "TextClock" to "文本时钟", "VideoView" to "视频", "WebView" to "网页",
     "FloatingActionButton" to "悬浮按钮", "MaterialDivider" to "分隔线",
-    "View" to "占位视图", "Space" to "空白占位"
+    "View" to "占位视图", "Space" to "空白占位",
+    "StatusBarSpacer" to "状态栏占位", "NavigationBarSpacer" to "导航栏占位"
 )
 
 private val COMMON_HEAD = listOf("id", "layout_width", "layout_height")
@@ -78,7 +80,7 @@ private val COMMON_TAIL = listOf(
 private val COMMON_EXTRA_ATTRS = listOf(
     "cornerRadius", "strokeWidth", "strokeColor",
     "paddingTop", "paddingBottom", "paddingLeft", "paddingRight",
-    "alpha", "elevation", "contentDescription"
+    "alpha", "elevation", "contentDescription", "fitsSystemWindows"
 )
 
 private val TEXT_TAGS = setOf(
@@ -209,7 +211,7 @@ private val HIDDEN_ATTRS = mapOf(
     "CardView" to setOf("strokeWidth", "strokeColor")
 )
 internal val ATTR_CN = mapOf(
-    "id" to "ID", "text" to "文本", "hint" to "提示", "textSize" to "字号",
+    "id" to "ID", "text" to "文本", "hint" to "提示", "textSize" to "字号", "fitsSystemWindows" to "避开系统栏",
     "textColor" to "文字颜色", "textColorHint" to "提示颜色", "background" to "背景",
     "layout_width" to "宽度", "layout_height" to "高度", "layout_margin" to "外边距",
     "layout_marginTop" to "上边距", "layout_marginBottom" to "下边距",
@@ -327,6 +329,7 @@ internal fun property_spec_for(attr: String): property_spec = when (attr) {
     "allCaps", "includeFontPadding", "adjustViewBounds", "indeterminate", "isIndicator", "showText", "splitTrack",
     "fillViewport", "wrapSelectorWheel", "selectAllOnFocus", "is24Hour", "baselineAligned",
     "stretchAllColumns", "shrinkAllColumns", "fastScrollEnabled", "stackFromBottom",
+    "fitsSystemWindows",
     "checkable", "closeIconVisible", "preventCornerOverlap", "useCompatPadding",
     "singleSelection", "selectionRequired", "expandedHintEnabled", "counterEnabled", "passwordVisibilityToggleEnabled",
     "javaScriptEnabled", "textIsSelectable", "animateFirstView", "justificationMode", "showWeekNumber",
@@ -513,7 +516,8 @@ private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
     ),
     "边距" to setOf(
         "layout_margin", "layout_marginTop", "layout_marginBottom", "layout_marginLeft", "layout_marginRight",
-        "layout_gravity", "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"
+        "layout_gravity", "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight",
+        "fitsSystemWindows"
     ),
     "行为" to setOf(
         "visibility", "enabled", "singleLine", "maxLines", "lines", "minLines", "inputType", "checked", "ellipsize",
@@ -784,6 +788,10 @@ internal fun default_attrs(tag: String, root: d_node, sized_when_empty: Boolean 
         "WebView" -> { m["layout_width"] = "match_parent"; m["layout_height"] = "180dp"; m["background"] = "#FFFFFF" }
         "View" -> { m["layout_width"] = "120dp"; m["layout_height"] = "48dp"; m["background"] = "#C8CACD" }
         "Space" -> { m["layout_width"] = "16dp"; m["layout_height"] = "16dp" }
+        "StatusBarSpacer", "NavigationBarSpacer" -> {
+            m["layout_width"] = "match_parent"
+            m.remove("layout_marginTop")
+        }
     }
     if (sized_when_empty && tag in EMPTY_SIZED_CONTAINERS) {
         if (m["layout_width"] == "wrap_content") m["layout_width"] = EMPTY_CONTAINER_WIDTH

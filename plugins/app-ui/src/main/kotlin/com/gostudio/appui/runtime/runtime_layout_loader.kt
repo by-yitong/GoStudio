@@ -227,7 +227,9 @@ class runtime_layout_loader(
         "Chronometer" to { Chronometer(it) },
         "TextClock" to { TextClock(it) },
         "VideoView" to { runtime_video_view(it) },
-        "WebView" to { WebView(it) }
+        "WebView" to { WebView(it) },
+        "StatusBarSpacer" to { status_bar_spacer(it) },
+        "NavigationBarSpacer" to { navigation_bar_spacer(it) }
     )
 
     private val preview_placeholders: Map<String, (Context) -> View> = mapOf(
@@ -759,5 +761,37 @@ class runtime_layout_loader(
 class layout_preview_placeholder(context: Context) : View(context) {
     init {
         setBackgroundColor(Color.WHITE)
+    }
+}
+
+internal fun status_bar_spacer(context: Context): View = runtime_system_bar_spacer(context, true)
+
+internal fun navigation_bar_spacer(context: Context): View = runtime_system_bar_spacer(context, false)
+
+class runtime_system_bar_spacer(context: Context, private val status_bar: Boolean) : View(context) {
+    private var bar_px = ((if (status_bar) 24 else 48) * resources.displayMetrics.density).toInt()
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val px = if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val type = if (status_bar) android.view.WindowInsets.Type.statusBars() else android.view.WindowInsets.Type.navigationBars()
+            val bars = insets.getInsets(type)
+            if (status_bar) bars.top else bars.bottom
+        } else if (status_bar) {
+            insets.systemWindowInsetTop
+        } else {
+            insets.systemWindowInsetBottom
+        }
+        if (px > 0 && px != bar_px) {
+            bar_px = px
+            requestLayout()
+        }
+        return insets
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val exact = View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.EXACTLY
+        val width = if (exact) View.MeasureSpec.getSize(widthMeasureSpec) else 0
+        val height = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY) View.MeasureSpec.getSize(heightMeasureSpec) else bar_px
+        setMeasuredDimension(width, height)
     }
 }

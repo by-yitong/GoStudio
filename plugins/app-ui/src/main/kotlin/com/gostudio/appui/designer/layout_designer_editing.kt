@@ -928,6 +928,8 @@ internal val PALETTE_PINYIN = mapOf(
     "TextClock" to "wenbenshizhong wbsz",
     "View" to "zhanweishitu zwst",
     "Space" to "kongbaizhanwei kbzw",
+    "StatusBarSpacer" to "zhuangtailanzhanwei ztlzw",
+    "NavigationBarSpacer" to "daohanglanzhanwei dhlzw",
     "LinearLayout" to "xianxingbuju xxbj",
     "FrameLayout" to "zhenbujv zhenbuju zbj",
     "RelativeLayout" to "xiangduibuju xdbj",
