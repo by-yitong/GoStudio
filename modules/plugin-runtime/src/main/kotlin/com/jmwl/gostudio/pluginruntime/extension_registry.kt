@@ -21,6 +21,9 @@ data class project_kind_def(val owner: String, val id: String, val title: String
 data class language_def(val owner: String, val id: String, val name: String, val extensions: List<String>, val file_names: List<String>,
                         val grammar_path: String?, val configuration_path: String?,
                         val line_comment: String?, val block_comment: List<String>?, val lsp: lsp_spec?)
+data class tutorial_def(val owner: String, val id: String, val title: String, val summary: String, val category: String?,
+                        val lessons: List<tutorial_lesson_def>) { val key: String get() = "$owner/$id" }
+data class tutorial_lesson_def(val id: String, val title: String, val file: String)
 data class lsp_spec(val extensions: List<String>, val command_provider: () -> List<String>,
                     val initialization_options: String?, val requires_toolchain: String?)
 data class toolchain_def(val id: String, val owner: String, val name: String, val category: String, val description: String,
@@ -97,6 +100,7 @@ internal class registry_publication(val owner: String, val owner_name: String) {
     val assistant = mutableListOf<assistant_def>()
     val home_tabs = mutableListOf<home_tab_def>()
     val home_cards = mutableListOf<home_card_def>()
+    val tutorials = mutableListOf<tutorial_def>()
 }
 
 class builtin_contribution_builder internal constructor(private val owner: String) {
@@ -205,6 +209,8 @@ class extension_registry {
     val home_tabs: StateFlow<List<home_tab_def>> get() = _home_tabs
     private val _home_cards = MutableStateFlow<List<home_card_def>>(emptyList())
     val home_cards: StateFlow<List<home_card_def>> get() = _home_cards
+    private val _tutorials = MutableStateFlow<List<tutorial_def>>(emptyList())
+    val tutorials: StateFlow<List<tutorial_def>> get() = _tutorials
 
     fun menu(location: String, context: menu_context): List<command_def> {
         val candidates = synchronized(lock) {
@@ -268,6 +274,7 @@ class extension_registry {
         bucket.assistant = publication.assistant.firstOrNull()
         bucket.home_tabs += publication.home_tabs
         bucket.home_cards += publication.home_cards
+        bucket.tutorials += publication.tutorials
         synchronized(lock) {
             buckets[publication.owner] = bucket
             refresh()
@@ -304,6 +311,7 @@ class extension_registry {
         _assistants.value = ordered.mapNotNull { it.assistant }
         _home_tabs.value = ordered.flatMap { it.home_tabs }
         _home_cards.value = ordered.flatMap { it.home_cards }
+        _tutorials.value = ordered.flatMap { it.tutorials }
     }
 
     private fun menu_matches(menu: registered_menu, context: menu_context): Boolean {
@@ -335,6 +343,7 @@ private class owner_bucket(val owner: String, val name: String, val is_builtin: 
     var assistant: assistant_def? = null
     val home_tabs = mutableListOf<home_tab_def>()
     val home_cards = mutableListOf<home_card_def>()
+    val tutorials = mutableListOf<tutorial_def>()
     val command_handlers = mutableMapOf<String, suspend (CommandArgs) -> Unit>()
     val view_contents = mutableMapOf<String, @Composable (UiScope) -> Unit>()
     val tool_handlers = mutableMapOf<String, suspend (String, Map<String, String>) -> String>()

@@ -26,7 +26,18 @@ data class plugin_manifest_v2(
     val assistant: manifest_assistant? = null,
     val home_tabs: List<manifest_home_tab> = emptyList(),
     val home_cards: List<manifest_home_card> = emptyList(),
+    val tutorials: List<manifest_tutorial> = emptyList(),
 )
+
+data class manifest_tutorial(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val category: String?,
+    val lessons: List<manifest_tutorial_lesson>,
+)
+
+data class manifest_tutorial_lesson(val id: String, val title: String, val file: String)
 
 data class manifest_assistant(
     val name: String?,

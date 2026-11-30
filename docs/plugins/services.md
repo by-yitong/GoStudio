@@ -34,6 +34,7 @@ interface GostudioPlugin {
 | `editor` | 编辑器现场与诊断(光标、选区快照,错误列表) |
 | `secrets` | 加密键值存储(适合存 API Key、访问令牌) |
 | `peers` | 查看其他已启用的插件 |
+| `tutorials` | 本插件和其他已启用插件声明的教程 |
 
 ## plugin 与 host:我是谁、宿主是谁
 
@@ -382,3 +383,18 @@ for (peer in context.peers.installed) {
 ```
 
 `installed` 列出其他已启用的插件,**不含自己**,也不含停用与不兼容的插件。`skillsDir` 是插件包里的 `skills/` 目录(没有就是 null),AI 助手用它发现别的插件贡献的技能。
+
+## tutorials:插件声明的教程
+
+需要清单 `"api": 3`。`context.tutorials.all` 列出**所有已启用插件**(含你自己)在清单 `tutorials` 里声明的教程,按插件名排序:
+
+```kotlin
+for (tutorial in context.tutorials.all) {
+    val first = tutorial.lessons.first()
+    val markdown = File(tutorial.assets_dir, first.file).readText()   // 文件 IO 放到后台线程做
+}
+```
+
+`Tutorial` 的字段:`owner_id` / `owner_name`(属于哪个插件)、`id`、`title`、`summary`、`category`(没写时是空字符串)、`lessons`(每课有 `id`、`title`、`file`)、`assets_dir`(所属插件包的 `assets/` 目录,找不到插件记录时为 null)。`file` 相对于 `assets_dir`。
+
+学习插件就是靠它把各个插件的教程汇总到「学习」页的;写教程的清单格式见 [extension-points.md](extension-points.md) 的「教程」一节。

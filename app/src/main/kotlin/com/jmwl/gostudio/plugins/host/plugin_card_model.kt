@@ -51,7 +51,8 @@ data class plugin_contribution_counts(
     val languages: Int = 0,
     val toolchains: Int = 0,
     val configurations: Int = 0,
-    val skills: Int = 0
+    val skills: Int = 0,
+    val tutorials: Int = 0
 )
 
 fun plugin_card_contributions(counts: plugin_contribution_counts): Map<String, Int> = buildMap {
@@ -63,6 +64,7 @@ fun plugin_card_contributions(counts: plugin_contribution_counts): Map<String, I
     if (counts.toolchains > 0) put("工具链", counts.toolchains)
     if (counts.configurations > 0) put("设置项", counts.configurations)
     if (counts.skills > 0) put("AI 技能", counts.skills)
+    if (counts.tutorials > 0) put("教程", counts.tutorials)
 }
 
 fun plugin_data_dir_of(plugin_id: String): File =
@@ -107,6 +109,7 @@ object plugin_card_models {
                 languages = registry?.let { owner_count { it.languages.value.count { def -> def.owner == instance.id } } } ?: 0,
                 toolchains = registry?.let { owner_count { it.toolchains.value.count { def -> def.owner == instance.id } } } ?: 0,
                 configurations = registry?.let { owner_count { it.configurations.value.count { def -> def.owner == instance.id } } } ?: 0,
+                tutorials = registry?.let { owner_count { it.tutorials.value.count { def -> def.owner == instance.id } } } ?: 0,
                 skills = plugin_skill_count(instance)
             )
         )

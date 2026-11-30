@@ -48,11 +48,12 @@ fun learn_player_screen(
     scope: UiScope,
     services: PluginContext,
     progress: learn_progress,
-    runner: learn_runner
+    runner: learn_runner,
+    catalog: learn_catalog
 ) {
     val colors = app_theme_provider.colors
     val input = scope.input as? lesson_input
-    val found = remember(input?.lesson_id) { input?.let { learn_content.find_lesson(it.lesson_id) } }
+    val found = remember(input?.lesson_id) { input?.let { catalog.find_lesson(it.lesson_id) } }
     val lesson = found?.second
     if (input == null || lesson == null) {
         LaunchedEffect(input?.lesson_id) { scope.close() }
@@ -73,7 +74,7 @@ fun learn_player_screen(
     }
     // 播放器打开即后台预热 scratch（编译缓存），首次判题不至于冷启动
     LaunchedEffect(Unit) {
-        if (runner.is_go_available()) runner.warm_up_once()
+        if (lesson.steps.any { it is learn_step.interactive } && runner.is_go_available()) runner.warm_up_once()
     }
 
     val current_step = steps.getOrNull(step_index)

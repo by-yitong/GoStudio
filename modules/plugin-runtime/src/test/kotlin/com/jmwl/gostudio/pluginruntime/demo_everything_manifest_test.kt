@@ -29,6 +29,18 @@ class demo_everything_manifest_test {
     }
 
     @Test
+    fun `the tutorial points at a markdown file shipped with the plugin`() {
+        val parsed = parse()
+        val tutorial = parsed.tutorials.single()
+
+        assertThat(tutorial.id).isEqualTo("demo-basics")
+        assertThat(tutorial.lessons.single().file).isEqualTo("tutorials/demo-basics/01-tour.md")
+        val file = File("../../examples/plugins-kotlin/demo-everything/plugin-assets/${tutorial.lessons.single().file}")
+        assertThat(file.isFile).isTrue()
+        assertThat(file.readText()).contains("# 这个示例插件是什么")
+    }
+
+    @Test
     fun `api level does not exceed the host contract`() {
         val parsed = parse()
         assertThat(parsed.api).isNotNull()

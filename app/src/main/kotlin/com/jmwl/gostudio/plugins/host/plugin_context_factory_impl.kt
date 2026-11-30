@@ -26,6 +26,7 @@ import com.jmwl.gostudio.pluginapi.Tools
 import com.jmwl.gostudio.pluginapi.Ui
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.pluginapi.Toolchains
+import com.jmwl.gostudio.pluginapi.Tutorials
 import com.jmwl.gostudio.pluginapi.Views
 import com.jmwl.gostudio.pluginapi.Workspace
 import com.jmwl.gostudio.pluginruntime.loaded_plugin
@@ -107,6 +108,7 @@ internal class plugin_context_impl(
         )
     }
     override val peers: Peers = plugin_peers_service(plugin.id)
+    override val tutorials: Tutorials = plugin_tutorials_service()
 }
 
 internal class plugin_code_commands(private val owner: String) : Commands {

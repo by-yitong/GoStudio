@@ -5,7 +5,7 @@
   "description": "用 XML 布局 + Go 语言开发 Android 应用:可视化设计、宿主内运行、打包安装",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 1,
+  "api": 3,
   "entry": "com.gostudio.appui.app_ui_plugin",
   "loadAtStartup": false,
   "activationEvents": ["project.opened"],
@@ -99,6 +99,23 @@
         "target": "/home/gostudio/.ndk-sysroot"
       },
       "uninstall": { "type": "delete", "target": "/home/gostudio/.ndk-sysroot" }
+    }
+  ],
+  "tutorials": [
+    {
+      "id": "designer-basics",
+      "title": "可视化设计器入门",
+      "summary": "拖组件、改属性、接事件，做出第一个界面",
+      "category": "App 界面",
+      "lessons": [
+        { "id": "open-designer", "title": "打开设计器", "file": "tutorials/designer-basics/01-open-designer.md" },
+        { "id": "first-layout", "title": "搭出第一个界面", "file": "tutorials/designer-basics/02-first-layout.md" },
+        { "id": "properties", "title": "改属性", "file": "tutorials/designer-basics/03-properties.md" },
+        { "id": "layouts", "title": "几种布局怎么选", "file": "tutorials/designer-basics/04-layouts.md" },
+        { "id": "events", "title": "接上代码", "file": "tutorials/designer-basics/05-events.md" },
+        { "id": "run-and-pack", "title": "运行和打包", "file": "tutorials/designer-basics/06-run-and-pack.md" },
+        { "id": "examples", "title": "看组件示例", "file": "tutorials/designer-basics/07-examples.md" }
+      ]
     }
   ]
 }

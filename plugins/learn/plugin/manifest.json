@@ -5,7 +5,7 @@
   "description": "Go 语言教程与练习，边学边运行检查",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 2,
+  "api": 3,
   "entry": "com.gostudio.learn.learn_plugin",
   "loadAtStartup": false,
   "activationEvents": [],

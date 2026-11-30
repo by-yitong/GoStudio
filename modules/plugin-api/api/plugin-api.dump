@@ -14,9 +14,11 @@ class com.jmwl.gostudio.pluginapi.ProjectHandle
 class com.jmwl.gostudio.pluginapi.TaskSpec
 class com.jmwl.gostudio.pluginapi.TerminalSpec
 class com.jmwl.gostudio.pluginapi.ToolchainState
+class com.jmwl.gostudio.pluginapi.Tutorial
+class com.jmwl.gostudio.pluginapi.TutorialLesson
 class com.jmwl.gostudio.pluginapi.Ui.Choice
 class com.jmwl.gostudio.pluginapi.UiContainers
-const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 2
+const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 3
 const val com.jmwl.gostudio.pluginapi.PluginEvents.APP_STARTED: String = app.started
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_CLOSED: String = editor.file.closed
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_OPENED: String = editor.file.opened
@@ -46,6 +48,8 @@ constructor com.jmwl.gostudio.pluginapi.ProjectHandle(root: File, name: String, 
 constructor com.jmwl.gostudio.pluginapi.TaskSpec(title: String, project: ProjectHandle?, stop: Function1<? super Continuation<? super Unit>, ?>)
 constructor com.jmwl.gostudio.pluginapi.TerminalSpec(command: String, workingDir: String? =..., env: Map<String, String> =..., title: String? =...)
 constructor com.jmwl.gostudio.pluginapi.ToolchainState(id: String, name: String, installedVersion: String?, status: ToolchainStatus)
+constructor com.jmwl.gostudio.pluginapi.Tutorial(owner_id: String, owner_name: String, id: String, title: String, summary: String, category: String, lessons: List<TutorialLesson>, assets_dir: File?)
+constructor com.jmwl.gostudio.pluginapi.TutorialLesson(id: String, title: String, file: String)
 constructor com.jmwl.gostudio.pluginapi.Ui.Choice(id: String, label: String)
 enum class com.jmwl.gostudio.pluginapi.DiagnosticSeverity
 enum class com.jmwl.gostudio.pluginapi.ToolchainStatus
@@ -124,6 +128,7 @@ interface com.jmwl.gostudio.pluginapi.Tasks
 interface com.jmwl.gostudio.pluginapi.Terminals
 interface com.jmwl.gostudio.pluginapi.Toolchains
 interface com.jmwl.gostudio.pluginapi.Tools
+interface com.jmwl.gostudio.pluginapi.Tutorials
 interface com.jmwl.gostudio.pluginapi.Ui
 interface com.jmwl.gostudio.pluginapi.Ui.Progress
 interface com.jmwl.gostudio.pluginapi.UiScope
@@ -190,6 +195,7 @@ val com.jmwl.gostudio.pluginapi.PluginContext.tasks: Tasks
 val com.jmwl.gostudio.pluginapi.PluginContext.terminals: Terminals
 val com.jmwl.gostudio.pluginapi.PluginContext.toolchains: Toolchains
 val com.jmwl.gostudio.pluginapi.PluginContext.tools: Tools
+val com.jmwl.gostudio.pluginapi.PluginContext.tutorials: Tutorials
 val com.jmwl.gostudio.pluginapi.PluginContext.ui: Ui
 val com.jmwl.gostudio.pluginapi.PluginContext.views: Views
 val com.jmwl.gostudio.pluginapi.PluginContext.workspace: Workspace
@@ -232,6 +238,19 @@ val com.jmwl.gostudio.pluginapi.ToolchainState.installedVersion: String
 val com.jmwl.gostudio.pluginapi.ToolchainState.name: String
 val com.jmwl.gostudio.pluginapi.ToolchainState.status: ToolchainStatus
 val com.jmwl.gostudio.pluginapi.Toolchains.states: StateFlow<List<ToolchainState>>
+val com.jmwl.gostudio.pluginapi.Tutorial.assets_dir: File
+val com.jmwl.gostudio.pluginapi.Tutorial.category: String
+val com.jmwl.gostudio.pluginapi.Tutorial.id: String
+val com.jmwl.gostudio.pluginapi.Tutorial.key: String
+val com.jmwl.gostudio.pluginapi.Tutorial.lessons: List<TutorialLesson>
+val com.jmwl.gostudio.pluginapi.Tutorial.owner_id: String
+val com.jmwl.gostudio.pluginapi.Tutorial.owner_name: String
+val com.jmwl.gostudio.pluginapi.Tutorial.summary: String
+val com.jmwl.gostudio.pluginapi.Tutorial.title: String
+val com.jmwl.gostudio.pluginapi.TutorialLesson.file: String
+val com.jmwl.gostudio.pluginapi.TutorialLesson.id: String
+val com.jmwl.gostudio.pluginapi.TutorialLesson.title: String
+val com.jmwl.gostudio.pluginapi.Tutorials.all: List<Tutorial>
 val com.jmwl.gostudio.pluginapi.Ui.Choice.id: String
 val com.jmwl.gostudio.pluginapi.Ui.Choice.label: String
 val com.jmwl.gostudio.pluginapi.UiScope.activity: Activity

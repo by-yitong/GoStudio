@@ -25,7 +25,7 @@ GoStudio 是一个「底座 + 插件」的 App:
 | App 界面 | `com.gostudio.appui` | 「App 界面」项目类型、可视化设计器与构建 / 运行 / 打包链路 |
 | AI 助手 | `com.gostudio.ai` | 编辑器对话、选中「问 AI」、错误面板「AI 修复」与 AI 设置 |
 | Git | `com.gostudio.git` | 查看改动、分支与提交历史,提交 / 拉取 / 推送,克隆仓库 |
-| Go 学习 | `com.gostudio.learn` | 首页「学习」标签里的 Go 语言教程与练习 |
+| Go 学习 | `com.gostudio.learn` | 首页「学习」标签里的 Go 语言教程与练习;其他插件在清单 `tutorials` 里声明的教程也汇总在这里 |
 | JSON → Go 结构体 | `com.gostudio.jsontogo` | 粘贴 JSON,生成带 json tag 的 Go 结构体定义 |
 
 ## 一个插件包长什么样

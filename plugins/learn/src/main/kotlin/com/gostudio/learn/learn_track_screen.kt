@@ -30,11 +30,11 @@ import kotlinx.coroutines.launch
  * 顶栏与返回由宿主整页容器提供。
  */
 @Composable
-fun learn_track_screen(scope: UiScope, services: PluginContext, progress: learn_progress) {
+fun learn_track_screen(scope: UiScope, services: PluginContext, progress: learn_progress, catalog: learn_catalog) {
     val colors = app_theme_provider.colors
     val coroutine = rememberCoroutineScope()
     val track_id = scope.input as? String ?: ""
-    val track = remember(track_id) { learn_content.tracks.firstOrNull { it.id == track_id } }
+    val track = remember(track_id) { catalog.find_track(track_id) }
     if (track == null) {
         LaunchedEffect(track_id) { scope.close() }
         return

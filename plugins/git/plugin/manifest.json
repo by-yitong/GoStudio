@@ -5,7 +5,7 @@
   "description": "查看改动、分支与提交历史,提交、拉取、推送,克隆仓库",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 2,
+  "api": 3,
   "entry": "com.gostudio.git.git_plugin",
   "loadAtStartup": false,
   "activationEvents": [],
@@ -28,5 +28,18 @@
   ],
   "homeCards": [
     { "id": "clone", "title": "克隆 Git 项目", "description": "从 GitHub 等仓库地址导入 Go 项目", "icon": "CloudDownload", "command": "clone" }
+  ],
+  "tutorials": [
+    {
+      "id": "git-basics",
+      "title": "Git 入门",
+      "summary": "克隆仓库、提交改动、看历史和分支",
+      "category": "Git",
+      "lessons": [
+        { "id": "clone", "title": "克隆一个仓库", "file": "tutorials/git-basics/01-clone.md" },
+        { "id": "changes", "title": "提交改动", "file": "tutorials/git-basics/02-changes.md" },
+        { "id": "history", "title": "历史和分支", "file": "tutorials/git-basics/03-history.md" }
+      ]
+    }
   ]
 }

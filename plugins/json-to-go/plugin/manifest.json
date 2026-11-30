@@ -5,7 +5,7 @@
   "description": "粘贴 JSON 生成带 json tag 的 Go 结构体定义，一键复制到剪贴板。",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 2,
+  "api": 3,
   "entry": "com.gostudio.jsontogo.json_to_go_plugin",
   "permissions": [],
   "loadAtStartup": false,
@@ -26,6 +26,17 @@
         }
       ],
       "timeoutMs": 30000
+    }
+  ],
+  "tutorials": [
+    {
+      "id": "json-basics",
+      "title": "JSON 转 Go 结构体",
+      "summary": "粘贴 JSON，生成带 json 标签的结构体",
+      "category": "JSON → Go",
+      "lessons": [
+        { "id": "convert", "title": "转换一次", "file": "tutorials/json-basics/01-convert.md" }
+      ]
     }
   ]
 }

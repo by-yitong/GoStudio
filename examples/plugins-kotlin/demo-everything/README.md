@@ -31,6 +31,7 @@
 | 输出通道 | — | `output.channel("demo" / "events" / "long-output" / "processes")`,散布在命令与事件处理里 |
 | 事件订阅 | `activationEvents`(七种事件全声明,懒激活靠它) | `subscribe_events` / `record_event`:事件追加进键值存储,`events` 视图展示 |
 | 键值存储 | — | 事件日志、事件计数、`demo.counter`;`events` / `settings-view` 视图展示 |
+| 教程 | `tutorials[0]`(`demo-basics`,一课 `tour`,文件 `plugin-assets/tutorials/demo-basics/01-tour.md`) | 不用写代码:学习插件自动把它显示在首页「学习」页的「示例」分组里 |
 
 ## 真机验收钩子
 

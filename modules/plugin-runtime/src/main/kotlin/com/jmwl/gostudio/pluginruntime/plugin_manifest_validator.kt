@@ -6,6 +6,7 @@ object plugin_manifest_validator {
 
     private val version_pattern = Regex("^\\d+\\.\\d+\\.\\d+$")
     private val id_pattern = Regex("^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$")
+    private val local_id_pattern = Regex("^[a-z0-9][a-z0-9_-]*$")
     private val package_name_pattern = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$")
     private val known_containers = setOf("sheet", "page", "screen", "editor.panel", "editor.output", "editor.side")
     private val known_locations = setOf("editor.more", "editor.toolbar", "fileTree.context", "project.actions", "tools.page", "settings.main")
@@ -15,12 +16,15 @@ object plugin_manifest_validator {
     private val known_configuration_scopes = setOf("plugin", "editor", "project")
     private val action_keys = setOf("run", "build", "preview", "pack", "design")
     private const val level_of_home_and_assistant = 2
+    private const val level_of_tutorials = 3
     private const val assistant_name_max = 20
     private const val max_home_tabs_per_plugin = 1
     private const val home_tab_title_max = 6
     private const val max_home_cards_per_plugin = 3
     private const val home_card_title_max = 12
     private const val home_card_description_max = 40
+    private const val max_tutorials_per_plugin = 5
+    private const val tutorial_title_max = 20
 
     fun validate(manifest: plugin_manifest_v2, all_template_ids: Set<String>): List<String> {
         val reasons = mutableListOf<String>()
@@ -160,6 +164,7 @@ object plugin_manifest_validator {
         reasons += assistant_reasons_of(manifest.assistant, command_ids, level2_ready)
         reasons += home_tab_reasons_of(manifest, view_ids, level2_ready)
         reasons += home_card_reasons_of(manifest, command_ids, level2_ready)
+        reasons += tutorial_reasons_of(manifest)
         for (toolchain in manifest.toolchains) {
             if (toolchain.category !in known_toolchain_categories) {
                 reasons += "工具链「${toolchain.id}」的 category「${toolchain.category}」无法识别"
@@ -245,6 +250,34 @@ object plugin_manifest_validator {
     }
 
     /** 校验 homeTabs:需要接口等级 2,每个插件最多 1 个、id 不重复、title 不超 6 字,引用的视图必须存在且是 page 容器;返回问题描述列表。 */
+    private fun tutorial_reasons_of(manifest: plugin_manifest_v2): List<String> {
+        val tutorials = manifest.tutorials
+        if (tutorials.isEmpty()) return emptyList()
+        val reasons = mutableListOf<String>()
+        val api = manifest.api
+        if (api == null || api < level_of_tutorials) reasons += "tutorials 需要 api ≥ $level_of_tutorials"
+        if (tutorials.size > max_tutorials_per_plugin) reasons += "tutorials 每个插件最多声明 $max_tutorials_per_plugin 个"
+        for (id in duplicated_ids(tutorials.map { it.id })) reasons += "教程 id「$id」重复"
+        for (tutorial in tutorials) {
+            val name = "教程「${tutorial.id}」"
+            if (!local_id_pattern.matches(tutorial.id)) reasons += name + "的 id 只能用小写字母、数字、短横线"
+            if (tutorial.title.length > tutorial_title_max) reasons += name + "的 title 最多 $tutorial_title_max 个字"
+            if (tutorial.lessons.isEmpty()) reasons += name + "至少要有一课"
+            for (id in duplicated_ids(tutorial.lessons.map { it.id })) reasons += name + "里课程 id「$id」重复"
+            for (lesson in tutorial.lessons) {
+                val lesson_name = name + "的课程「${lesson.id}」"
+                if (!local_id_pattern.matches(lesson.id)) reasons += lesson_name + "的 id 只能用小写字母、数字、短横线"
+                val file = lesson.file
+                if (file.isBlank() || file.startsWith("/") || file.startsWith("\\") || file.split('/', '\\').any { it == ".." }) {
+                    reasons += lesson_name + "的 file 要是 assets 目录里的相对路径"
+                } else if (!file.endsWith(".md", ignoreCase = true)) {
+                    reasons += lesson_name + "的 file 要是 .md 文件"
+                }
+            }
+        }
+        return reasons
+    }
+
     private fun home_tab_reasons_of(manifest: plugin_manifest_v2, view_ids: Set<String>, level2_ready: Boolean): List<String> {
         val tabs = manifest.home_tabs
         if (tabs.isEmpty()) return emptyList()

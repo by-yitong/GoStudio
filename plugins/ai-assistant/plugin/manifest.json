@@ -5,7 +5,7 @@
   "description": "在编辑器里对话、读写项目文件、执行命令的 AI 编程助手;支持多家模型与 MCP",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 2,
+  "api": 3,
   "entry": "com.gostudio.ai.ai_assistant_plugin",
   "loadAtStartup": false,
   "activationEvents": [],
@@ -25,5 +25,17 @@
   ],
   "settingsPages": [
     { "id": "ai-settings", "title": "AI 助手设置", "view": "settings" }
+  ],
+  "tutorials": [
+    {
+      "id": "assistant-basics",
+      "title": "AI 助手入门",
+      "summary": "配置模型，在编辑器里边看代码边问",
+      "category": "AI 助手",
+      "lessons": [
+        { "id": "setup", "title": "配置助手", "file": "tutorials/assistant-basics/01-setup.md" },
+        { "id": "chat", "title": "对话和修复", "file": "tutorials/assistant-basics/02-chat.md" }
+      ]
+    }
   ]
 }

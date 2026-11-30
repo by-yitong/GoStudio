@@ -7,7 +7,10 @@ import com.jmwl.gostudio.pluginapi.Storage
  * - learn.completed.<lesson_id> = 已完成 step id 集合（逗号分隔）
  * - learn.resume.lesson / learn.resume.step = 断点
  */
-class learn_progress(private val storage: Storage) {
+class learn_progress(
+    private val storage: Storage,
+    private val catalog: learn_catalog = learn_catalog.builtin_only
+) {
 
     private companion object {
         const val KEY_RESUME_LESSON = "learn.resume.lesson"
@@ -47,7 +50,7 @@ class learn_progress(private val storage: Storage) {
 
     fun resume(): resume_point? {
         val lesson_id = storage[KEY_RESUME_LESSON] ?: return null
-        val found = learn_content.find_lesson(lesson_id) ?: return null
+        val found = catalog.find_lesson(lesson_id) ?: return null
         val (track, lesson) = found
         val last = (lesson.steps.size - 1).coerceAtLeast(0)
         val step = (storage[KEY_RESUME_STEP]?.toIntOrNull() ?: 0).coerceIn(0, last)

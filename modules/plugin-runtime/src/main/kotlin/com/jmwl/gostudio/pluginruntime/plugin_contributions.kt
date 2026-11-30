@@ -33,6 +33,10 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
             language.file_names, language.grammar, language.configuration, language.line_comment,
             language.block_comment, language.lsp?.let { lsp_spec_of(it, language.extensions) })
     }
+    for (tutorial in manifest.tutorials) {
+        publication.tutorials += tutorial_def(manifest.id, tutorial.id, tutorial.title, tutorial.summary, tutorial.category,
+            tutorial.lessons.map { tutorial_lesson_def(it.id, it.title, it.file) })
+    }
     for (toolchain in manifest.toolchains) {
         publication.toolchains += toolchain_def(toolchain.id, manifest.id, toolchain.name, toolchain.category,
             toolchain.description, toolchain.version, toolchain.path, toolchain.env, toolchain.requires,

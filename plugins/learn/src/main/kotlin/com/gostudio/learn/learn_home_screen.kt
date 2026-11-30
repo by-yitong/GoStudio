@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
  * 「学习」首页标签：课程目录主体（继续学习卡 + 分组轨道卡）。
  */
 @Composable
-fun learn_home_view(scope: UiScope, services: PluginContext, progress: learn_progress) {
+fun learn_home_view(scope: UiScope, services: PluginContext, progress: learn_progress, catalog: learn_catalog) {
     val coroutine = rememberCoroutineScope()
     learn_catalog_content(
         on_open_track = { track_id ->
@@ -40,7 +40,8 @@ fun learn_home_view(scope: UiScope, services: PluginContext, progress: learn_pro
         },
         progress = progress,
         modifier = Modifier.fillMaxSize(),
-        show_header = true
+        show_header = true,
+        catalog = catalog
     )
 }
 
@@ -53,7 +54,8 @@ fun learn_catalog_content(
     on_resume: (lesson_id: String, step_index: Int) -> Unit,
     progress: learn_progress,
     modifier: Modifier = Modifier,
-    show_header: Boolean = false
+    show_header: Boolean = false,
+    catalog: learn_catalog = learn_catalog.builtin_only
 ) {
     val colors = app_theme_provider.colors
     val resume = remember { progress.resume() }
@@ -81,7 +83,7 @@ fun learn_catalog_content(
             }
         }
 
-        learn_content.tracks.groupBy { it.category }.forEach { (category, tracks) ->
+        catalog.tracks.groupBy { it.category }.forEach { (category, tracks) ->
             item(key = "cat-$category") {
                 Text(
                     text = category,

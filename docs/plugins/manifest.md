@@ -50,7 +50,7 @@
 | `author` | 字符串 | 否 | 作者名 |
 | `category` | 字符串 | 否 | `builtin` 表示随 App 发布的内置插件。实际是否按内置对待(默认启用、不可卸载)由**安装来源**决定(随 App 发布的才算内置),这个值本身只用于展示;其他值或不写都按第三方处理 |
 | `min_app_version` | 数字 | 否 | 要求的最小宿主 versionCode,宿主太旧时显示「需要更新 App」 |
-| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 2(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用。用到 `assistant` / `homeTabs` / `homeCards` / `editor.side` / `editor` / `secrets` / `peers` / `ui.openSide` 时必须写 `"api": 2` |
+| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 3(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用。用到 `assistant` / `homeTabs` / `homeCards` / `editor.side` / `editor` / `secrets` / `peers` / `ui.openSide` 时必须写 `"api": 2`。用到 `tutorials` 要写成 3 |
 | `entry` | 字符串 | **代码必填** | 入口类全名,这个类必须实现 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。不写 `entry` 就是声明式插件(只提供 `skills/` 等声明式内容,不执行代码);旧版 `tools/<x>/tool.json` 声明式小工具已随宿主内置引擎移除,用过它的插件需要改写成代码插件、用 `tools` 扩展点在代码里实现 |
 | `loadAtStartup` | 布尔 | 否 | 代码插件默认懒加载(第一次用到才激活);写 `true` 表示 App 启动就激活 |
 | `activationEvents` | 字符串数组 | 否 | 声明关心哪些事件;这些事件第一次发生时,宿主会先激活插件再派发(见 [extension-points.md](extension-points.md) 的事件一节) |
@@ -154,6 +154,42 @@
 | `command` | 字符串 | 是 | 本插件 `commands` 里已声明的命令 id |
 
 卡片位置与点击行为见 [extension-points.md](extension-points.md) 的「首页卡片」一节。
+
+## tutorials(教程)
+
+给自己的功能写教程,统一显示在首页的「学习」页里。可选数组,**每个插件最多 5 个**,需要 `"api": 3`。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `id` | 字符串 | 是 | 本插件内唯一,小写字母、数字、短横线 |
+| `title` | 字符串 | 是 | 教程名,最多 20 个字 |
+| `summary` | 字符串 | 否 | 一句话简介;不写时显示「插件名 · N 课」 |
+| `category` | 字符串 | 否 | 在学习页里归到哪个分组(如 `App 界面`);不写就用插件名 |
+| `lessons` | 数组 | 是 | 至少一课 |
+
+每一课:
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `id` | 字符串 | 是 | 教程内唯一,小写字母、数字、短横线 |
+| `title` | 字符串 | 是 | 课名 |
+| `file` | 字符串 | 是 | Markdown 文件,相对于插件包的 `assets/` 目录,必须以 `.md` 结尾,不能是绝对路径或含 `..` |
+
+```jsonc
+"tutorials": [
+  {
+    "id": "designer-basics",
+    "title": "可视化设计器入门",
+    "summary": "拖组件、改属性、接事件",
+    "category": "App 界面",
+    "lessons": [
+      { "id": "open", "title": "打开设计器", "file": "tutorials/designer-basics/01-open.md" }
+    ]
+  }
+]
+```
+
+课程文件是 Markdown 的一个子集:`#` `##` `###` 标题各开一节,段落里支持 `**粗体**` 和 `` `行内代码` ``,`- ` 开头的是列表项,```` ``` ```` 围起来的是代码块,`> ` 开头的是提示框。写法细节和在学习页里的样子见 [extension-points.md](extension-points.md) 的「教程」一节。
 
 ## tools(工具)
 

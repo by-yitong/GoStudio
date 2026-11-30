@@ -33,6 +33,8 @@ interface PluginContext {
     val secrets: Secrets get() = unavailable_secrets
     /** 其他已启用插件的列表;宿主不支持时回退为 [unavailable_peers],列表恒为空。 */
     val peers: Peers get() = unavailable_peers
+    /** 本插件和其他已启用插件在清单里声明的教程;宿主不支持时回退为 [unavailable_tutorials],列表恒为空。 */
+    val tutorials: Tutorials get() = unavailable_tutorials
 }
 
 /** editor 服务在宿主不支持(接口等级低于 2)时的兜底实现:所有查询返回空。 */
@@ -52,6 +54,11 @@ private object unavailable_secrets : Secrets {
 /** peers 服务在宿主不支持时的兜底实现:列表恒为空。 */
 private object unavailable_peers : Peers {
     override val installed: List<PeerPlugin> = emptyList()
+}
+
+/** tutorials 服务在宿主不支持(接口等级低于 3)时的兜底实现:列表恒为空。 */
+private object unavailable_tutorials : Tutorials {
+    override val all: List<Tutorial> = emptyList()
 }
 
 data class PluginSelf(val id: String, val version: String, val dir: File, val assetsDir: File, val dataDir: File)

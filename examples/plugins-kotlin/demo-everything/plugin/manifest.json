@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "官方示例插件(demo-everything):一个插件覆盖全部插槽,并自带真机验收钩子",
   "author": "GoStudio",
-  "api": 1,
+  "api": 3,
   "entry": "com.gostudio.demo.everything.DemoEverythingPlugin",
   "loadAtStartup": false,
   "activationEvents": [
@@ -171,5 +171,16 @@
   ],
   "settingsPages": [
     { "id": "settings", "title": "示例设置", "view": "settings-view" }
+  ],
+  "tutorials": [
+    {
+      "id": "demo-basics",
+      "title": "示例插件导览",
+      "summary": "装上示例插件,把每种插槽都看一遍",
+      "category": "示例",
+      "lessons": [
+        { "id": "tour", "title": "走一遍示例插件", "file": "tutorials/demo-basics/01-tour.md" }
+      ]
+    }
   ]
 }

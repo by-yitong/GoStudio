@@ -38,6 +38,7 @@ object plugin_manifest_parser {
             assistant = optional_object(root, "assistant")?.let { parse_assistant(it) },
             home_tabs = object_array(root, "homeTabs") { parse_home_tab(it) },
             home_cards = object_array(root, "homeCards") { parse_home_card(it) },
+            tutorials = object_array(root, "tutorials") { parse_tutorial(it) },
         )
     }
 
@@ -227,6 +228,20 @@ object plugin_manifest_parser {
         description = optional_string(json, "description") ?: "",
         icon = optional_string(json, "icon") ?: "",
         command = required_string(json, "command"),
+    )
+
+    private fun parse_tutorial(json: JSONObject): manifest_tutorial = manifest_tutorial(
+        id = required_string(json, "id"),
+        title = required_string(json, "title"),
+        summary = optional_string(json, "summary") ?: "",
+        category = optional_string(json, "category")?.trim()?.takeIf { it.isNotEmpty() },
+        lessons = object_array(json, "lessons") { lesson ->
+            manifest_tutorial_lesson(
+                id = required_string(lesson, "id"),
+                title = required_string(lesson, "title"),
+                file = required_string(lesson, "file"),
+            )
+        },
     )
 
     private fun required_string(json: JSONObject, key: String): String {
