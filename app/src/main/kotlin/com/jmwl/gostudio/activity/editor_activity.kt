@@ -162,8 +162,7 @@ class editor_activity : ComponentActivity() {
     private var hover_detail_error by mutableStateOf<String?>(null)
     private var hover_detail_job: Job? = null
 
-    private var sidebar_log_open_trigger by mutableStateOf(0)
-    private var sidebar_log_close_trigger by mutableStateOf(0)
+    private var log_dock_open_trigger by mutableStateOf(0)
     /** 内置命令「项目配置」/「Markdown 预览」经派发器打开编辑器内的全屏页/切换模式 */
     private var project_config_open_trigger by mutableStateOf(0)
     private var markdown_preview_toggle_trigger by mutableStateOf(0)
@@ -471,8 +470,7 @@ class editor_activity : ComponentActivity() {
             on_project_search = { keyword, options -> search_project(keyword, options) },
             file_diagnostics = file_diagnostics,
             on_diagnostic_click = { diagnostic -> open_diagnostic_sheet(diagnostic) },
-            sidebar_log_open_trigger = sidebar_log_open_trigger,
-            sidebar_log_close_trigger = sidebar_log_close_trigger,
+            log_dock_open_trigger = log_dock_open_trigger,
             plugin_task_running = plugin_task_running,
             on_stop_plugin_tasks = { stop_plugin_tasks() },
             menu_project_kind = editor_menu_project_kind,
@@ -1218,7 +1216,7 @@ class editor_activity : ComponentActivity() {
      * 按配置的运行入口编译，输出到项目根的 bin/ 目录。结果流式写入输出面板。
      */
     private fun build_go_project() {
-        sidebar_log_open_trigger++
+        log_dock_open_trigger++
         if (detected_project_info.kind != project_kind.GO) {
             app_toast.show(this, "当前项目不是 Go 项目", app_toast.LENGTH_SHORT)
             return

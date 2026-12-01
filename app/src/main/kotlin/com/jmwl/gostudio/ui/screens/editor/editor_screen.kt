@@ -141,8 +141,7 @@ internal fun editor_screen(
     on_project_search: suspend (String, com.jmwl.gostudio.project.project_search_options) -> List<com.jmwl.gostudio.project.project_search_hit> = { _, _ -> emptyList() },
     file_diagnostics: List<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic> = emptyList(),
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit = {},
-    sidebar_log_open_trigger: Int = 0,
-    sidebar_log_close_trigger: Int = 0
+    log_dock_open_trigger: Int = 0
 ) {
     val colors = app_theme_provider.colors
     val context = LocalContext.current
@@ -294,27 +293,29 @@ internal fun editor_screen(
             animationSpec = tween(motion.SLOW, easing = motion.quiet)
         )
     }
-    BackHandler(enabled = drawer_open) { drawer_open = false }
-    LaunchedEffect(sidebar_log_open_trigger) {
-        if (sidebar_log_open_trigger > 0) {
-            selected_tool = editor_sidebar_keys.LOG
-            drawer_open = true
-        }
+    BackHandler(enabled = output_panel_state.dock_level != editor_log_dock_level.COLLAPSED) {
+        output_panel_state.collapse()
     }
-    LaunchedEffect(sidebar_log_close_trigger) {
-        if (sidebar_log_close_trigger > 0) {
-            selected_tool = editor_sidebar_keys.FILE
-            drawer_open = false
-        }
+    BackHandler(enabled = drawer_open) { drawer_open = false }
+    LaunchedEffect(log_dock_open_trigger) {
+        if (log_dock_open_trigger > 0) output_panel_state.reveal(editor_output_tab.Output.key)
+    }
+    LaunchedEffect(output_panel_state.task_running) {
+        if (output_panel_state.task_running) output_panel_state.reveal(editor_output_tab.Output.key)
     }
     LaunchedEffect(Unit) {
         com.jmwl.gostudio.plugins.host.editor_task_store.started.collect { task ->
-            if (task.project_root == project_root_path) {
-                output_panel_state.selected_tab = editor_output_tab.Log.key
-                selected_tool = editor_sidebar_keys.LOG
-                drawer_open = true
-            }
+            if (task.project_root == project_root_path) output_panel_state.reveal(editor_output_tab.Log.key)
         }
+    }
+    LaunchedEffect(output_panel_state.dock_level) {
+        if (output_panel_state.dock_level != editor_log_dock_level.COLLAPSED) {
+            editor.clearFocus()
+            editor_focused = false
+        }
+    }
+    LaunchedEffect(ime_visible) {
+        if (ime_visible) output_panel_state.collapse()
     }
     BackHandler(enabled = show_project_config) { show_project_config = false }
     BackHandler(enabled = side_panel_request != null) { editor_side_panel_host.close(null) }
@@ -434,6 +435,7 @@ internal fun editor_screen(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
+                    var dock_height_px by remember { mutableFloatStateOf(0f) }
                     if (show_markdown_preview) {
                         markdown_preview_panel(
                             text = editor.text.toString(),
@@ -448,7 +450,7 @@ internal fun editor_screen(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(start = 8.dp, bottom = 6.dp)
+                                .padding(start = 8.dp, bottom = 6.dp + with(density) { dock_height_px.toDp() })
                         ) {
                             editor_cursor_position_chip(
                                 cursor_line_provider = cursor_line_provider,
@@ -502,6 +504,21 @@ internal fun editor_screen(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    editor_log_dock(
+                        state = output_panel_state,
+                        plugin_views = editor_limited_views(registry_views, "editor.output"),
+                        on_plugin_unavailable = {},
+                        file_name = structure_file_name,
+                        diagnostics = file_diagnostics,
+                        on_diagnostic_click = { diagnostic ->
+                            output_panel_state.collapse()
+                            on_diagnostic_click(diagnostic)
+                        },
+                        on_ai_fix_diagnostics = on_ai_fix_diagnostics,
+                        show_ai_fix = ai_entry_visible(ai_entry_action.diagnostics, default_assistant),
+                        on_height_change = { dock_height_px = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
                 if (show_symbol_bar) {
                     editor_symbol_bar(
@@ -585,7 +602,6 @@ internal fun editor_screen(
                 plugin_panels = plugin_panels,
                 on_plugin_panel_unavailable = { close_plugin_panel() },
                 file_tree_extra_actions = file_tree_extra_actions,
-                output_panel_state = output_panel_state,
                 terminal_state = terminal_state,
                 terminal_cwd = terminal_cwd,
                 terminal_extra_environment = terminal_extra_environment,
@@ -601,10 +617,6 @@ internal fun editor_screen(
                     on_structure_navigate(line)
                 },
                 on_project_search = on_project_search,
-                file_diagnostics = file_diagnostics,
-                on_diagnostic_click = on_diagnostic_click,
-                on_ai_fix_diagnostics = on_ai_fix_diagnostics,
-                show_ai_fix = ai_entry_visible(ai_entry_action.diagnostics, default_assistant),
                 on_tool_selected = { selected_tool = it },
                 on_new_file = { parent_path ->
                     create_dialog_request = editor_create_dialog_request(editor_create_dialog_type.FILE, parent_path)

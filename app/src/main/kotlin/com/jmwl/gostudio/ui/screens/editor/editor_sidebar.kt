@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,8 +46,6 @@ internal object editor_sidebar_keys {
     const val FILE = "file"
     const val SEARCH = "search"
     const val STRUCTURE = "structure"
-    const val ERROR = "error"
-    const val LOG = "log"
     const val TERMINAL = "terminal"
 }
 
@@ -66,7 +63,6 @@ internal fun editor_sidebar(
     plugin_panels: List<view_def>,
     on_plugin_panel_unavailable: () -> Unit,
     file_tree_extra_actions: (String) -> List<file_tree_extra_action>,
-    output_panel_state: editor_output_panel_state,
     terminal_state: editor_terminal_state,
     terminal_cwd: String,
     terminal_extra_environment: Map<String, String>,
@@ -79,11 +75,6 @@ internal fun editor_sidebar(
     structure_symbols: List<editor_outline_symbol>,
     on_structure_navigate: (Int) -> Unit,
     on_project_search: suspend (String, com.jmwl.gostudio.project.project_search_options) -> List<com.jmwl.gostudio.project.project_search_hit>,
-    file_diagnostics: List<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic>,
-    on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit,
-    /** 错误面板「AI 修复」：把当前文件全部诊断发给 AI 修复 */
-    on_ai_fix_diagnostics: () -> Unit,
-    show_ai_fix: Boolean = true,
     on_tool_selected: (String) -> Unit,
     on_new_file: (String) -> Unit,
     on_new_folder: (String) -> Unit,
@@ -102,8 +93,6 @@ internal fun editor_sidebar(
             editor_tool_item(editor_sidebar_keys.FILE, Icons.Default.Folder, "文件"),
             editor_tool_item(editor_sidebar_keys.SEARCH, Icons.Default.Search, "搜索"),
             editor_tool_item(editor_sidebar_keys.STRUCTURE, Icons.Default.AccountTree, "结构"),
-            editor_tool_item(editor_sidebar_keys.ERROR, Icons.Default.ErrorOutline, "错误"),
-            editor_tool_item(editor_sidebar_keys.LOG, Icons.AutoMirrored.Filled.ListAlt, "日志"),
             editor_tool_item(editor_sidebar_keys.TERMINAL, Icons.Default.Terminal, "终端")
         )
     }
@@ -181,20 +170,6 @@ internal fun editor_sidebar(
                                 file_name = structure_file_name,
                                 symbols = structure_symbols,
                                 on_navigate = on_structure_navigate,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            editor_sidebar_keys.ERROR -> editor_errors_panel(
-                                file_name = structure_file_name,
-                                diagnostics = file_diagnostics,
-                                on_diagnostic_click = on_diagnostic_click,
-                                on_ai_fix_all = on_ai_fix_diagnostics,
-                                show_ai_fix = show_ai_fix,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            editor_sidebar_keys.LOG -> editor_log_panel(
-                                state = output_panel_state,
-                                plugin_views = editor_limited_views(editor_plugin_registry_views(), "editor.output"),
-                                on_plugin_unavailable = on_plugin_panel_unavailable,
                                 modifier = Modifier.fillMaxSize()
                             )
                             editor_sidebar_keys.TERMINAL -> editor_terminal_panel(

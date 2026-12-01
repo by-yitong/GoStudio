@@ -61,7 +61,7 @@ class DemoPlugin : GostudioPlugin {
 | `page` | 主界面整页,从右侧推入,带返回 | 适合长内容;切换深色模式、旋转屏幕时页面保留,不会被关闭 |
 | `screen` | 全屏独立界面 | `UiScope.activity` 非空,可以用原生控件;打开时宿主读清单 `title`:空字符串 `""` 不显示顶栏,宿主也不给状态栏、导航栏留位置(全屏沉浸,系统栏的留白由视图自己处理,例如 `Modifier.statusBarsPadding()`);非空显示带标题的顶栏,系统栏的位置由宿主留好;运行中 `scope.setTitle` 只改标题文字,不会让顶栏重新出现 |
 | `editor.panel` | 编辑器左侧抽屉的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
-| `editor.output` | 编辑器输出区的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
+| `editor.output` | 编辑器底部日志弹窗的新页签 | 每个插件最多 2 个,超出按 `page` 处理 |
 | `editor.side` | 编辑器内从右侧滑入的面板 | 由 `ui.openSide` 打开;面板已经打开时再开会替换内容;内容区(含标题栏和关闭按钮)由插件自己画 |
 
 **注意:自动出现在界面上的只有 `editor.panel` 与 `editor.output` 两种页签**。`sheet` / `page` / `screen` 都要由你的代码打开:命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到设置页、或用 `ui.showFloating` 显示成悬浮窗;`editor.side` 由 `ui.openSide` 打开(当前不在编辑器里时自动按 `openPage` 打开)。所以给这几类容器留个命令入口,用户才点得到。
