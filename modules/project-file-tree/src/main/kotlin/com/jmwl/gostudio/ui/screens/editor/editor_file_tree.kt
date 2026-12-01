@@ -134,6 +134,18 @@ fun file_tree_panel(
             }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .padding(start = 12.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "文件", color = colors.editor_hint, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                file_tree_header_action("新建文件", colors) { on_new_file(project_root_path) }
+                file_tree_header_action("新建文件夹", colors) { on_new_folder(project_root_path) }
+                file_tree_header_action("刷新", colors) { on_refresh(project_root_path) }
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -183,9 +195,7 @@ fun file_tree_panel(
                                         }
                                     },
                                     on_long_press = {
-                                        if (node.depth > 0) {
-                                            action_node = node
-                                        }
+                                        action_node = node
                                     }
                                 )
                             }
@@ -219,7 +229,9 @@ fun file_tree_panel(
                 on_delete = {
                     delete_node = node
                     action_node = null
-                }
+                },
+                on_new_file = { on_new_file(node.path) },
+                on_new_folder = { on_new_folder(node.path) }
             )
         }
 
@@ -236,6 +248,24 @@ fun file_tree_panel(
         }
 
     }
+}
+
+@Composable
+private fun file_tree_header_action(label: String, colors: project_file_tree_colors, on_click: () -> Unit) {
+    Text(
+        text = label,
+        color = colors.editor_icon,
+        fontSize = 11.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true),
+                onClick = on_click
+            )
+            .padding(horizontal = 7.dp, vertical = 6.dp)
+    )
 }
 
 @Composable

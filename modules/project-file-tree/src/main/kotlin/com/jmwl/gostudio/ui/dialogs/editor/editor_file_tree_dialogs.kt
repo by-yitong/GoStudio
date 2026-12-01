@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -51,7 +53,9 @@ fun editor_file_tree_action_sheet(
     on_dismiss: () -> Unit,
     on_rename: () -> Unit,
     on_delete: () -> Unit,
-    extra_actions: List<file_tree_extra_action> = emptyList()
+    extra_actions: List<file_tree_extra_action> = emptyList(),
+    on_new_file: () -> Unit = {},
+    on_new_folder: () -> Unit = {}
 ) {
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
@@ -82,6 +86,30 @@ fun editor_file_tree_action_sheet(
                     .height(1.dp)
                     .background(colors.editor_divider)
             )
+            if (node.is_directory) {
+                file_tree_action_item(
+                    icon = Icons.Filled.NoteAdd,
+                    title = "新建文件",
+                    subtitle = "在这个文件夹里新建文件",
+                    tint = colors.editor_icon,
+                    colors = colors,
+                    on_click = {
+                        on_dismiss()
+                        on_new_file()
+                    }
+                )
+                file_tree_action_item(
+                    icon = Icons.Filled.CreateNewFolder,
+                    title = "新建文件夹",
+                    subtitle = "在这个文件夹里新建文件夹",
+                    tint = colors.editor_icon,
+                    colors = colors,
+                    on_click = {
+                        on_dismiss()
+                        on_new_folder()
+                    }
+                )
+            }
             file_tree_action_item(
                 icon = Icons.Filled.DriveFileRenameOutline,
                 title = "重命名",
