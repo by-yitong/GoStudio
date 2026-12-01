@@ -103,7 +103,7 @@ class shell_activity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 全新一次运行清空主题/窗口内存态（进程内换项目预览不串色）；
-        // recreate（深浅模式切换等）时保留，由下方 apply_activity_state 恢复
+        // recreate（深浅模式切换等）时保留
         if (savedInstanceState == null) theme_runtime.reset_session()
         // 文件选择结果：拷贝到 filesDir/picked/ 后把真实路径发给 Go；取消发空串
         file_picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -150,10 +150,7 @@ class shell_activity : AppCompatActivity() {
             content_root = build_content(page_container)
             setContentView(content_root)
             show_page(first)
-            if (savedInstanceState != null) {
-                // recreate（setLocalNightMode 触发 uiMode 重建）：恢复主题/窗口内存态
-                theme_runtime.apply_activity_state(this, content_root)
-            }
+            theme_runtime.apply_activity_state(this, content_root)
 
             // 页面栈优先：有上层页面时返回键出栈，最后一页才退出界面
         } catch (e: Exception) {
