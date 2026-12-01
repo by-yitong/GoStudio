@@ -5378,6 +5378,10 @@ public class CodeEditor extends View implements ContentListener, Formatter.Forma
     public void onFormatSucceed(@NonNull CharSequence applyContent, @Nullable TextRange
             cursorRange) {
         postInLifecycle(() -> {
+            if (Content.textEquals(text, applyContent)) {
+                dispatchEvent(new EditorFormatEvent(this, true));
+                return;
+            }
             int line = cursor.getLeftLine();
             int column = cursor.getLeftColumn();
             int x = getOffsetX();

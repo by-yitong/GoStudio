@@ -161,6 +161,21 @@ public class Content implements CharSequence {
         return true;
     }
 
+    public static boolean textEquals(@NonNull CharSequence a, @NonNull CharSequence b) {
+        if (a instanceof Content && b instanceof Content) {
+            return a.equals(b);
+        }
+        if (a.length() != b.length()) {
+            return false;
+        }
+        for (int i = 0; i < a.length(); i++) {
+            if (a.charAt(i) != b.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public boolean isThreadSafe() {
         return lock != null;
     }
