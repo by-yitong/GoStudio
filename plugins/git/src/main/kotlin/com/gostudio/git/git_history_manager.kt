@@ -137,7 +137,7 @@ internal fun parse_log_lines(output: String): List<git_commit_entry> {
     fun flush() {
         val f = fields ?: return
         fields = null
-        if (f.size < 6) {
+        if (f.size < 5) {
             body_extra.clear()
             return
         }
@@ -151,7 +151,7 @@ internal fun parse_log_lines(output: String): List<git_commit_entry> {
             author = f[2],
             timestamp = f[3].toLongOrNull() ?: 0L,
             subject = f[4],
-            parents = f[5].split(' ').filter { it.isNotBlank() },
+            parents = f.getOrElse(5) { "" }.split(' ').filter { it.isNotBlank() },
             body = body
         )
         body_extra.clear()
@@ -189,7 +189,7 @@ internal fun parse_stash_list(output: String): List<git_stash_entry> =
         val line = raw.trimEnd('\r')
         if (line.isBlank()) return@mapNotNull null
         val f = line.split(GIT_FIELD_SEPARATOR)
-        if (f.size < 4) return@mapNotNull null
+        if (f.size < 3) return@mapNotNull null
         val index = Regex("""stash@\{(\d+)\}""").find(f[0])
             ?.groupValues
             ?.getOrNull(1)
@@ -199,7 +199,7 @@ internal fun parse_stash_list(output: String): List<git_stash_entry> =
             index = index,
             hash = f[1],
             relative_time = f[2],
-            message = f[3]
+            message = f.getOrElse(3) { "" }
         )
     }
 

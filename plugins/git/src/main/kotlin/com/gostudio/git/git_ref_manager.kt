@@ -13,12 +13,15 @@ data class git_ref_entry(
     val behind: Int
 )
 
+internal const val REF_LIST_FORMAT =
+    "%(refname:short)\u001f%(objectname)\u001f%(HEAD)\u001f%(refname)\u001f%(upstream:short)\u001f%(upstream:track)"
+
 class git_ref_manager(private val git: git_manager) {
 
     suspend fun all_refs(project_root: String): List<git_ref_entry> {
         val (ok, out) = git.run_git(
             project_root,
-            "for-each-ref --format=%(refname:short)%x1f%(objectname)%x1f%(HEAD)%x1f%(refname)%x1f%(upstream:short)%x1f%(upstream:track) refs/heads refs/remotes refs/tags",
+            "for-each-ref --format=${shell_quote(REF_LIST_FORMAT)} refs/heads refs/remotes refs/tags",
             timeout_ms = 15_000L
         )
         return if (!ok) emptyList() else parse_for_each_ref(out)
@@ -85,7 +88,7 @@ internal fun parse_for_each_ref(output: String): List<git_ref_entry> =
         val line = raw.trimEnd('\r')
         if (line.isBlank()) return@mapNotNull null
         val f = line.split(GIT_FIELD_SEPARATOR)
-        if (f.size < 6) return@mapNotNull null
+        if (f.size < 4) return@mapNotNull null
         val full_ref = f[3]
         val kind = when {
             full_ref.startsWith("refs/heads/") -> git_ref_kind.LOCAL
@@ -93,14 +96,14 @@ internal fun parse_for_each_ref(output: String): List<git_ref_entry> =
             full_ref.startsWith("refs/tags/") -> git_ref_kind.TAG
             else -> return@mapNotNull null
         }
-        val (ahead, behind) = parse_upstream_track(f[5])
+        val (ahead, behind) = parse_upstream_track(f.getOrElse(5) { "" })
         git_ref_entry(
             kind = kind,
             short_name = f[0],
             full_ref = full_ref,
             hash = f[1],
             is_head = f[2] == "*",
-            upstream = f[4],
+            upstream = f.getOrElse(4) { "" },
             ahead = ahead,
             behind = behind
         )
