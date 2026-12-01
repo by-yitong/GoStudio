@@ -21,7 +21,7 @@
 |---|---|---|
 | 命令 + 六个菜单位置 | `commands`、`menus`(editor.more / editor.toolbar / fileTree.context / project.actions / tools.page / settings.main 各至少一项;四个支持 `when` 的位置各示范一处) | `demo_everything_plugin.kt` 的 `register_commands` |
 | 五种视图容器 | `views`:`hello-sheet`(sheet)、`main-page`(page)、`fullscreen-page`(screen)、`demo-panel`(editor.panel)、`demo-output`(editor.output) | `demo_views.kt` 的同名视图函数;`events`、`settings-view` 两个 page 供命令与设置页打开。sheet / page / screen 三种容器不会自动出现在任何界面:编辑器侧边与输出区页签自动陈列,其余用「演示:打开主页(page)」「演示:打开弹层(sheet)」「演示:全屏页」三个命令打开 |
-| 带选项的工具 | `tools[0]`(`echo-options`:text 带 pattern、select 8 项、boolean) | `register_tools` |
+| 带选项的工具 | `tools[0]`(`echo-options`:text 带 pattern、select 8 项、boolean;`showIn` 写了 `toolbar` 和 `more`,编辑工具栏与「更多」菜单各有一个入口——不写时只在「更多」菜单) | `register_tools` |
 | 项目模板 | `projectTemplates[0]`(`demo-app`:`directory` 指向 `assets/demo-template`,三个 text 字段——`authorSlug` 用 `auto: "{{slug:author}}"` 跟着 `author` 自动填、用户改过就不再变;`config` 把 `app.app_name`、`demo.author`、`demo.author_slug` 写进项目配置(`demo.*` 是插件专属键的写法示范,会写到配置的 `demo` 段),`afterCreate` 在项目根执行 `echo after-create-ok > after-create.txt`) | 模板目录 `plugin-assets/demo-template/`;文件名与文本内容含 `{{projectName}}`、`{{author}}`、`{{greeting}}`、`{{authorSlug}}`,`assets/logo-{{projectName}}.png` 验证二进制文件原样拷贝 |
 | 项目类型 | `projectKinds[0]`(`demo-everything`,`template` 指向上面的模板,`markers` 为 `demo.config.json`,`actions` 声明 run 与 preview) | `run` 用 `processes.start` + `tasks.start` 起心跳任务(运行按钮变停止);`preview` 往项目根写 `preview.html` |
 | 语言 | `languages[0]`(`.demo` / `Demofile`,TextMate 语法 `assets/demo-language/demo.tmLanguage.json`,`lineComment` 与 `blockComment` 都声明,无语言服务) | 语法文件 `plugin-assets/demo-language/demo.tmLanguage.json`;模板项目里自带 `main.demo` 试色 |

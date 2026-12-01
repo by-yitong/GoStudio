@@ -73,6 +73,7 @@ object plugin_manifest_parser {
         description = optional_string(json, "description") ?: "",
         fields = object_array(json, "fields") { parse_form_field(it) },
         timeout_millis = optional_long(json, "timeoutMs") ?: 60000L,
+        show_in = if (json.has("showIn") && !json.isNull("showIn")) string_array(json, "showIn") else null,
     )
 
     private fun parse_form_field(json: JSONObject): manifest_form_field = manifest_form_field(

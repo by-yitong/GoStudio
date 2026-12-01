@@ -16,7 +16,7 @@ internal fun registry_publication_of(source: plugin_source, manifest: plugin_man
     }
     for (tool in manifest.tools) {
         publication.tools += tool_def(manifest.id, tool.id, tool.name, tool.icon, tool.description,
-            tool.fields.map { form_field_def_of(it) }, tool.timeout_millis)
+            tool.fields.map { form_field_def_of(it) }, tool.timeout_millis, tool.show_in ?: default_tool_show_in)
     }
     for (template in manifest.project_templates) {
         publication.project_templates += project_template_def(manifest.id, template.id, template.title, template.icon,

@@ -17,6 +17,8 @@ object plugin_manifest_validator {
     private val action_keys = setOf("run", "build", "preview", "pack", "design")
     private const val level_of_home_and_assistant = 2
     private const val level_of_tutorials = 3
+    private const val level_of_tool_placement = 4
+    private val known_tool_placements = setOf(tool_placements.TOOLBAR, tool_placements.MORE)
     private const val assistant_name_max = 20
     private const val max_home_tabs_per_plugin = 1
     private const val home_tab_title_max = 6
@@ -99,6 +101,14 @@ object plugin_manifest_validator {
             }
             for (reason in field_reasons_of("工具「${tool.id}」", tool.fields, allow_image = false)) {
                 reasons += reason
+            }
+            tool.show_in?.let { show_in ->
+                val name = "工具「${tool.id}」"
+                if (api == null || api < level_of_tool_placement) reasons += "${name}的 showIn 需要 api ≥ $level_of_tool_placement"
+                if (show_in.isEmpty()) reasons += "${name}的 showIn 不能为空"
+                for (placement in show_in) {
+                    if (placement !in known_tool_placements) reasons += "${name}的 showIn 取值「$placement」无法识别"
+                }
             }
         }
         for (template in manifest.project_templates) {

@@ -38,9 +38,9 @@ import com.jmwl.gostudio.ui.components.markdown_text
 import com.jmwl.gostudio.ui.components.page_motion
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
+import com.jmwl.gostudio.pluginruntime.tool_placements
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_entry_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_create_file_template
-import com.jmwl.gostudio.ui.dialogs.editor.to_editor_tool_entry
 import com.jmwl.gostudio.plugins.host.ai_entry_action
 import com.jmwl.gostudio.plugins.host.ai_entry_route_of
 import com.jmwl.gostudio.plugins.host.ai_entry_visible
@@ -240,8 +240,8 @@ internal fun editor_screen(
             }
         }
     }
-    val registry_tools = editor_plugin_registry_tools()
-    val tool_entries = registry_tools.map { it.to_editor_tool_entry() }
+    val toolbar_tool_entries = editor_plugin_tool_entries(tool_placements.TOOLBAR)
+    val more_tool_entries = editor_plugin_tool_entries(tool_placements.MORE)
     var active_tool by remember { mutableStateOf<com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry?>(null) }
     val file_tree_extra_actions = remember(menu_project_kind) {
         { path: String ->
@@ -391,7 +391,7 @@ internal fun editor_screen(
                             toolbar_commands = toolbar_commands,
                             project_action_commands = project_action_commands,
                             more_commands = more_commands,
-                            tools = tool_entries,
+                            tools = more_tool_entries,
                             on_run_command = { command -> run_menu_command_from_ui(command, selected_tab_path) },
                             on_open_tool = { active_tool = it }
                         )
@@ -410,7 +410,7 @@ internal fun editor_screen(
                             on_format = on_format,
                             on_toggle_call_args = on_toggle_call_args,
                             on_toggle_search = { search_visible = !search_visible },
-                            tools = tool_entries,
+                            tools = toolbar_tool_entries,
                             on_open_tool = { active_tool = it }
                         )
                     }

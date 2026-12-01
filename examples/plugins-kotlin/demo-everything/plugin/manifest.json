@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "官方示例插件(demo-everything):一个插件覆盖全部插槽,并自带真机验收钩子",
   "author": "GoStudio",
-  "api": 3,
+  "api": 4,
   "entry": "com.gostudio.demo.everything.DemoEverythingPlugin",
   "loadAtStartup": false,
   "activationEvents": [
@@ -69,6 +69,7 @@
       "name": "演示:选项回显",
       "icon": "Tune",
       "description": "把输入内容和表单选项原样显示出来,验证工具表单(text / select / boolean)",
+      "showIn": ["toolbar", "more"],
       "timeoutMs": 30000,
       "fields": [
         { "id": "nickname", "title": "昵称", "type": "text", "required": true, "pattern": "^[a-zA-Z0-9_-]{1,12}$", "placeholder": "1-12 位字母、数字、下划线或连字符" },

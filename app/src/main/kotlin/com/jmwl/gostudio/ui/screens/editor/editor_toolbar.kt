@@ -16,7 +16,7 @@ import com.jmwl.gostudio.ui.dialogs.editor.editor_tool_entry
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 /**
- * 顶栏正下方的编辑工具栏：撤销 · 重做 · 搜索 · 保存 · 格式化 · 展开参数 · 插件工具（json2code 等）。
+ * 顶栏正下方的编辑工具栏：撤销 · 重做 · 搜索 · 保存 · 格式化 · 展开参数 · 插件工具（json2go 等）。
  * 收编原右上角浮动条（22dp 热区过小且遮挡代码），纯文字按钮（11sp）：
  * 整行 36dp 高、宽度随内容（左右 7dp 内边距撑开热区）。启用的插件工具多到超出一屏时整行可横向滚动，
  * 不会像定宽 Row 那样把靠后的按钮裁掉。
@@ -91,7 +91,7 @@ fun editor_toolbar(
                 enabled = can_format,
                 on_click = on_toggle_call_args
             )
-            // 插件工具直达入口（json2code 等），点击打开工具弹窗
+            // 插件工具直达入口（json2go 等），点击打开工具弹窗
             tools.forEach { tool ->
                 editor_toolbar_text_button(
                     label = tool.name,

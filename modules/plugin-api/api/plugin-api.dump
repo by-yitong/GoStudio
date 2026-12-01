@@ -18,7 +18,7 @@ class com.jmwl.gostudio.pluginapi.Tutorial
 class com.jmwl.gostudio.pluginapi.TutorialLesson
 class com.jmwl.gostudio.pluginapi.Ui.Choice
 class com.jmwl.gostudio.pluginapi.UiContainers
-const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 3
+const val com.jmwl.gostudio.pluginapi.PluginApi.LEVEL: Int = 4
 const val com.jmwl.gostudio.pluginapi.PluginEvents.APP_STARTED: String = app.started
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_CLOSED: String = editor.file.closed
 const val com.jmwl.gostudio.pluginapi.PluginEvents.EDITOR_FILE_OPENED: String = editor.file.opened

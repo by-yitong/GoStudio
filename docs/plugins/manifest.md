@@ -50,7 +50,7 @@
 | `author` | 字符串 | 否 | 作者名 |
 | `category` | 字符串 | 否 | `builtin` 表示随 App 发布的内置插件。实际是否按内置对待(默认启用、不可卸载)由**安装来源**决定(随 App 发布的才算内置),这个值本身只用于展示;其他值或不写都按第三方处理 |
 | `min_app_version` | 数字 | 否 | 要求的最小宿主 versionCode,宿主太旧时显示「需要更新 App」 |
-| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 3(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用。用到 `assistant` / `homeTabs` / `homeCards` / `editor.side` / `editor` / `secrets` / `peers` / `ui.openSide` 时必须写 `"api": 2`。用到 `tutorials` 要写成 3 |
+| `api` | 数字 | **代码必填** | 需要的插件接口等级。当前宿主等级是 4(见 [compatibility.md](compatibility.md));写了比宿主大的数字会无法启用。用到 `assistant` / `homeTabs` / `homeCards` / `editor.side` / `editor` / `secrets` / `peers` / `ui.openSide` 时必须写 `"api": 2`。用到 `tutorials` 要写成 3;给工具写 `showIn` 要写成 4 |
 | `entry` | 字符串 | **代码必填** | 入口类全名,这个类必须实现 `com.jmwl.gostudio.pluginapi.GostudioPlugin`。不写 `entry` 就是声明式插件(只提供 `skills/` 等声明式内容,不执行代码);旧版 `tools/<x>/tool.json` 声明式小工具已随宿主内置引擎移除,用过它的插件需要改写成代码插件、用 `tools` 扩展点在代码里实现 |
 | `loadAtStartup` | 布尔 | 否 | 代码插件默认懒加载(第一次用到才激活);写 `true` 表示 App 启动就激活 |
 | `activationEvents` | 字符串数组 | 否 | 声明关心哪些事件;这些事件第一次发生时,宿主会先激活插件再派发(见 [extension-points.md](extension-points.md) 的事件一节) |
@@ -193,18 +193,25 @@
 
 ## tools(工具)
 
-工具是「输入一段内容 + 可选参数 → 返回一段结果」的处理,出现在「工具」弹窗和「更多」菜单尾部。
+工具是「输入一段内容 + 可选参数 → 返回一段结果」的处理,用户在编辑器里点开一个工具弹窗来用。入口默认在编辑器右上角「更多」菜单的尾部;想放到编辑工具栏(撤销、重做那一行),或者两处都放,用 `showIn`。
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `id` | 字符串 | 是 | 本插件内唯一 |
 | `name` | 字符串 | 是 | 显示名 |
-| `icon` | 字符串 | 否 | 图标名 |
+| `icon` | 字符串 | 否 | 图标名(只有「更多」菜单里的入口带图标,工具栏上的入口是纯文字) |
 | `description` | 字符串 | 否 | 描述 |
+| `showIn` | 字符串数组 | 否 | 入口放在哪:`toolbar`(编辑工具栏,撤销、重做那一行)/ `more`(编辑器「更多」菜单)。不写等于 `["more"]`;两个都写就两处都有。写了就需要 `"api": 4` |
 | `fields` | 数组 | 否 | 参数表单,结构见下面「表单字段」 |
 | `timeoutMs` | 数字 | 否 | 处理超时,默认 60000(1 分钟),超时按失败显示。写了就必须大于 0 |
 
 工具的实现:`context.tools.register(id) { input, options -> … }`。表单字段的值经 `options` 传进来(键 = 字段 `id`,值是字符串;开关是 `"true"` / `"false"`)。
+
+```jsonc
+"tools": [
+  { "id": "word-count", "name": "字数统计", "description": "统计字符数", "showIn": ["toolbar"], "timeoutMs": 30000 }
+]
+```
 
 ## 表单字段(tools 与 projectTemplates 通用)
 
@@ -374,10 +381,10 @@
 3. `id` 不能叫 `builtin`、符合点分小写格式、与目录名一致;`version` 是 `x.y.z` 语义化版本。
 4. 同一类贡献里 `id` 不得重复(命令、视图、工具、项目模板、项目类型、语言、工具链、设置页各自查重;设置项按 `key` 查重)。
 5. 引用完整:`menus[].command`、`projectKinds[].actions.*` 必须能在本插件 `commands` 里找到;`settingsPages[].view` 必须能在 `views` 里找到;`projectKinds[].template` 非空时,必须在全部已登记模板里能找到。
-6. `timeoutMs` 必须大于 0;表单字段的 `pattern` 必须是合法正则、`type` 必须是 `text` / `select` / `boolean`。
+6. `timeoutMs` 必须大于 0;表单字段的 `pattern` 必须是合法正则、`type` 必须是 `text` / `select` / `boolean`;工具写了 `showIn` 时,取值只能是 `toolbar` / `more`,数组不能为空,并且 `api` 至少是 4。
 7. 枚举取值必须合法:视图 `container`、菜单 `location`、设置 `type` / `scope`、工具链 `category`;`actions` 里五个动作之外的键。
 8. 工具链:写了 `detect` 就必须 `file`、`command` 恰好给一个;`delete` 配方(安装或卸载)必须有 `target`;`apk` 配方的 `packages` 必须是合法包名;`env` 的值必须是字符串。
 
 构建阶段(`./gradlew buildPlugin`)会先校验上面 1–8 条里的大部分内容:必填字段与类型、`id` 格式且不叫 `builtin`、同一类贡献查重、引用关系、`version` 是 `x.y.z`、`timeoutMs` / `api` / `pattern`、枚举取值(包括 `container` / `location` / 字段 `type` 这类字段显式写成空字符串 `""` 的情况)、`detect` 二选一、配方 `type` 与各配方的必填项(`script.command`、`apk.packages`、`delete.target`)、`env` 的值类型、`lsp.command`。
 
-只有这几项留到装进 App 时才判断:① `code.jar` 存在且至少含一个 `classes*.dex`;② `id` 与包内顶层目录名一致;③ `projectKinds[].template` 指向的模板真实存在(模板可能由别的插件提供);④ `api` 是否超过当前宿主等级(取决于用户装的 App 版本)。
+只有这几项留到装进 App 时才判断:① `code.jar` 存在且至少含一个 `classes*.dex`;② `id` 与包内顶层目录名一致;③ `projectKinds[].template` 指向的模板真实存在(模板可能由别的插件提供);④ `api` 是否超过当前宿主等级(取决于用户装的 App 版本);⑤ 工具 `showIn` 的取值、空数组,以及写它时要求的 `api ≥ 4`(构建脚本里的清单校验还不查 `showIn`)。

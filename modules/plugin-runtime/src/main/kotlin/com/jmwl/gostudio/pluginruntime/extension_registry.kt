@@ -11,7 +11,8 @@ data class command_def(val owner: String, val id: String, val title: String, val
 data class menu_context(val project_kind: String? = null, val file: String? = null)
 data class view_def(val owner: String, val id: String, val title: String, val icon: String, val container: String) { val key: String get() = "$owner/$id" }
 data class tool_def(val owner: String, val id: String, val name: String, val icon: String, val description: String,
-                    val fields: List<form_field_def>, val timeout_millis: Long) { val key: String get() = "$owner/$id" }
+                    val fields: List<form_field_def>, val timeout_millis: Long,
+                    val show_in: List<String> = default_tool_show_in) { val key: String get() = "$owner/$id" }
 data class project_template_def(val owner: String, val id: String, val title: String, val icon: String, val description: String,
                                 val fields: List<form_field_def>, val directory: File?, val after_create: List<String>,
                                 val config: Map<String, String>, val hidden: Boolean = false,

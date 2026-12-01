@@ -5,7 +5,7 @@
   "description": "粘贴 JSON 生成带 json tag 的 Go 结构体定义，一键复制到剪贴板。",
   "author": "GoStudio",
   "category": "builtin",
-  "api": 3,
+  "api": 4,
   "entry": "com.gostudio.jsontogo.json_to_go_plugin",
   "permissions": [],
   "loadAtStartup": false,
@@ -13,9 +13,10 @@
   "tools": [
     {
       "id": "json-to-go",
-      "name": "json2code",
+      "name": "json2go",
       "icon": "DataObject",
       "description": "粘贴 JSON，生成带 json tag 的 Go 结构体定义",
+      "showIn": ["toolbar"],
       "fields": [
         {
           "id": "struct_name",

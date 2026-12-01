@@ -90,7 +90,15 @@ data class manifest_tool(
     val description: String,
     val fields: List<manifest_form_field>,
     val timeout_millis: Long,
+    val show_in: List<String>? = null,
 )
+
+object tool_placements {
+    const val TOOLBAR = "toolbar"
+    const val MORE = "more"
+}
+
+val default_tool_show_in: List<String> = listOf(tool_placements.MORE)
 
 data class manifest_project_template(
     val id: String,

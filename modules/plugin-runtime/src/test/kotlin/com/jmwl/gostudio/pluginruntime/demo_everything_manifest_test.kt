@@ -85,6 +85,7 @@ class demo_everything_manifest_test {
         assertThat(types["framework"]!!.type).isEqualTo("select")
         assertThat(types["framework"]!!.options.size).isGreaterThan(6)
         assertThat(types["verbose"]!!.type).isEqualTo("boolean")
+        assertThat(tool.show_in).containsExactly("toolbar", "more")
     }
 
     @Test

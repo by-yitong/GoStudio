@@ -199,7 +199,7 @@
 
 **`sheet` / `page` / `screen` 不会自动出现在任何界面上**(自动陈列的只有 `editor.panel` 与 `editor.output` 两种页签):要靠插件自己的代码打开——命令里调 `ui.openSheet` / `ui.openPage` / `ui.openScreen`、把视图挂到 `settingsPages`、或用 `ui.showFloating` 显示成悬浮窗。
 
-**tools**:`fields` 的取值经工具弹窗传给处理函数的 `options`(键 = 字段 id,值为字符串;开关转 `"true"`/`"false"`)。`timeoutMs` 默认 60000。
+**tools**:`fields` 的取值经工具弹窗传给处理函数的 `options`(键 = 字段 id,值为字符串;开关转 `"true"`/`"false"`)。`timeoutMs` 默认 60000。`showIn`(等级 4,见 §19)决定入口放在编辑工具栏、「更多」菜单还是两处都有,省略时只在「更多」菜单。
 
 **表单字段**(`tools[].fields` 与 `projectTemplates[].fields` 同一结构):
 - `type`:`text` | `select` | `boolean`
@@ -949,3 +949,14 @@ com.android.apksig.**(已有规则)
 - **学习页的呈现**:每课按 Markdown 的 `#` / `##` / `###` 标题分成几步,支持正文(`**粗体**`、`` `行内代码` ``)、列表、代码块和提示框;进度按「插件 id / 教程 id / 课程 id」记录。读不到或空白的课跳过,一课不剩的教程不显示。
 
 Markdown 子集的写法见 `docs/plugins/extension-points.md`。
+
+## 19. 接口等级 4:工具的显示位置
+
+等级 4 只给已有的工具插槽加一个可选字段:`tools[].showIn`。此前宿主把注册表里的每个工具同时画在两个位置——编辑工具栏(撤销、重做那一行)和「更多」菜单尾部,插件无从选择,常用工具因此总是重复出现。现在由清单决定入口。
+
+- **清单**:`showIn` 是字符串数组,取值 `toolbar`(编辑工具栏)/ `more`(「更多」菜单),可以两个都写;省略等于 `["more"]`。校验:写了 `showIn` 要求 `api ≥ 4`、数组非空、取值只能是这两个。
+- **注册表**:`tool_def.show_in` 存解析后的位置列表(清单省略时是默认值),界面按它过滤,不再各自把全部工具画一遍。
+- **宿主接线**:编辑工具栏与「更多」菜单分别取 `show_in` 含 `toolbar` / `more` 的工具,打开的仍是同一个工具弹窗(`plugin_runtime.invoke_tool`)。工具的实现方式不变。
+- **接口只加不改**:`plugin-api` 没有新增成员,只把 `PluginApi.LEVEL` 升到 4,接口快照随之更新。不写 `showIn` 的旧插件不用改清单:入口仍在「更多」菜单,只是不再自动出现在工具栏上。
+
+字段说明见 `docs/plugins/manifest.md` 的「tools」一节。
