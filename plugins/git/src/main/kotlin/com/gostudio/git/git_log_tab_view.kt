@@ -117,13 +117,13 @@ internal fun git_log_tab_view(
         has_more = false
         selected_commit = null
         diff_target = null
-        list_state.scrollToItem(0)
         val first_page = history.log(project_root_path, skip = 0, limit = GIT_LOG_PAGE_SIZE)
         commits = first_page
         rows = build_graph_rows(first_page)
         has_more = first_page.size == GIT_LOG_PAGE_SIZE
         loading = false
         ref_entries = refs.all_refs(project_root_path)
+        if (first_page.isNotEmpty()) list_state.scrollToItem(0)
     }
 
     fun load_next_page() {

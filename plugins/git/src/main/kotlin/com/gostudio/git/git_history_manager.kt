@@ -66,11 +66,18 @@ class git_history_manager(
     suspend fun fetch(project_root: String): Boolean =
         git.run_git(project_root, "fetch --prune", timeout_ms = 60_000L).first
 
-    /** pull --no-rebase（允许合并）；失败后用 status --porcelain 收集冲突文件。 */
-    suspend fun pull_merge(project_root: String): git_pull_result {
+    suspend fun pull_merge(project_root: String, remote: String = "", branch: String = ""): git_pull_result {
+        val remote_name = remote.trim()
+        val branch_name = branch.trim()
+        val target = if (remote_name.isEmpty() || branch_name.isEmpty() ||
+            remote_name.startsWith("-") || branch_name.startsWith("-")) {
+            ""
+        } else {
+            " ${shell_quote(remote_name)} ${shell_quote(branch_name)}"
+        }
         val (ok, out) = git.run_git(
             project_root,
-            "pull --no-rebase",
+            "pull --no-rebase$target",
             timeout_ms = 120_000L
         )
         if (ok) return git_pull_result(true, emptyList(), out)

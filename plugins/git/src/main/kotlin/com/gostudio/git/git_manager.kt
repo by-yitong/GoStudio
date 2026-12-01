@@ -39,7 +39,8 @@ data class git_status_result(
     val branch: String,
     val entries: List<git_change_entry>,
     val ahead_count: Int = 0,
-    val behind_count: Int = 0
+    val behind_count: Int = 0,
+    val upstream: String = ""
 )
 
 /** 规整单行输出：去掉行首回车，空行返回 null。 */
@@ -172,6 +173,65 @@ class git_manager(
     suspend fun push(project_root: String): Boolean =
         run_git(project_root, "push", timeout_ms = 60_000L).first
 
+    suspend fun push_to(project_root: String, remote: String, branch: String, set_upstream: Boolean): Boolean {
+        val remote_name = remote.trim()
+        val branch_name = branch.trim()
+        if (remote_name.isEmpty() || branch_name.isEmpty() || remote_name.startsWith("-") || branch_name.startsWith("-")) {
+            return false
+        }
+        val upstream_flag = if (set_upstream) " -u" else ""
+        return run_git(
+            project_root,
+            "push$upstream_flag ${shell_quote(remote_name)} ${shell_quote(branch_name)}",
+            timeout_ms = 120_000L
+        ).first
+    }
+
+    suspend fun remotes(project_root: String): List<git_remote> {
+        val (ok, out) = run_git(project_root, "remote -v", timeout_ms = 8_000L)
+        return if (!ok) emptyList() else parse_remotes(out)
+    }
+
+    suspend fun add_remote(project_root: String, name: String, url: String): Boolean {
+        val remote_name = name.trim()
+        val remote_url = url.trim()
+        if (remote_name.isEmpty() || remote_url.isEmpty() || remote_name.startsWith("-")) return false
+        return run_git(
+            project_root,
+            "remote add ${shell_quote(remote_name)} ${shell_quote(remote_url)}",
+            timeout_ms = 15_000L
+        ).first
+    }
+
+    suspend fun set_remote_url(project_root: String, name: String, url: String): Boolean {
+        val remote_name = name.trim()
+        val remote_url = url.trim()
+        if (remote_name.isEmpty() || remote_url.isEmpty() || remote_name.startsWith("-")) return false
+        return run_git(
+            project_root,
+            "remote set-url ${shell_quote(remote_name)} ${shell_quote(remote_url)}",
+            timeout_ms = 15_000L
+        ).first
+    }
+
+    suspend fun remove_remote(project_root: String, name: String): Boolean {
+        val remote_name = name.trim()
+        if (remote_name.isEmpty() || remote_name.startsWith("-")) return false
+        return run_git(project_root, "remote remove ${shell_quote(remote_name)}", timeout_ms = 15_000L).first
+    }
+
+    suspend fun stop_tracking(project_root: String, path: String): Boolean {
+        val target = path.trim()
+        if (target.isEmpty() || target.startsWith("-")) return false
+        return run_git(project_root, "rm -r --cached -- ${shell_quote(target)}", timeout_ms = 15_000L).first
+    }
+
+    suspend fun diff_against_head(project_root: String, path: String): String {
+        val (ok, out) = run_git(project_root, "diff --unified=3 HEAD -- ${shell_quote(path)}", timeout_ms = 20_000L)
+        if (!ok) return out.ifBlank { "获取 diff 失败" }
+        return if (out.length > 200_000) out.take(200_000) + "\n... (diff 过长已截断)" else out.trimEnd()
+    }
+
     /** 返回当前分支、ahead/behind 与变更列表；命令失败时返回空结果。 */
     suspend fun status(project_root: String): git_status_result {
         val (ok, out) = run_git(project_root, "status --porcelain=v1 -b")
@@ -274,6 +334,7 @@ class git_manager(
 /** 解析 `git status --porcelain=v1 -b`。 */
 internal fun parse_status_output(out: String): git_status_result {
     var branch = ""
+    var upstream = ""
     var ahead_count = 0
     var behind_count = 0
     val entries = mutableListOf<git_change_entry>()
@@ -296,8 +357,12 @@ internal fun parse_status_output(out: String): git_status_result {
                 .substringBefore("...")
                 .substringBefore('[')
                 .trim()
+                .removePrefix("No commits yet on")
                 .removePrefix("No commits yet -")
                 .trim()
+            if (header.contains("...")) {
+                upstream = header.substringAfter("...").substringBefore('[').trim()
+            }
             return@forEach
         }
         if (line.length < 4) return@forEach
@@ -307,7 +372,7 @@ internal fun parse_status_output(out: String): git_status_result {
             path = line.substring(3).trim().removeSurrounding("\"")
         )
     }
-    return git_status_result(branch, entries, ahead_count, behind_count)
+    return git_status_result(branch, entries, ahead_count, behind_count, upstream)
 }
 
 /** 单词级 shell 引号包裹，值含空格或特殊字符时用单引号包住并转义。 */

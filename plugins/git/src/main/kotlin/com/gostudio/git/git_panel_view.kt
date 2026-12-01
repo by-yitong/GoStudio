@@ -1,17 +1,58 @@
 package com.gostudio.git
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,7 +63,19 @@ import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
+private data class git_diff_target(val path: String, val cached: Boolean)
+
+private const val git_staging_batch_size = 60
+
+private sealed class git_confirmation {
+    class discard(val entry: git_change_entry) : git_confirmation()
+    class stop_tracking(val entry: git_change_entry) : git_confirmation()
+    class drop_stash(val stash: git_stash_entry) : git_confirmation()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun git_panel_view(
     scope: UiScope,
@@ -31,6 +84,7 @@ internal fun git_panel_view(
     history: git_history_manager
 ) {
     val colors = app_theme_provider.colors
+    val clipboard = LocalClipboardManager.current
     val project = scope.project
     if (project == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -40,105 +94,133 @@ internal fun git_panel_view(
     }
     val project_root_path = project.root.absolutePath
     val coroutine_scope = rememberCoroutineScope()
+    val staging = remember { git_staging_queue() }
+
     var loading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
     var git_missing by remember { mutableStateOf(false) }
     var not_a_repo by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf("") }
-    var ahead_count by remember { mutableStateOf(0) }
-    var behind_count by remember { mutableStateOf(0) }
+    var upstream by remember { mutableStateOf("") }
+    var ahead_count by remember { mutableIntStateOf(0) }
+    var behind_count by remember { mutableIntStateOf(0) }
     var branches by remember { mutableStateOf<List<String>>(emptyList()) }
     var entries by remember { mutableStateOf<List<git_change_entry>>(emptyList()) }
-    var branch_menu_open by remember { mutableStateOf(false) }
-    var creating_branch by remember { mutableStateOf(false) }
-    var new_branch_name by remember { mutableStateOf("") }
-    var committing by remember { mutableStateOf(false) }
+    var remotes by remember { mutableStateOf<List<git_remote>>(emptyList()) }
+    var stashes by remember { mutableStateOf<List<git_stash_entry>>(emptyList()) }
     var operation_busy by remember { mutableStateOf(false) }
     var operation_error by remember { mutableStateOf<String?>(null) }
+    var applying by remember { mutableStateOf(false) }
     var commit_message by remember { mutableStateOf("") }
+    var committing by remember { mutableStateOf(false) }
     var commit_error by remember { mutableStateOf<String?>(null) }
-    var viewing_diff by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var viewing_diff by remember { mutableStateOf<git_diff_target?>(null) }
     var diff_text by remember { mutableStateOf("") }
     var diff_loading by remember { mutableStateOf(false) }
-    var action_busy by remember { mutableStateOf(false) }
-    var action_error by remember { mutableStateOf<String?>(null) }
-    var stashes by remember { mutableStateOf<List<git_stash_entry>>(emptyList()) }
+    var stashes_loaded by remember { mutableStateOf(false) }
     var stash_expanded by remember { mutableStateOf(false) }
     var stash_dialog_open by remember { mutableStateOf(false) }
     var stash_message by remember { mutableStateOf("") }
-    var drop_stash_target by remember { mutableStateOf<git_stash_entry?>(null) }
+    var row_entry by remember { mutableStateOf<git_change_entry?>(null) }
+    var confirmation by remember { mutableStateOf<git_confirmation?>(null) }
+    var remotes_open by remember { mutableStateOf(false) }
+    var remotes_busy by remember { mutableStateOf(false) }
+    var remotes_error by remember { mutableStateOf<String?>(null) }
+    var branch_menu_open by remember { mutableStateOf(false) }
+    var creating_branch by remember { mutableStateOf(false) }
+    var new_branch_name by remember { mutableStateOf("") }
 
-    fun refresh() {
+    suspend fun read_status() {
+        val status = manager.status(project_root_path)
+        entries = status.entries
+        branch = status.branch
+        upstream = status.upstream
+        ahead_count = status.ahead_count
+        behind_count = status.behind_count
+        staging.reconcile(status.entries)
+    }
+
+    suspend fun read_stashes() {
+        stashes = history.stash_list(project_root_path)
+        stashes_loaded = true
+    }
+
+    fun refresh(initial: Boolean = false) {
         coroutine_scope.launch {
-            loading = true
+            if (initial) loading = true else refreshing = true
             git_missing = !manager.is_git_available()
             if (!git_missing) {
                 not_a_repo = !manager.is_repository(project_root_path)
                 if (!not_a_repo) {
-                    val status = manager.status(project_root_path)
-                    branch = status.branch
-                    entries = status.entries
-                    ahead_count = status.ahead_count
-                    behind_count = status.behind_count
-                    branches = manager.branches(project_root_path)
-                    stashes = history.stash_list(project_root_path)
+                    read_status()
+                    remotes = manager.remotes(project_root_path)
+                    read_stashes()
                 }
             }
             loading = false
+            refreshing = false
         }
     }
 
-    LaunchedEffect(project_root_path) { refresh() }
-
-    fun open_diff(path: String, cached: Boolean) {
-        viewing_diff = path to cached
-        diff_loading = true
+    fun load_branches() {
         coroutine_scope.launch {
-            val entry = entries.firstOrNull { it.path == path }
-            diff_text = if (entry?.is_untracked == true) {
-                val content = withContext(Dispatchers.IO) {
-                    try {
-                        val raw = java.io.File(project_root_path, path).readText(Charsets.UTF_8)
-                        if (raw.length > 200_000) raw.take(200_000) + "\n... (文件过大已截断)" else raw
-                    } catch (_: Exception) {
-                        null
+            branches = manager.branches(project_root_path)
+            branch_menu_open = true
+        }
+    }
+
+    fun apply_staging() {
+        if (applying) return
+        applying = true
+        coroutine_scope.launch {
+            try {
+                while (true) {
+                    val plan = staging.plan(entries)
+                    if (plan.is_empty) break
+                    var ok = true
+                    for (batch in plan.to_stage.chunked(git_staging_batch_size)) {
+                        ok = manager.stage(project_root_path, batch) && ok
+                    }
+                    for (batch in plan.to_unstage.chunked(git_staging_batch_size)) {
+                        ok = manager.unstage(project_root_path, batch) && ok
+                    }
+                    read_status()
+                    if (!ok) {
+                        staging.clear()
+                        operation_error = "Git 操作失败，请查看日志"
+                        break
                     }
                 }
-                if (content != null) content.lines().joinToString("\n") { "+$it" }
-                else "无法预览新文件内容"
-            } else {
-                manager.diff(
-                    project_root_path,
-                    path,
-                    cached
-                )
+            } finally {
+                applying = false
             }
-            diff_loading = false
         }
     }
 
-    fun run_file_action(
-        path: String,
-        action: suspend (String) -> Boolean,
-        on_success: () -> Unit = {}
-    ) {
-        if (action_busy) return
-        action_busy = true
-        action_error = null
-        coroutine_scope.launch {
-            val ok = action(path)
-            action_busy = false
-            if (ok) {
-                on_success()
-                refresh()
-            } else {
-                action_error = "Git 操作失败，请查看日志"
-            }
-        }
+    fun toggle_staged(entry: git_change_entry, checked: Boolean) {
+        staging.set(entry.path, checked)
+        operation_error = null
+        apply_staging()
+    }
+
+    fun stage_all(targets: List<git_change_entry>) {
+        if (targets.isEmpty()) return
+        staging.set_all(targets, staged = true)
+        operation_error = null
+        apply_staging()
+    }
+
+    fun unstage_all(targets: List<git_change_entry>) {
+        if (targets.isEmpty()) return
+        staging.set_all(targets, staged = false)
+        operation_error = null
+        apply_staging()
     }
 
     fun run_repo_action(
         action: suspend () -> Boolean,
-        on_success: () -> Unit = {}
+        on_success: () -> Unit = {},
+        failure: String = "Git 操作失败，请查看日志"
     ) {
         if (operation_busy) return
         operation_busy = true
@@ -148,68 +230,159 @@ internal fun git_panel_view(
             operation_busy = false
             if (ok) {
                 on_success()
-                refresh()
+                read_status()
             } else {
-                operation_error = "Git 操作失败，请查看日志"
+                operation_error = failure
             }
         }
     }
 
-    /** 勾选式暂存（VSCode 语义）：勾 = stage，取消 = unstage；成功后 refresh 分组自动迁移。 */
-    fun toggle_staged(entry: git_change_entry, checked: Boolean) {
-        run_file_action(
-            entry.path,
-            action = {
-                if (checked) {
-                    manager.stage(project_root_path, listOf(it))
-                } else {
-                    manager.unstage(project_root_path, listOf(it))
-                }
+    fun run_file_action(action: suspend () -> Boolean, failure: String = "Git 操作失败，请查看日志") {
+        if (operation_busy) return
+        operation_busy = true
+        operation_error = null
+        coroutine_scope.launch {
+            val ok = action()
+            operation_busy = false
+            if (!ok) operation_error = failure
+            read_status()
+        }
+    }
+
+    fun open_diff(target: git_diff_target) {
+        viewing_diff = target
+        diff_loading = true
+        coroutine_scope.launch {
+            val entry = entries.firstOrNull { it.path == target.path }
+            diff_text = when {
+                entry?.is_untracked == true -> untracked_preview(project_root_path, target.path)
+                target.cached -> manager.diff(project_root_path, target.path, cached = true)
+                else -> manager.diff_against_head(project_root_path, target.path)
             }
+            diff_loading = false
+        }
+    }
+
+    fun ignore(entry: git_change_entry, stop_tracking: Boolean) {
+        run_file_action(
+            action = {
+                val rule = gitignore_rule_for(entry.path)
+                val current = context.workspace.readFile(project, ".gitignore").orEmpty()
+                val written = context.workspace.writeFile(project, ".gitignore", merged_gitignore(current, rule))
+                if (!written) return@run_file_action false
+                if (entry.is_staged && !manager.unstage(project_root_path, listOf(entry.path))) return@run_file_action false
+                !stop_tracking || manager.stop_tracking(project_root_path, entry.path)
+            },
+            failure = "写入 .gitignore 失败，请查看日志"
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (viewing_diff != null) {
-                IconButton(onClick = { viewing_diff = null }, modifier = Modifier.size(32.dp)) {
-                    git_icon("ArrowBack", colors.editor_icon, 18.dp, content_description = "返回")
-                }
-                Text(
-                    text = viewing_diff!!.first.substringAfterLast('/'),
-                    color = colors.editor_text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        context.ui.openFile(java.io.File(project_root_path, viewing_diff!!.first).absolutePath)
-                    },
-                    modifier = Modifier.size(32.dp)
+    fun commit() {
+        if (committing || applying) return
+        committing = true
+        commit_error = null
+        coroutine_scope.launch {
+            val ok = manager.commit_staged(project_root_path, commit_message)
+            committing = false
+            if (ok) {
+                commit_message = ""
+                read_status()
+            } else {
+                commit_error = "提交失败，请查看日志"
+            }
+        }
+    }
+
+    fun push() {
+        val remote = default_remote_name(remotes)
+        if (remote.isEmpty()) {
+            remotes_open = true
+            return
+        }
+        run_repo_action(
+            action = { manager.push_to(project_root_path, remote, branch, set_upstream = upstream.isBlank()) },
+            failure = "推送失败，请查看日志"
+        )
+    }
+
+    fun pull() {
+        val remote = default_remote_name(remotes)
+        if (remote.isEmpty()) {
+            remotes_open = true
+            return
+        }
+        if (operation_busy) return
+        operation_busy = true
+        operation_error = null
+        coroutine_scope.launch {
+            val result = history.pull_merge(
+                project_root_path,
+                remote = if (upstream.isBlank()) remote else "",
+                branch = branch
+            )
+            operation_busy = false
+            if (result.ok) {
+                read_status()
+            } else if (result.conflict_paths.isEmpty()) {
+                operation_error = "Git 操作失败，请查看日志"
+            } else {
+                operation_error = "拉取冲突：${result.conflict_paths.joinToString("、")}\n请在终端面板执行 git 解决冲突后重试"
+            }
+        }
+    }
+
+    LaunchedEffect(project_root_path) { refresh(initial = true) }
+
+    val staged_entries = entries.filter { staging.is_staged(it) }
+    val unstaged_entries = entries.filter { !staging.is_staged(it) && it.is_modified && !it.is_untracked }
+    val untracked_entries = entries.filter { !staging.is_staged(it) && it.is_untracked }
+    val pending_count = staging.pending_count
+    val has_remote = remotes.isNotEmpty()
+    val target_entry = viewing_diff
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        if (target_entry != null) {
+            git_diff_header(
+                path = target_entry.path,
+                on_back = { viewing_diff = null },
+                on_open = { context.ui.openFile(File(project_root_path, target_entry.path).absolutePath) },
+                on_actions = { entries.firstOrNull { it.path == target_entry.path }?.let { row_entry = it } }
+            )
+            val target_is_untracked = entries.firstOrNull { it.path == target_entry.path }?.is_untracked == true
+            if (!target_is_untracked) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    git_icon("Edit", colors.editor_hint, 18.dp, content_description = "编辑")
+                    git_diff_mode("对比上次提交", target_entry.cached.not()) { open_diff(git_diff_target(target_entry.path, cached = false)) }
+                    git_diff_mode("已暂存的改动", target_entry.cached) { open_diff(git_diff_target(target_entry.path, cached = true)) }
+                }
+            }
+            if (diff_loading) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("加载 diff...", color = colors.editor_hint, fontSize = 13.sp)
                 }
             } else {
-                val tracking_text = buildList {
-                    if (ahead_count > 0) add("↑$ahead_count")
-                    if (behind_count > 0) add("↓$behind_count")
-                    if (entries.isNotEmpty()) add("${entries.size} 项变更")
-                }.joinToString(" · ")
+                git_diff_viewer(diff_text, Modifier.weight(1f).fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = branches.isNotEmpty() && !operation_busy) {
-                                branch_menu_open = true
-                            }
+                            .clickable(enabled = !operation_busy) { load_branches() }
                             .padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -221,28 +394,16 @@ internal fun git_panel_view(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (branches.isNotEmpty()) {
-                            git_icon(
-                                "ExpandMore",
-                                colors.editor_hint,
-                                16.dp,
-                                content_description = "切换分支"
-                            )
-                        }
+                        git_icon("ExpandMore", colors.editor_hint, 16.dp, content_description = "切换分支")
                     }
-                    DropdownMenu(
-                        expanded = branch_menu_open,
-                        onDismissRequest = { branch_menu_open = false }
-                    ) {
+                    DropdownMenu(expanded = branch_menu_open, onDismissRequest = { branch_menu_open = false }) {
                         branches.forEach { item_branch ->
                             DropdownMenuItem(
                                 text = { Text(item_branch) },
                                 onClick = {
                                     branch_menu_open = false
                                     if (item_branch != branch) {
-                                        run_repo_action(action = {
-                                            manager.checkout(project_root_path, item_branch)
-                                        })
+                                        run_repo_action(action = { manager.checkout(project_root_path, item_branch) })
                                     }
                                 }
                             )
@@ -259,464 +420,579 @@ internal fun git_panel_view(
                         )
                     }
                 }
-                if (tracking_text.isNotEmpty()) {
-                    Text(
-                        text = tracking_text,
-                        color = colors.editor_hint,
-                        fontSize = 10.sp,
-                        maxLines = 1
+                IconButton(
+                    onClick = { coroutine_scope.launch { context.ui.openSide("history", input = git_page_tab.BRANCHES) } },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    git_icon("CallSplit", colors.editor_hint, 18.dp, content_description = "分支")
+                }
+                IconButton(onClick = { remotes_open = true }, modifier = Modifier.size(30.dp)) {
+                    git_icon(
+                        "Cloud",
+                        if (has_remote) colors.editor_hint else colors.title_highlight,
+                        18.dp,
+                        content_description = "远程仓库"
                     )
                 }
                 IconButton(
                     onClick = { coroutine_scope.launch { context.ui.openSide("history", input = git_page_tab.HISTORY) } },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     git_icon("History", colors.editor_hint, 18.dp, content_description = "提交历史")
                 }
                 IconButton(
-                    onClick = { coroutine_scope.launch { context.ui.openSide("history", input = git_page_tab.BRANCHES) } },
-                    modifier = Modifier.size(32.dp)
+                    onClick = { refresh() },
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    git_icon("CallSplit", colors.editor_hint, 18.dp, content_description = "分支")
+                    git_icon("Refresh", if (refreshing) colors.title_highlight else colors.editor_hint, 18.dp, content_description = "刷新")
                 }
             }
-            IconButton(
-                onClick = { if (viewing_diff != null) viewing_diff = null else refresh() },
-                modifier = Modifier.size(32.dp)
-            ) {
-                git_icon("Refresh", colors.editor_hint, 18.dp, content_description = "刷新")
-            }
-        }
 
-        viewing_diff?.let { current_diff ->
-            val entry = entries.firstOrNull { it.path == current_diff.first }
-            if (entry != null) {
+            if (!not_a_repo && !git_missing && !loading) {
+                operation_error?.let {
+                    Text(
+                        text = it,
+                        color = colors.danger,
+                        fontSize = 11.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    when {
-                        entry.is_untracked -> git_panel_action(
-                            label = if (action_busy) "处理中..." else "暂存文件",
-                            enabled = !action_busy,
-                            emphasized = true
-                        ) {
-                            run_file_action(entry.path, action = {
-                                manager.stage(project_root_path, listOf(it))
-                            })
+                    if (has_remote) {
+                        git_panel_action(label = if (operation_busy) "处理中..." else "获取", enabled = !operation_busy) {
+                            run_repo_action(action = { history.fetch(project_root_path) })
                         }
-                        entry.is_staged -> git_panel_action(
-                            label = if (action_busy) "处理中..." else "取消暂存",
-                            enabled = !action_busy
-                        ) {
-                            run_file_action(entry.path, action = {
-                                manager.unstage(project_root_path, listOf(it))
-                            })
+                        git_panel_action(label = "拉取", enabled = !operation_busy) { pull() }
+                        git_panel_action(label = "推送", enabled = !operation_busy && branch.isNotBlank()) { push() }
+                        Spacer(Modifier.weight(1f))
+                        val tracking_text = buildList {
+                            if (ahead_count > 0) add("↑$ahead_count")
+                            if (behind_count > 0) add("↓$behind_count")
+                        }.joinToString(" ")
+                        if (tracking_text.isNotEmpty()) {
+                            Text(text = tracking_text, color = colors.editor_hint, fontSize = 11.sp, maxLines = 1)
                         }
-                        else -> {
-                            git_panel_action(
-                                label = if (action_busy) "处理中..." else "暂存",
-                                enabled = !action_busy
-                            ) {
-                                run_file_action(entry.path, action = {
-                                    manager.stage(project_root_path, listOf(it))
-                                })
-                            }
-                            git_panel_action(
-                                label = "放弃修改",
-                                danger = true,
-                                enabled = !action_busy
-                            ) {
-                                run_file_action(
-                                    entry.path,
-                                    action = {
-                                        manager.discard(project_root_path, listOf(it))
-                                    },
-                                    on_success = { viewing_diff = null }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (viewing_diff == null && !not_a_repo && !git_missing && !loading) {
-            operation_error?.let {
-                Text(
-                    text = it,
-                    color = colors.danger,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                git_panel_action(
-                    label = "获取",
-                    enabled = !operation_busy
-                ) {
-                    run_repo_action(action = { history.fetch(project_root_path) })
-                }
-                git_panel_action(
-                    label = if (operation_busy) "处理中..." else "拉取",
-                    enabled = !operation_busy
-                ) {
-                    if (operation_busy) return@git_panel_action
-                    operation_busy = true
-                    operation_error = null
-                    coroutine_scope.launch {
-                        val result = history.pull_merge(project_root_path)
-                        operation_busy = false
-                        if (result.ok) {
-                            refresh()
-                        } else {
-                            operation_error = if (result.conflict_paths.isEmpty()) {
-                                "Git 操作失败，请查看日志"
-                            } else {
-                                "拉取冲突：${result.conflict_paths.joinToString("、")}\n请在终端面板执行 git 解决冲突后重试"
-                            }
-                        }
-                    }
-                }
-                git_panel_action(
-                    label = "推送",
-                    enabled = !operation_busy
-                ) {
-                    run_repo_action(action = { manager.push(project_root_path) })
-                }
-                git_panel_action(
-                    label = "全部暂存",
-                    enabled = !operation_busy && entries.isNotEmpty()
-                ) {
-                    run_repo_action(action = { manager.stage_all(project_root_path) })
-                }
-            }
-        }
-
-        if (creating_branch) {
-            val branch_name_invalid = new_branch_name.trim().startsWith("-")
-            AlertDialog(
-                onDismissRequest = { creating_branch = false },
-                shape = RoundedCornerShape(16.dp),
-                title = { Text("新建分支") },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = new_branch_name,
-                            onValueChange = { new_branch_name = it },
-                            singleLine = true,
-                            placeholder = { Text("分支名") },
-                            isError = branch_name_invalid
+                    } else {
+                        Text(
+                            text = "还没有远程仓库",
+                            color = colors.editor_hint,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (branch_name_invalid) {
-                            Text(
-                                "分支名不能以 - 开头",
-                                color = colors.danger,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                        git_panel_action(label = "添加", enabled = true, emphasized = true) { remotes_open = true }
                     }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = new_branch_name.isNotBlank() && !branch_name_invalid && !operation_busy,
-                        onClick = {
-                            creating_branch = false
-                            run_repo_action(action = {
-                                manager.create_branch(project_root_path, new_branch_name)
-                            })
-                        }
-                    ) { Text("创建") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { creating_branch = false }) { Text("取消") }
                 }
-            )
-        }
+            }
 
-        if (stash_dialog_open) {
-            AlertDialog(
-                onDismissRequest = { stash_dialog_open = false },
-                shape = RoundedCornerShape(16.dp),
-                title = { Text("贮藏当前修改") },
-                text = {
-                    OutlinedTextField(
-                        value = stash_message,
-                        onValueChange = { stash_message = it },
-                        singleLine = true,
-                        placeholder = { Text("贮藏消息（可选）") }
+            when {
+                loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("读取中...", color = colors.editor_hint, fontSize = 13.sp)
+                }
+                git_missing -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "git 未安装\n到「开发工具」页安装 git",
+                        color = colors.editor_hint,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(16.dp)
                     )
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = !action_busy,
-                        onClick = {
-                            stash_dialog_open = false
-                            run_file_action(
-                                "stash",
-                                action = {
-                                    history.stash_push(project_root_path, stash_message.trim())
-                                }
-                            )
-                        }
-                    ) { Text("贮藏") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { stash_dialog_open = false }) { Text("取消") }
                 }
-            )
-        }
-
-        drop_stash_target?.let { target ->
-            AlertDialog(
-                onDismissRequest = { drop_stash_target = null },
-                shape = RoundedCornerShape(16.dp),
-                title = { Text("丢弃贮藏") },
-                text = { Text("确定丢弃 stash@{${target.index}}？该贮藏将被永久删除。") },
-                confirmButton = {
-                    TextButton(
-                        enabled = !action_busy,
-                        onClick = {
-                            val index = target.index
-                            drop_stash_target = null
-                            run_file_action(
-                                "stash@{$index}",
-                                action = {
-                                    history.stash_drop(project_root_path, index)
+                not_a_repo -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("当前项目不是 git 仓库", color = colors.editor_hint, fontSize = 13.sp)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.editor_button_bg)
+                                .clickable {
+                                    run_repo_action(
+                                        action = { manager.init_repository(project_root_path) },
+                                        on_success = {
+                                            not_a_repo = false
+                                            refresh()
+                                        }
+                                    )
                                 }
-                            )
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text("初始化仓库", color = colors.editor_icon, fontSize = 13.sp)
                         }
-                    ) { Text("丢弃", color = colors.danger) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { drop_stash_target = null }) { Text("取消") }
+                    }
                 }
-            )
-        }
-
-        action_error?.let {
-            Text(
-                text = it,
-                color = colors.danger,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
-
-        when {
-            loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("读取中...", color = colors.editor_hint, fontSize = 13.sp)
-            }
-            git_missing -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    "git 未安装\n到「开发工具」页安装 git",
-                    color = colors.editor_hint,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
-            not_a_repo -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("当前项目不是 git 仓库", color = colors.editor_hint, fontSize = 13.sp)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.editor_button_bg)
-                            .clickable {
-                                coroutine_scope.launch {
-                                    loading = true
-                                    if (manager.init_repository(project_root_path)) refresh()
-                                    else loading = false
+                else -> {
+                    if (entries.isEmpty() && stashes.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("没有变更", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                        }
+                    } else {
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                            stash_group(
+                                stash_entries = stashes,
+                                loaded = stashes_loaded,
+                                expanded = stash_expanded,
+                                busy = operation_busy,
+                                on_toggle_expand = { stash_expanded = !stash_expanded },
+                                on_stash_push = {
+                                    stash_message = ""
+                                    stash_dialog_open = true
+                                },
+                                on_pop = { stash ->
+                                    run_file_action(action = { history.stash_pop(project_root_path, stash.index) })
+                                },
+                                on_drop = { stash -> confirmation = git_confirmation.drop_stash(stash) }
+                            )
+                            if (entries.isEmpty()) {
+                                item(key = "no-changes") {
+                                    Text(
+                                        "没有变更",
+                                        color = colors.editor_hint,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Text("初始化仓库", color = colors.editor_icon, fontSize = 13.sp)
-                    }
-                }
-            }
-            viewing_diff != null -> {
-                if (diff_loading) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("加载 diff...", color = colors.editor_hint, fontSize = 13.sp)
-                    }
-                } else {
-                    git_diff_viewer(diff_text, Modifier.weight(1f).fillMaxWidth())
-                }
-            }
-            else -> {
-                val staged = entries.filter { it.is_staged }
-                val unstaged = entries.filter { it.is_modified && !it.is_staged }
-                val untracked = entries.filter { it.is_untracked }
-
-                if (entries.isEmpty() && stashes.isEmpty()) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("没有变更", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-                    }
-                } else {
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                        stash_group(
-                            stash_entries = stashes,
-                            expanded = stash_expanded,
-                            busy = action_busy,
-                            on_toggle_expand = { stash_expanded = !stash_expanded },
-                            on_stash_push = {
-                                stash_message = ""
-                                stash_dialog_open = true
-                            },
-                            on_pop = { stash ->
-                                run_file_action(
-                                    "stash@{${stash.index}}",
-                                    action = {
-                                        history.stash_pop(project_root_path, stash.index)
-                                    }
-                                )
-                            },
-                            on_drop = { stash -> drop_stash_target = stash }
-                        )
-                        if (entries.isEmpty()) {
-                            item(key = "no-changes") {
-                                Text(
-                                    "没有变更",
-                                    color = colors.editor_hint,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
+                            change_group(
+                                title = "已暂存",
+                                group_entries = staged_entries,
+                                action_label = "全部取消暂存",
+                                busy = operation_busy,
+                                on_group_action = { unstage_all(staged_entries) },
+                                staged_of = { entry -> true },
+                                on_entry_click = { entry -> open_diff(git_diff_target(entry.path, cached = true)) },
+                                on_entry_toggle = { entry, check -> toggle_staged(entry, check) },
+                                on_entry_more = { row_entry = it }
+                            )
+                            change_group(
+                                title = "更改",
+                                group_entries = unstaged_entries,
+                                action_label = "全部暂存",
+                                busy = operation_busy,
+                                staged_of = { entry -> false },
+                                on_group_action = { stage_all(unstaged_entries) },
+                                on_entry_click = { entry -> open_diff(git_diff_target(entry.path, cached = false)) },
+                                on_entry_toggle = { entry, check -> toggle_staged(entry, check) },
+                                on_entry_more = { row_entry = it }
+                            )
+                            change_group(
+                                title = "未跟踪",
+                                group_entries = untracked_entries,
+                                action_label = "全部暂存",
+                                busy = operation_busy,
+                                staged_of = { entry -> false },
+                                on_group_action = { stage_all(untracked_entries) },
+                                on_entry_click = { entry -> open_diff(git_diff_target(entry.path, cached = false)) },
+                                on_entry_toggle = { entry, check -> toggle_staged(entry, check) },
+                                on_entry_more = { row_entry = it }
+                            )
                         }
-                        change_group(
-                            title = "已暂存",
-                            group_entries = staged,
-                            checked = true,
-                            busy = action_busy,
-                            on_entry_click = { entry -> open_diff(entry.path, cached = true) },
-                            on_entry_toggle = { entry, check -> toggle_staged(entry, check) }
-                        )
-                        change_group(
-                            title = "更改",
-                            group_entries = unstaged,
-                            checked = false,
-                            busy = action_busy,
-                            on_entry_click = { entry -> open_diff(entry.path, cached = false) },
-                            on_entry_toggle = { entry, check -> toggle_staged(entry, check) }
-                        )
-                        change_group(
-                            title = "未跟踪",
-                            group_entries = untracked,
-                            checked = false,
-                            busy = action_busy,
-                            on_entry_click = { entry -> open_diff(entry.path, cached = false) },
-                            on_entry_toggle = { entry, check -> toggle_staged(entry, check) }
-                        )
                     }
-                }
-
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(colors.editor_sidebar_selected_bg.copy(alpha = 0.3f))
-                        .padding(10.dp)
-                ) {
-                    commit_error?.let {
-                        Text(it, color = colors.danger, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
-                    }
-                    Box(
-                        modifier = Modifier
+                    Column(
+                        Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .background(colors.editor_button_bg, RoundedCornerShape(8.dp))
+                            .background(colors.editor_sidebar_selected_bg.copy(alpha = 0.3f))
                             .padding(10.dp)
                     ) {
-                        if (commit_message.isEmpty()) {
-                            Text("提交消息...", color = colors.editor_hint, fontSize = 13.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = when {
+                                    applying -> "正在暂存..."
+                                    pending_count > 0 -> "还有 $pending_count 项待处理"
+                                    else -> "提交说明"
+                                },
+                                color = if (applying || pending_count > 0) colors.title_highlight else colors.editor_hint,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = commit_message,
-                            onValueChange = { commit_message = it },
-                            textStyle = androidx.compose.ui.text.TextStyle(color = colors.editor_text, fontSize = 13.sp),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.editor_icon),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (committing) colors.editor_button_bg else colors.editor_sidebar_selected_bg)
-                            .clickable(enabled = !committing && staged.isNotEmpty() && commit_message.isNotBlank()) {
-                                committing = true
-                                commit_error = null
-                                coroutine_scope.launch {
-                                    val ok = manager.commit_staged(project_root_path, commit_message)
-                                    committing = false
-                                    if (ok) {
-                                        commit_message = ""
-                                        refresh()
-                                    } else {
-                                        commit_error = "提交失败，请查看日志"
-                                    }
-                                }
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .background(colors.editor_button_bg, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        ) {
+                            if (commit_message.isEmpty()) {
+                                Text("写一句这次改了什么", color = colors.editor_hint, fontSize = 13.sp)
                             }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        git_icon("Check", colors.editor_icon, 16.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (committing) "提交中..." else "提交已暂存 (${staged.size})",
-                            color = colors.editor_icon,
-                            fontSize = 13.sp
-                        )
+                            BasicTextField(
+                                value = commit_message,
+                                onValueChange = { commit_message = it },
+                                textStyle = TextStyle(color = colors.editor_text, fontSize = 13.sp),
+                                cursorBrush = SolidColor(colors.editor_icon),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp)
+                            )
+                        }
+                        commit_error?.let {
+                            Text(it, color = colors.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (staged_entries.isNotEmpty() && commit_message.isNotBlank()) colors.editor_sidebar_selected_bg
+                                    else colors.editor_button_bg
+                                )
+                                .clickable(enabled = !committing && !applying && staged_entries.isNotEmpty() && commit_message.isNotBlank()) { commit() }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            git_icon("Check", colors.editor_icon, 16.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    committing -> "提交中..."
+                                    staged_entries.isEmpty() -> "先勾选要提交的文件"
+                                    commit_message.isBlank() -> "写提交说明后提交 (${staged_entries.size})"
+                                    else -> "提交已暂存 (${staged_entries.size})"
+                                },
+                                color = if (staged_entries.isNotEmpty() && commit_message.isNotBlank()) colors.editor_icon else colors.editor_hint,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    if (creating_branch) {
+        val branch_name_invalid = new_branch_name.trim().startsWith("-")
+        AlertDialog(
+            onDismissRequest = { creating_branch = false },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("新建分支") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = new_branch_name,
+                        onValueChange = { new_branch_name = it },
+                        singleLine = true,
+                        placeholder = { Text("分支名") },
+                        isError = branch_name_invalid
+                    )
+                    if (branch_name_invalid) {
+                        Text(
+                            "分支名不能以 - 开头",
+                            color = colors.danger,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = new_branch_name.isNotBlank() && !branch_name_invalid && !operation_busy,
+                    onClick = {
+                        creating_branch = false
+                        run_repo_action(action = { manager.create_branch(project_root_path, new_branch_name) })
+                    }
+                ) { Text("创建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { creating_branch = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (stash_dialog_open) {
+        AlertDialog(
+            onDismissRequest = { stash_dialog_open = false },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("贮藏当前修改") },
+            text = {
+                OutlinedTextField(
+                    value = stash_message,
+                    onValueChange = { stash_message = it },
+                    singleLine = true,
+                    placeholder = { Text("贮藏消息（可选）") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !operation_busy,
+                    onClick = {
+                        stash_dialog_open = false
+                        run_file_action(action = { history.stash_push(project_root_path, stash_message.trim()) })
+                    }
+                ) { Text("贮藏") }
+            },
+            dismissButton = {
+                TextButton(onClick = { stash_dialog_open = false }) { Text("取消") }
+            }
+        )
+    }
+
+    row_entry?.let { entry ->
+        val staged = staging.is_staged(entry)
+        val untracked = entry.is_untracked
+        ModalBottomSheet(
+            onDismissRequest = { row_entry = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.dialog_bg,
+            contentColor = colors.editor_text,
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = entry.path,
+                    color = colors.editor_text,
+                    fontSize = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                git_sheet_action("SwapHoriz", if (untracked) "查看内容" else "查看改动") {
+                    row_entry = null
+                    open_diff(git_diff_target(entry.path, cached = entry.is_staged && !entry.is_modified))
+                }
+                git_sheet_action(if (staged) "Remove" else "Add", if (staged) "取消暂存" else "暂存") {
+                    row_entry = null
+                    toggle_staged(entry, !staged)
+                }
+                if (untracked) {
+                    git_sheet_action("VisibilityOff", "加入 .gitignore", subtitle = "以后不再出现在未跟踪列表里") {
+                        row_entry = null
+                        ignore(entry, stop_tracking = false)
+                    }
+                } else {
+                    git_sheet_action(
+                        "VisibilityOff",
+                        "停止跟踪并加入 .gitignore",
+                        subtitle = "保留本地文件,仓库里删除它"
+                    ) {
+                        row_entry = null
+                        confirmation = git_confirmation.stop_tracking(entry)
+                    }
+                }
+                if (entry.is_modified && !untracked) {
+                    git_sheet_action("Undo", "放弃修改", subtitle = "恢复成上次提交的内容", danger = true) {
+                        row_entry = null
+                        confirmation = git_confirmation.discard(entry)
+                    }
+                }
+                git_sheet_action("OpenInNew", "在编辑器中打开") {
+                    row_entry = null
+                    context.ui.openFile(File(project_root_path, entry.path).absolutePath)
+                }
+                git_sheet_action("ContentCopy", "复制路径") {
+                    row_entry = null
+                    clipboard.setText(AnnotatedString(entry.path))
+                }
+            }
+        }
+    }
+
+    confirmation?.let { pending ->
+        val (title, body, action) = when (pending) {
+            is git_confirmation.discard -> Triple(
+                "放弃修改",
+                "「${pending.entry.path}」的修改会丢失,无法恢复。",
+                { run_file_action(action = { manager.discard(project_root_path, listOf(pending.entry.path)) }) }
+            )
+            is git_confirmation.stop_tracking -> Triple(
+                "停止跟踪",
+                "「${pending.entry.path}」会从仓库里删除(本地文件保留),并加入 .gitignore。",
+                { ignore(pending.entry, stop_tracking = true) }
+            )
+            is git_confirmation.drop_stash -> Triple(
+                "丢弃贮藏",
+                "stash@{${pending.stash.index}} 将被永久删除。",
+                { run_file_action(action = { history.stash_drop(project_root_path, pending.stash.index) }) }
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { confirmation = null },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text(title) },
+            text = { Text(body) },
+            confirmButton = {
+                TextButton(
+                    enabled = !operation_busy,
+                    onClick = {
+                        confirmation = null
+                        action()
+                    }
+                ) { Text("确定", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmation = null }) { Text("取消") }
+            }
+        )
+    }
+
+    if (remotes_open) {
+        git_remotes_sheet(
+            remotes = remotes,
+            busy = remotes_busy,
+            error = remotes_error,
+            on_dismiss = { if (!remotes_busy) remotes_open = false },
+            on_save = { name, url, editing ->
+                remotes_busy = true
+                remotes_error = null
+                coroutine_scope.launch {
+                    val ok = if (editing == null) {
+                        manager.add_remote(project_root_path, name, url)
+                    } else {
+                        manager.set_remote_url(project_root_path, editing, url)
+                    }
+                    remotes = manager.remotes(project_root_path)
+                    remotes_busy = false
+                    if (!ok) remotes_error = if (editing == null) "添加失败,请查看日志" else "修改失败,请查看日志"
+                }
+            },
+            on_remove = { name ->
+                remotes_busy = true
+                remotes_error = null
+                coroutine_scope.launch {
+                    val ok = manager.remove_remote(project_root_path, name)
+                    remotes = manager.remotes(project_root_path)
+                    remotes_busy = false
+                    if (!ok) remotes_error = "删除失败,请查看日志"
+                }
+            }
+        )
+    }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.change_group(
+private suspend fun untracked_preview(project_root: String, path: String): String = withContext(Dispatchers.IO) {
+    val file = File(project_root, path)
+    if (path.endsWith("/") || file.isDirectory) {
+        return@withContext "这是一个新的文件夹,里面的文件还没有被 git 跟踪。"
+    }
+    val raw = try {
+        file.readText(Charsets.UTF_8)
+    } catch (_: Exception) {
+        null
+    } ?: return@withContext "无法预览新文件内容"
+    if (raw.length > 200_000) raw.take(200_000).lines().joinToString("\n") { "+$it" } + "\n... (文件过大已截断)"
+    else raw.lines().joinToString("\n") { "+$it" }
+}
+
+@Composable
+private fun git_diff_header(
+    path: String,
+    on_back: () -> Unit,
+    on_open: () -> Unit,
+    on_actions: () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = on_back, modifier = Modifier.size(32.dp)) {
+            git_icon("ArrowBack", colors.editor_icon, 18.dp, content_description = "返回")
+        }
+        Text(
+            text = path.substringAfterLast('/'),
+            color = colors.editor_text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        IconButton(onClick = on_actions, modifier = Modifier.size(32.dp)) {
+            git_icon("MoreVert", colors.editor_hint, 18.dp, content_description = "更多操作")
+        }
+        IconButton(onClick = on_open, modifier = Modifier.size(32.dp)) {
+            git_icon("Edit", colors.editor_hint, 18.dp, content_description = "编辑")
+        }
+    }
+}
+
+@Composable
+private fun git_diff_mode(label: String, active: Boolean, on_click: () -> Unit) {
+    val colors = app_theme_provider.colors
+    Text(
+        text = label,
+        color = if (active) colors.editor_bg else colors.editor_hint,
+        fontSize = 11.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) colors.editor_icon else colors.editor_button_bg)
+            .clickable(onClick = on_click)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
+}
+
+private fun LazyListScope.change_group(
     title: String,
     group_entries: List<git_change_entry>,
-    checked: Boolean,
+    action_label: String,
     busy: Boolean,
+    staged_of: (git_change_entry) -> Boolean,
+    on_group_action: () -> Unit,
     on_entry_click: (git_change_entry) -> Unit,
-    on_entry_toggle: (git_change_entry, Boolean) -> Unit
+    on_entry_toggle: (git_change_entry, Boolean) -> Unit,
+    on_entry_more: (git_change_entry) -> Unit
 ) {
     if (group_entries.isEmpty()) return
     item(key = "group-$title") {
         val colors = app_theme_provider.colors
-        Text(
-            text = "$title (${group_entries.size})",
-            color = colors.editor_hint,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 8.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$title (${group_entries.size})",
+                color = colors.editor_hint,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = action_label,
+                color = if (busy) colors.editor_hint.copy(alpha = 0.5f) else colors.editor_icon,
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !busy, onClick = on_group_action)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
     }
     items(group_entries, key = { "$title-${it.path}" }) { entry ->
         git_change_row(
             entry = entry,
-            checked = checked,
+            staged = staged_of(entry),
             enabled = !busy,
             on_click = { on_entry_click(entry) },
-            on_toggle = { check -> on_entry_toggle(entry, check) }
+            on_toggle = { check -> on_entry_toggle(entry, check) },
+            on_more = { on_entry_more(entry) }
         )
     }
 }
 
-/** 贮藏区（列表第一组）：可折叠标题 + push 入口，展开后每行恢复/丢弃。 */
-private fun androidx.compose.foundation.lazy.LazyListScope.stash_group(
+private fun LazyListScope.stash_group(
     stash_entries: List<git_stash_entry>,
+    loaded: Boolean,
     expanded: Boolean,
     busy: Boolean,
     on_toggle_expand: () -> Unit,
@@ -724,12 +1000,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.stash_group(
     on_pop: (git_stash_entry) -> Unit,
     on_drop: (git_stash_entry) -> Unit
 ) {
-    item(key = "group-贮藏") {
+    item(key = "group-stash") {
         val colors = app_theme_provider.colors
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { on_toggle_expand() }
+                .clickable(enabled = loaded, onClick = on_toggle_expand)
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -742,12 +1018,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.stash_group(
                 content_description = if (expanded) "收起贮藏" else "展开贮藏"
             )
             Text(
-                text = "贮藏 (${stash_entries.size})",
+                text = if (loaded) "贮藏 (${stash_entries.size})" else "贮藏",
                 color = colors.editor_hint,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -823,25 +1099,56 @@ private fun git_panel_action(
 }
 
 @Composable
-private fun git_change_row(
-    entry: git_change_entry,
-    checked: Boolean,
-    enabled: Boolean,
-    on_click: () -> Unit,
-    on_toggle: (Boolean) -> Unit
+private fun git_sheet_action(
+    icon: String,
+    title: String,
+    subtitle: String = "",
+    danger: Boolean = false,
+    on_click: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = on_click)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        git_icon(icon, if (danger) colors.danger else colors.editor_icon, 20.dp)
+        Column(Modifier.weight(1f)) {
+            Text(text = title, color = if (danger) colors.danger else colors.editor_text, fontSize = 14.sp)
+            if (subtitle.isNotEmpty()) {
+                Text(text = subtitle, color = colors.editor_hint, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun git_change_row(
+    entry: git_change_entry,
+    staged: Boolean,
+    enabled: Boolean,
+    on_click: () -> Unit,
+    on_toggle: (Boolean) -> Unit,
+    on_more: () -> Unit
+) {
+    val colors = app_theme_provider.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(enabled = true, onClick = on_click, onLongClick = on_more)
+            .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        val checked = staged
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(28.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(enabled = enabled) { on_toggle(!checked) },
             contentAlignment = Alignment.Center
@@ -861,8 +1168,8 @@ private fun git_change_row(
             }
         }
         val (badge, tint) = when {
+            staged -> (if (entry.is_untracked) "A" else entry.staged_status.takeIf { it != ' ' }?.toString() ?: "M") to colors.success
             entry.is_untracked -> "U" to colors.editor_hint
-            entry.is_staged -> entry.staged_status.toString() to colors.success
             entry.worktree_status == 'D' -> "D" to colors.danger
             else -> "M" to colors.warning
         }
@@ -874,18 +1181,33 @@ private fun git_change_row(
         ) {
             Text(badge, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
-        Text(
-            text = entry.path.substringAfterLast('/'),
-            color = colors.editor_text,
-            fontSize = 13.sp
-        )
-        Text(
-            text = entry.path.substringBeforeLast('/'),
-            color = colors.editor_hint,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = entry.path.substringAfterLast('/').ifBlank { entry.path },
+                color = colors.editor_text,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val directory = entry.path.substringBeforeLast('/', "")
+            if (directory.isNotEmpty()) {
+                Text(
+                    text = directory,
+                    color = colors.editor_hint,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = on_more),
+            contentAlignment = Alignment.Center
+        ) {
+            git_icon("MoreVert", colors.editor_hint, 16.dp, content_description = "更多操作")
+        }
     }
 }
