@@ -138,7 +138,7 @@ internal fun editor_screen(
     structure_file_name: String? = null,
     structure_symbols: List<com.jmwl.gostudio.editor.core.editor_outline_symbol> = emptyList(),
     on_structure_navigate: (Int) -> Unit = {},
-    on_project_search: suspend (String) -> List<editor_project_search_hit> = { emptyList() },
+    on_project_search: suspend (String, com.jmwl.gostudio.project.project_search_options) -> List<com.jmwl.gostudio.project.project_search_hit> = { _, _ -> emptyList() },
     file_diagnostics: List<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic> = emptyList(),
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit = {},
     sidebar_log_open_trigger: Int = 0,

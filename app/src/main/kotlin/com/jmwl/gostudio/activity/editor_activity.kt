@@ -58,6 +58,7 @@ import com.jmwl.gostudio.project.project_ide_config
 import com.jmwl.gostudio.project.project_kind
 import com.jmwl.gostudio.project.project_kind_resolver
 import com.jmwl.gostudio.project.project_manager
+import com.jmwl.gostudio.project.project_text_search
 import com.jmwl.gostudio.lsp.gopls.gopls_lsp_project
 import com.jmwl.gostudio.lsp.gopls.translation.gopls_translation_settings
 import com.jmwl.gostudio.lsp.gopls.apply_code_action
@@ -467,7 +468,7 @@ class editor_activity : ComponentActivity() {
             structure_file_name = state.current_file_path?.let { File(it).name },
             structure_symbols = structure_symbols,
             on_structure_navigate = { line -> navigate_to_structure_line(line) },
-            on_project_search = { keyword -> search_project(keyword) },
+            on_project_search = { keyword, options -> search_project(keyword, options) },
             file_diagnostics = file_diagnostics,
             on_diagnostic_click = { diagnostic -> open_diagnostic_sheet(diagnostic) },
             sidebar_log_open_trigger = sidebar_log_open_trigger,
@@ -2237,40 +2238,11 @@ class editor_activity : ComponentActivity() {
         schedule_diagnostics_refresh()
     }
 
-    // ---- 全局搜索（proot grep） ----
-
-    /** grep 输出行解析：./relative/path.go:行号:内容 */
-    private val grep_hit_pattern = Regex("^(\\./[^:]+):(\\d+):(.*)$")
-
-    /**
-     * 在项目内全局搜索（proot `grep -rn --include=*.go`，排除 vendor/.git/bin，
-     * 限 300 条命中）。空关键字返回空结果。
-     */
-    private suspend fun search_project(keyword: String): List<editor_project_search_hit> {
-        val trimmed = keyword.trim()
-        if (trimmed.length < 2 || !project_dir.isDirectory) return emptyList()
-        val hits = mutableListOf<editor_project_search_hit>()
-        val environment = toolchain_manager.project_environment(project_dir.absolutePath).environment
-        val escaped = trimmed.replace("'", "'\\''")
-        proot_manager.execute_command_with_environment(
-            command = "grep -rn --include=\"*.go\" --exclude-dir=vendor --exclude-dir=.git --exclude-dir=bin -- '$escaped' . | head -n 300",
-            working_dir = project_dir.absolutePath,
-            extra_environment = environment,
-            on_log = { line ->
-                grep_hit_pattern.find(line.trim())?.let { match ->
-                    val relative = match.groupValues[1].removePrefix("./")
-                    val absolute = File(project_dir, relative).absolutePath
-                    hits += editor_project_search_hit(
-                        path = absolute,
-                        relative_path = relative,
-                        file_name = relative.substringAfterLast('/'),
-                        line = match.groupValues[2].toIntOrNull() ?: return@let,
-                        preview = match.groupValues[3].take(160)
-                    )
-                }
-            }
-        )
-        return hits
+    private suspend fun search_project(
+        keyword: String,
+        options: com.jmwl.gostudio.project.project_search_options
+    ): List<com.jmwl.gostudio.project.project_search_hit> = withContext(Dispatchers.Default) {
+        project_text_search.search(project_dir, keyword, options)
     }
 
     private fun restore_editor_selection(tab: editor_open_tab) {

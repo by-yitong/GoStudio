@@ -78,7 +78,7 @@ internal fun editor_sidebar(
     structure_file_name: String?,
     structure_symbols: List<editor_outline_symbol>,
     on_structure_navigate: (Int) -> Unit,
-    on_project_search: suspend (String) -> List<editor_project_search_hit>,
+    on_project_search: suspend (String, com.jmwl.gostudio.project.project_search_options) -> List<com.jmwl.gostudio.project.project_search_hit>,
     file_diagnostics: List<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic>,
     on_diagnostic_click: (com.jmwl.gostudio.lsp.gopls.gopls_diagnostic) -> Unit,
     /** 错误面板「AI 修复」：把当前文件全部诊断发给 AI 修复 */
