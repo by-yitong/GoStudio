@@ -266,6 +266,7 @@ internal fun editor_screen(
     val drawer_progress = remember { Animatable(0f) }
     var drawer_edge_dragging by remember { mutableStateOf(false) }
     var ai_edge_swipe_distance by remember { mutableStateOf(0f) }
+    var dock_height_px by remember { mutableFloatStateOf(0f) }
     val safe_project_name = project_name.ifBlank { "项目" }
     val density = LocalDensity.current
     val drawer_width_px = with(density) { drawer_width.toPx() }
@@ -435,7 +436,6 @@ internal fun editor_screen(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    var dock_height_px by remember { mutableFloatStateOf(0f) }
                     if (show_markdown_preview) {
                         markdown_preview_panel(
                             text = editor.text.toString(),
@@ -447,15 +447,17 @@ internal fun editor_screen(
                             modifier = Modifier.fillMaxSize(),
                             on_focus_change = { focused -> editor_focused = focused }
                         )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 8.dp, bottom = 6.dp + with(density) { dock_height_px.toDp() })
-                        ) {
-                            editor_cursor_position_chip(
-                                cursor_line_provider = cursor_line_provider,
-                                cursor_column_provider = cursor_column_provider
-                            )
+                        if (output_panel_state.dock_level == editor_log_dock_level.COLLAPSED) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = 8.dp, bottom = 6.dp + with(density) { dock_height_px.toDp() })
+                            ) {
+                                editor_cursor_position_chip(
+                                    cursor_line_provider = cursor_line_provider,
+                                    cursor_column_provider = cursor_column_provider
+                                )
+                            }
                         }
                         androidx.compose.animation.AnimatedVisibility(
                             visible = search_visible,
@@ -578,6 +580,7 @@ internal fun editor_screen(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
+                .padding(bottom = with(density) { dock_height_px.toDp() })
                 .width(20.dp)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
