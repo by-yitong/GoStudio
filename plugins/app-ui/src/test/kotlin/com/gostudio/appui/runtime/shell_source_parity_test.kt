@@ -17,6 +17,13 @@ class shell_source_parity_test {
     }
 
     @Test
+    fun `web view setup is the same on both sides except the package line`() {
+        val app = read(app_runtime.resolve("runtime_web_view.kt"))
+        val shell = read(shell_runtime.resolve("runtime_web_view.kt"))
+        assertThat(without_package(app)).isEqualTo(without_package(shell))
+    }
+
+    @Test
     fun `widget registry maps every element name to the same class on both sides`() {
         val app = registry(app_runtime.resolve("runtime_layout_loader.kt"))
         val shell = registry(shell_runtime.resolve("runtime_layout_loader.kt"))

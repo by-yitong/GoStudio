@@ -540,7 +540,8 @@ private val PROPERTY_GROUP_MEMBERS: List<Pair<String, Set<String>>> = listOf(
 private val DEFAULT_ON_ATTRIBUTES = setOf(
     "enabled", "includeFontPadding", "baselineAligned", "wrapSelectorWheel", "closeIconVisible", "preventCornerOverlap",
     "expandedHintEnabled", "passwordVisibilityToggleEnabled", "animateFirstView", "verticalScrollBarEnabled",
-    "horizontalScrollBarEnabled", "spinnersShown", "calendarViewShown", "columnOrderPreserved", "rowOrderPreserved"
+    "horizontalScrollBarEnabled", "spinnersShown", "calendarViewShown", "columnOrderPreserved", "rowOrderPreserved",
+    "javaScriptEnabled"
 )
 
 private val EFFECTIVE_DEFAULTS = mapOf(

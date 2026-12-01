@@ -70,7 +70,7 @@ GoStudio 应用的界面文件（项目根的 layout.xml 及其他 *.xml 页面�
 - 进度条 `style="horizontal"` 是横条（不写是圆环）；列表 `choiceMode`（single / multiple）、`overScrollMode="never"` 关回弹
 - 文本：`autoLink="web|phone"` 自动识别链接、`maxLength`、`textIsSelectable="true"`、`justificationMode="true"` 两端对齐
 - `src="images/a.png"`（项目相对路径）
-- `url`：WebView 写在 XML 里，运行时直接加载这个网址（如 `url="https://example.com"`）
+- `url`：WebView 写在 XML 里，运行时直接加载这个网址（如 `url="https://example.com"`）。网页里的脚本默认允许运行（`javaScriptEnabled="false"` 关掉）；点链接、网页自己跳转都留在组件里，不会跳出去打开浏览器
 - 选择类：`checked="true"`（CheckBox/Switch/RadioButton）
 - 进度类：`max`、`progress`（ProgressBar 是圆形进度环，默认确定态，进度按 max/progress 显示；SeekBar 同）；
   `indeterminate="true"` 让 ProgressBar 变成转圈的等待动画；`numStars`、`rating`、`stepSize`（RatingBar）

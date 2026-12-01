@@ -252,6 +252,7 @@ class runtime_layout_loader(
             ?: factory_for(parser.name, attrs, parent)
             ?: error("不支持的控件: ${parser.name}")
         val view = factory(context)
+        if (view is WebView) setup_web_view(view)
 
         theme_runtime.apply_to_view(view)
 

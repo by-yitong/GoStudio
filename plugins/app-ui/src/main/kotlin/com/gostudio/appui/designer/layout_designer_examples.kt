@@ -330,11 +330,11 @@ private val EXAMPLES: List<component_example> = listOf(
         listOf("background", "layout_width", "layout_height")
     ),
     example(
-        "WebView", "显示网页。url 填网址；需要网页里的脚本时把 javaScriptEnabled 打开。",
+        "WebView", "显示网页。url 填网址；网页里的脚本默认允许运行，链接都在组件里打开。",
         """
         <WebView id="wv_page" layout_width="match_parent" layout_height="match_parent" url="https://example.com"/>
         """,
-        listOf("预览里只画一个白色占位，运行时是真的网页", "javaScriptEnabled 默认关，用到脚本再开"),
+        listOf("预览里只画一个白色占位，运行时是真的网页", "脚本默认允许，不想让网页跑脚本时把 javaScriptEnabled 关掉", "点链接、网页自己跳转都留在组件里，不会跳出去打开浏览器"),
         listOf("url", "javaScriptEnabled")
     ),
     example(
