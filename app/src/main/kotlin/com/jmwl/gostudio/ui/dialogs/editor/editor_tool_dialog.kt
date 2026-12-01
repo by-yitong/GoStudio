@@ -20,8 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -243,16 +241,6 @@ fun editor_tool_dialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                val input_colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.dialog_input_border,
-                    unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.5f),
-                    focusedTextColor = colors.dialog_input_text,
-                    unfocusedTextColor = colors.dialog_input_text,
-                    cursorColor = colors.dialog_input_border,
-                    focusedContainerColor = colors.dialog_input_bg,
-                    unfocusedContainerColor = colors.dialog_input_bg
-                )
-
                 val field_errors = tool_field_errors(tool.fields, options)
                 tool.fields.forEach { field ->
                     when (field.type) {
@@ -341,46 +329,31 @@ fun editor_tool_dialog(
                             }
                         }
                         else -> {
-                            OutlinedTextField(
+                            tool_input_card(
+                                title = field.title,
                                 value = options[field.id].orEmpty(),
-                                onValueChange = {
+                                on_value_change = {
                                     user_edited = true
                                     options = options + (field.id to it)
                                 },
-                                isError = field_errors[field.id] != null,
-                                singleLine = true,
-                                placeholder = {
-                                    Text(
-                                        field.placeholder?.takeIf { it.isNotBlank() } ?: field.title,
-                                        color = colors.dialog_input_hint
-                                    )
-                                },
-                                colors = input_colors,
-                                textStyle = androidx.compose.ui.text.TextStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                                placeholder = field.placeholder.orEmpty(),
+                                single_line = true,
+                                is_error = field_errors[field.id] != null
                             )
                         }
                     }
                 }
 
-                OutlinedTextField(
+                tool_input_card(
+                    title = "输入内容",
                     value = input,
-                    onValueChange = {
+                    on_value_change = {
                         user_edited = true
                         input = it
                     },
-                    placeholder = { Text("输入内容…", color = colors.dialog_input_hint) },
-                    colors = input_colors,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 112.dp, max = 200.dp)
+                    placeholder = TOOL_INPUT_PLACEHOLDER,
+                    min_height = 104.dp,
+                    max_height = 176.dp
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
