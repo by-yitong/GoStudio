@@ -251,6 +251,7 @@ context.commands.register("run") { args ->
 - `actions` 的键只有五个:`run` / `build` / `preview` / `pack` / `design`;未声明的动作不出现在界面上。
 - 运行按钮:类型声明了 `run` 就执行它;类型既不是 `go` 又没声明 `run` 的项目,不显示运行和构建按钮。
 - `run` / `build` 这类动作常用 `tasks` + `processes` 配合,写法见 [services.md](services.md) 的 Tasks 一节。
+- `pack` 动作对应的命令负责产出安装包。用户在「项目配置 → 签名」里给项目配了自己的签名文件时,宿主**只**在执行这个命令时带上四个参数:`args.params["signing.keystore"]` 是签名文件在宿主私有目录里的路径(JKS / PKCS12 / BKS),`signing.store_password` 是密钥库口令,`signing.alias` 留空表示用文件里的第一个条目,`signing.key_password` 留空表示同密钥库口令;没配签名时没有这些键,按你自己的默认方式签名。口令是敏感信息,不要写进日志、项目文件或分享出去的安装包。
 
 ## 语言
 

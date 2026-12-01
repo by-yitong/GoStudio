@@ -4,6 +4,7 @@ import com.android.apksig.ApkSigner
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyFactory
+import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -16,6 +17,13 @@ import java.util.zip.ZipOutputStream
 object apk_packer {
 
     private const val SHELL_PACKAGE = "com.jmwl.gostudio.shell"
+
+    data class pack_signer(
+        val keystore: File,
+        val store_password: String,
+        val alias: String,
+        val key_password: String
+    )
     private val SHELL_CLASS_NAMES = setOf(
         "com.jmwl.gostudio.shell.shell_activity",
         "com.jmwl.gostudio.shell.floating_window_manager"
@@ -34,7 +42,9 @@ object apk_packer {
         icon_file: File? = null,
         image_dir: File? = null,
         float_dir: File? = null,
-        audio_dir: File? = null
+        audio_dir: File? = null,
+        signer: pack_signer? = null,
+        permissions: List<binary_manifest_editor.manifest_permission>? = null
     ): Result<File> = runCatching {
         work_dir.mkdirs()
 
@@ -45,7 +55,7 @@ object apk_packer {
         inject(template, injected, layout_file, binary_file, image_dir, float_dir, audio_dir)
 
         val rewritten = File(work_dir, "rewritten.apk")
-        rewrite_manifest(injected, rewritten, app_name, package_name, version_name, version_code)
+        rewrite_manifest(injected, rewritten, app_name, package_name, version_name, version_code, permissions)
 
         val with_icon = if (icon_file != null && icon_file.isFile) {
             val iconed = File(work_dir, "iconed.apk")
@@ -54,7 +64,7 @@ object apk_packer {
         } else rewritten
 
         output_apk.parentFile?.mkdirs()
-        sign(assets_dir, with_icon, output_apk)
+        sign(assets_dir, with_icon, output_apk, signer)
         output_apk
     }
 
@@ -128,7 +138,8 @@ object apk_packer {
         app_name: String,
         package_name: String,
         version_name: String,
-        version_code: Int
+        version_code: Int,
+        permissions: List<binary_manifest_editor.manifest_permission>?
     ) {
         val rewritten_apk = File(output.parentFile, "manifest-only.apk")
         ZipFile(input).use { zf ->
@@ -147,6 +158,9 @@ object apk_packer {
             )
             if (version_code in 1..2_000_000_000) {
                 new_manifest = binary_manifest_editor.set_version_code(new_manifest, version_code)
+            }
+            permissions?.let {
+                new_manifest = binary_manifest_editor.set_permissions(new_manifest, it)
             }
 
             ZipOutputStream(FileOutputStream(rewritten_apk)).use { zos ->
@@ -198,15 +212,12 @@ object apk_packer {
         }
     }
 
-    private fun sign(assets_dir: File, input: File, output: File) {
-        val private_key = load_private_key(assets_dir)
-        val certificate = File(assets_dir, "apkpack/pack.crt").inputStream().use { stream ->
-            CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
+    private fun sign(assets_dir: File, input: File, output: File, signer: pack_signer?) {
+        val signer_config = if (signer != null) {
+            keystore_signer_config(signer)
+        } else {
+            default_signer_config(assets_dir)
         }
-
-        val signer_config = ApkSigner.SignerConfig.Builder(
-            "CERT", private_key as PrivateKey, listOf<X509Certificate>(certificate)
-        ).build()
         ApkSigner.Builder(listOf(signer_config))
             .setV1SigningEnabled(true)
             .setV2SigningEnabled(true)
@@ -215,6 +226,43 @@ object apk_packer {
             .setOutputApk(output)
             .build()
             .sign()
+    }
+
+    private fun default_signer_config(assets_dir: File): ApkSigner.SignerConfig {
+        val private_key = load_private_key(assets_dir)
+        val certificate = File(assets_dir, "apkpack/pack.crt").inputStream().use { stream ->
+            CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
+        }
+        return ApkSigner.SignerConfig.Builder(
+            "CERT", private_key as PrivateKey, listOf<X509Certificate>(certificate)
+        ).build()
+    }
+
+    internal fun keystore_signer_config(signer: pack_signer): ApkSigner.SignerConfig {
+        val key_store = load_key_store(signer.keystore, signer.store_password.toCharArray())
+            ?: error("签名文件打不开: 不是签名文件或口令不对")
+        val alias = signer.alias.trim().ifBlank { key_store.aliases().asSequence().firstOrNull() }
+            ?: error("签名文件里没有密钥")
+        val key_password = signer.key_password.ifBlank { signer.store_password }.toCharArray()
+        val private_key = runCatching { key_store.getKey(alias, key_password) }.getOrNull() as? PrivateKey
+            ?: error("签名文件里的别名「$alias」取不出私钥: 别名不对或密钥口令不对")
+        val certificates = key_store.getCertificateChain(alias)?.map { certificate ->
+            certificate as? X509Certificate ?: CertificateFactory.getInstance("X.509")
+                .generateCertificate(certificate.encoded.inputStream()) as X509Certificate
+        }?.takeIf { it.isNotEmpty() }
+            ?: error("签名文件里的别名「$alias」没有证书")
+        return ApkSigner.SignerConfig.Builder("CERT", private_key, certificates).build()
+    }
+
+    internal fun load_key_store(file: File, password: CharArray): KeyStore? {
+        if (!file.isFile) return null
+        for (type in listOf("PKCS12", "JKS", "BKS")) {
+            val store = runCatching {
+                KeyStore.getInstance(type).apply { file.inputStream().use { load(it, password) } }
+            }.getOrNull() ?: continue
+            return store
+        }
+        return null
     }
 
     private fun load_private_key(assets_dir: File): PrivateKey {

@@ -140,6 +140,18 @@ app.Dialog("标题", "内容", "取消", "确定")
 app.OnDialog(func(button string) { /* Dialog 按钮回调 */ })
 ```
 
+## 运行时权限
+
+相机、定位、录音等危险权限要先在「项目配置 → 权限」里勾选（没勾的不写进安装包，申请无效），再在 Go 侧检查、申请：
+
+```go
+ok, _ := app.HasPermission("android.permission.CAMERA")   // 已授权返回 true
+_ = app.RequestPermission("android.permission.CAMERA")    // 弹系统授权框；已授权时直接回调 true
+app.OnPermissionResult(func(name string, granted bool) {  // name 是权限全名
+    if granted && name == "android.permission.CAMERA" { /* 开始用相机 */ }
+})
+```
+
 ## 多页面
 
 - 项目根的 layout.xml 是首页；在项目根再建 `page2.xml`、`settings.xml` 等同级 xml 文件即为新页面

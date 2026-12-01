@@ -200,7 +200,9 @@ internal class app_ui_commands(private val services: PluginContext) {
                     icon_file = File(project.root, settings.icon_path).takeIf { it.isFile },
                     image_dir = File(project.root, "images"),
                     float_dir = File(project.root, "floats"),
-                    audio_dir = File(project.root, "audio")
+                    audio_dir = File(project.root, "audio"),
+                    signer = pack_signer_of(args.params),
+                    permissions = manifest_permissions_of(services.workspace.config(project))
                 )
             }
             packed.fold(
@@ -224,8 +226,9 @@ internal class app_ui_commands(private val services: PluginContext) {
                     }
                 },
                 onFailure = { e ->
-                    services.output.channel("pack").error("打包失败: ${e.message}")
-                    services.ui.toast("打包失败")
+                    val reason = e.message.orEmpty()
+                    services.output.channel("pack").error("打包失败: $reason")
+                    services.ui.toast(if (reason.startsWith("签名")) "打包失败: $reason" else "打包失败")
                 }
             )
         } finally {

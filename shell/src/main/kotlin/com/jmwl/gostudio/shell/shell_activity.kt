@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -93,6 +94,8 @@ class shell_activity : AppCompatActivity() {
     private lateinit var floating_windows: floating_window_manager
     /** 底部弹窗 / 自定义布局居中弹窗；同一时刻各只保留一个。 */
     private lateinit var overlays: runtime_overlay_manager
+    private var permission_launcher: androidx.activity.result.ActivityResultLauncher<String>? = null
+    private var pending_permission_request: String? = null
     /** 系统文件选择器（pick_file）；必须在 onCreate 注册，不能运行时注册。 */
     private lateinit var file_picker: ActivityResultLauncher<String>
     /** Android 8/9 存相册缺写权限时挂起待授权的保存路径，授权回调后补存。 */
@@ -110,6 +113,11 @@ class shell_activity : AppCompatActivity() {
             val picked = uri?.let { runCatching { copy_picked_file(it) }.getOrNull() }
             if (uri != null && picked == null) append_log("警告: 所选文件拷贝失败")
             bridge?.send_event("", "file_picked", text = picked ?: "")
+        }
+        permission_launcher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val name = pending_permission_request ?: return@registerForActivityResult
+            pending_permission_request = null
+            bridge?.send_event("", "permission_result", text = name, checked = granted)
         }
 
         // 1. 复制 assets 到私有目录（每次启动都覆盖：覆盖安装后 filesDir
@@ -201,6 +209,23 @@ class shell_activity : AppCompatActivity() {
     override fun onStop() {
         bridge?.send_lifecycle("stop")
         super.onStop()
+    }
+
+    private fun permission_granted(name: String): Boolean =
+        ContextCompat.checkSelfPermission(this, name) == PackageManager.PERMISSION_GRANTED
+
+    private fun request_runtime_permission(name: String) {
+        if (permission_granted(name)) {
+            bridge?.send_event("", "permission_result", text = name, checked = true)
+            return
+        }
+        val launcher = permission_launcher
+        if (launcher == null || pending_permission_request != null) {
+            bridge?.send_event("", "permission_result", text = name, checked = false)
+            return
+        }
+        pending_permission_request = name
+        launcher.launch(name)
     }
 
     override fun onDestroy() {
@@ -1004,6 +1029,11 @@ class shell_activity : AppCompatActivity() {
                 ""
             }
             "float_can" -> if (floating_windows.can_show()) "true" else "false"
+            "permission_check" -> if (permission_granted(msg.optString("text"))) "true" else "false"
+            "permission_request" -> {
+                request_runtime_permission(msg.optString("text"))
+                ""
+            }
             "show_page" -> {
                 val page_error = push_page(msg.optString("text"))
                 if (page_error != null) {

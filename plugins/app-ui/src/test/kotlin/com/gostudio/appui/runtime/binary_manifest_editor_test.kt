@@ -2,10 +2,9 @@ package com.gostudio.appui.runtime
 
 import com.android.apksig.apk.ApkUtils
 import com.google.common.truth.Truth.assertThat
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.zip.ZipFile
 
 class binary_manifest_editor_test {
@@ -16,9 +15,6 @@ class binary_manifest_editor_test {
             return zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes()
         }
     }
-
-    private fun little_endian(bytes: ByteArray) =
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
     @Test
     fun `rewritten manifest stays parseable by apksig`() {
@@ -133,50 +129,97 @@ class binary_manifest_editor_test {
         assertThat(offset).isEqualTo(patched.size)
     }
 
-    private fun pool_strings(manifest: ByteArray): List<String> {
-        val buffer = little_endian(manifest)
-        buffer.position(8)
-        assertThat(buffer.short.toInt() and 0xFFFF).isEqualTo(0x0001)
-        buffer.short
-        buffer.int
-        val string_count = buffer.int
-        buffer.int
-        val flags = buffer.int
-        val strings_start = buffer.int
-        buffer.int
-        val is_utf8 = (flags and (1 shl 8)) != 0
-        val offsets = IntArray(string_count) { buffer.int }
+    @Test
+    fun `template declares the built-in permissions`() {
+        assertThat(managed_permissions(template_manifest())).containsExactly(
+            "android.permission.INTERNET" to null, "android.permission.ACCESS_NETWORK_STATE" to null,
+            "android.permission.SYSTEM_ALERT_WINDOW" to null, "android.permission.VIBRATE" to null,
+            "android.permission.WRITE_EXTERNAL_STORAGE" to 28
+        ).inOrder()
+        assertThat(permission_entries(template_manifest()).map { it.first }).contains(
+            "com.jmwl.gostudio.shell.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        )
+    }
 
-        val strings = mutableListOf<String>()
-        for (offset in offsets) {
-            val pos = 8 + strings_start + offset
-            var p = pos
-            val text: String = if (is_utf8) {
-                val u16len = read_len8(manifest, p).also { p += it.second }.first
-                val u8len = read_len8(manifest, p).also { p += it.second }.first
-                String(manifest, p, u8len, Charsets.UTF_8)
-            } else {
-                val len = read_len16(manifest, p).also { p += it.second }.first
-                String(manifest, p, len * 2, Charsets.UTF_16LE)
-            }
-            strings.add(text)
+    @Test
+    fun `set_permissions replaces the whole permission list in the given order`() {
+        val manifest = binary_manifest_editor.replace_strings(
+            template_manifest(),
+            replacements = mapOf("com.jmwl.gostudio.shell" to "com.example.packed"),
+            prefix_replacements = mapOf("com.jmwl.gostudio.shell" to "com.example.packed"),
+            protected_strings = setOf("com.jmwl.gostudio.shell.shell_activity")
+        )
+        val rewritten = binary_manifest_editor.set_permissions(
+            manifest,
+            listOf(
+                binary_manifest_editor.manifest_permission("android.permission.CAMERA"),
+                binary_manifest_editor.manifest_permission("android.permission.INTERNET"),
+                binary_manifest_editor.manifest_permission(
+                    "android.permission.WRITE_EXTERNAL_STORAGE", max_sdk = 28
+                ),
+                binary_manifest_editor.manifest_permission("android.permission.POST_NOTIFICATIONS")
+            )
+        )
+
+        assertThat(managed_permissions(rewritten)).containsExactly(
+            "android.permission.CAMERA" to null, "android.permission.INTERNET" to null,
+            "android.permission.WRITE_EXTERNAL_STORAGE" to 28, "android.permission.POST_NOTIFICATIONS" to null
+        ).inOrder()
+        assertThat(permission_entries(rewritten).map { it.first }).contains(
+            "com.example.packed.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        )
+        assertThat(ApkUtils.getPackageNameFromBinaryAndroidManifest(little_endian(rewritten)))
+            .isEqualTo("com.example.packed")
+        assertThat(ApkUtils.getVersionCodeFromBinaryAndroidManifest(little_endian(rewritten))).isGreaterThan(0)
+
+        assertThat(chunks_are_consistent(rewritten)).isTrue()
+        val again = binary_manifest_editor.set_permissions(
+            rewritten,
+            listOf(binary_manifest_editor.manifest_permission("android.permission.READ_EXTERNAL_STORAGE", max_sdk = 32))
+        )
+        assertThat(managed_permissions(again)).containsExactly("android.permission.READ_EXTERNAL_STORAGE" to 32)
+        assertThat(permission_entries(again).map { it.first }).contains(
+            "com.example.packed.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        )
+        assertThat(chunks_are_consistent(again)).isTrue()
+    }
+
+    @Test
+    fun `set_permissions with an empty list removes every permission and keeps the manifest readable`() {
+        val rewritten = binary_manifest_editor.set_permissions(template_manifest(), emptyList())
+
+        assertThat(managed_permissions(rewritten)).isEmpty()
+        assertThat(pool_strings(rewritten)).contains("com.jmwl.gostudio.shell.shell_activity")
+        assertThat(chunks_are_consistent(rewritten)).isTrue()
+        assertThat(
+            ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(little_endian(rewritten))
+        ).isGreaterThan(0)
+    }
+
+    @Test
+    fun `set_permissions rejects names that are not permission names`() {
+        assertThrows(IllegalStateException::class.java) {
+            binary_manifest_editor.set_permissions(
+                template_manifest(),
+                listOf(binary_manifest_editor.manifest_permission("android.permission.CAMERA\""))
+            )
         }
-        return strings
     }
 
-    private fun read_len8(data: ByteArray, pos: Int): Pair<Int, Int> {
-        val first = data[pos].toInt() and 0xFF
-        return if (first and 0x80 != 0) {
-            ((first and 0x7F) shl 8) or (data[pos + 1].toInt() and 0xFF) to 2
-        } else first to 1
-    }
-
-    private fun read_len16(data: ByteArray, pos: Int): Pair<Int, Int> {
-        val first = (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8)
-        return if (first and 0x8000 != 0) {
-            ((first and 0x7FFF) shl 16) or (
-                (data[pos + 2].toInt() and 0xFF) or ((data[pos + 3].toInt() and 0xFF) shl 8)
-                ) to 4
-        } else first to 2
+    private fun chunks_are_consistent(manifest: ByteArray): Boolean {
+        val buffer = little_endian(manifest)
+        if (buffer.short.toInt() != 0x0003) return false
+        buffer.short
+        if (buffer.int != manifest.size) return false
+        var offset = 8
+        while (offset < manifest.size) {
+            buffer.position(offset)
+            buffer.short
+            buffer.short
+            val size = buffer.int
+            if (size < 8) return false
+            offset += size
+        }
+        return offset == manifest.size
     }
 }

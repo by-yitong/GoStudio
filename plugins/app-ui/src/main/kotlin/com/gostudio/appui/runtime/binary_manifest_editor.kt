@@ -9,8 +9,32 @@ object binary_manifest_editor {
     private const val CHUNK_HEADER_SIZE = 8
     private const val RES_STRING_POOL_TYPE = 0x0001
     private const val RES_XML_START_ELEMENT_TYPE = 0x0102
+    private const val RES_XML_END_ELEMENT_TYPE = 0x0103
+    private const val TYPE_INT_DEC = 0x10
+    private const val MANAGED_PERMISSION_PREFIX = "android.permission."
     private const val UTF8_FLAG = 1 shl 8
     private const val SORTED_FLAG = 1 shl 1
+
+    data class manifest_permission(val name: String, val max_sdk: Int? = null)
+
+    private class string_pool(
+        val strings: MutableList<String>,
+        val encoded: MutableList<ByteArray>,
+        val style_count: Int,
+        val flags: Int,
+        val styles: ByteArray,
+        val has_styles: Boolean
+    ) {
+        val is_utf8: Boolean get() = (flags and UTF8_FLAG) != 0
+
+        fun index_of(text: String): Int {
+            val existing = strings.indexOf(text)
+            if (existing >= 0) return existing
+            strings += text
+            encoded += encode_string(text, is_utf8)
+            return encoded.lastIndex
+        }
+    }
 
     fun replace_strings(
         manifest_bytes: ByteArray,
@@ -19,10 +43,108 @@ object binary_manifest_editor {
         protected_strings: Set<String> = emptySet()
     ): ByteArray {
         if (replacements.isEmpty() && prefix_replacements.isEmpty()) return manifest_bytes
+        val (pool, rest_start) = read_pool(manifest_bytes)
+
+        var changed = false
+        for (i in pool.strings.indices) {
+            val exact = replacements[pool.strings[i]]
+            val next = exact ?: prefix_swap(pool.strings[i], prefix_replacements, protected_strings)
+            if (next != null && next != pool.strings[i]) {
+                pool.encoded[i] = encode_string(next, pool.is_utf8)
+                pool.strings[i] = next
+                changed = true
+            }
+        }
+        if (!changed) return manifest_bytes
+        return assemble(manifest_bytes, pool, manifest_bytes.copyOfRange(rest_start, manifest_bytes.size))
+    }
+
+    fun set_permissions(
+        manifest_bytes: ByteArray,
+        permissions: List<manifest_permission>
+    ): ByteArray {
+        permissions.forEach { check(permission_name.matches(it.name)) { "权限名不合法: ${it.name}" } }
+        val (pool, rest_start) = read_pool(manifest_bytes)
+
+        val kept = mutableListOf<IntRange>()
+        var simple_template: ByteArray? = null
+        var capped_template: ByteArray? = null
+        var insert_at = rest_start
+        var pos = rest_start
+        while (pos + CHUNK_HEADER_SIZE <= manifest_bytes.size) {
+            val type = read_u16(manifest_bytes, pos)
+            val header_size = read_u16(manifest_bytes, pos + 2)
+            val size = read_u32(manifest_bytes, pos + 4)
+            check(size >= CHUNK_HEADER_SIZE && pos + size <= manifest_bytes.size) { "AXML chunk 越界: $pos" }
+            val name = if (type == RES_XML_START_ELEMENT_TYPE) {
+                pool.strings.getOrNull(read_u32(manifest_bytes, pos + header_size + 4))
+            } else null
+            if (name == "manifest" && insert_at == rest_start) insert_at = pos + size
+            if (name == "uses-permission" && is_managed_permission(manifest_bytes, pos, header_size, pool)) {
+                val end = pos + size
+                check(read_u16(manifest_bytes, end) == RES_XML_END_ELEMENT_TYPE) { "uses-permission 后面不是结束标签" }
+                val pair_end = end + read_u32(manifest_bytes, end + 4)
+                val pair = manifest_bytes.copyOfRange(pos, pair_end)
+                val attribute_count = read_u16(manifest_bytes, pos + header_size + 12)
+                if (attribute_count <= 1) simple_template = pair else capped_template = pair
+                insert_at = pair_end
+                pos = pair_end
+                continue
+            }
+            kept += pos until (pos + size)
+            pos += size
+        }
+
+        val added = ByteArrayOutputStream()
+        permissions.distinct().forEach { permission ->
+            val index = pool.index_of(permission.name)
+            val template = (if (permission.max_sdk == null) simple_template else capped_template)
+                ?: error("清单里没有可复用的 uses-permission 标签")
+            val pair = template.copyOf()
+            val ext = read_u16(pair, 2)
+            val first = ext + read_u16(pair, ext + 8)
+            val attribute_size = read_u16(pair, ext + 10)
+            write_u32(pair, first + 8, index)
+            write_u32(pair, first + 16, index)
+            permission.max_sdk?.let { max_sdk ->
+                val second = first + attribute_size
+                check((pair[second + 15].toInt() and 0xFF) == TYPE_INT_DEC) { "uses-permission 的 maxSdkVersion 不是整数" }
+                write_u32(pair, second + 16, max_sdk)
+            }
+            added.write(pair)
+        }
+
+        val rest = ByteArrayOutputStream()
+        var inserted = false
+        for (range in kept) {
+            if (!inserted && range.first >= insert_at) {
+                added.writeTo(rest)
+                inserted = true
+            }
+            rest.write(manifest_bytes, range.first, range.last + 1 - range.first)
+        }
+        if (!inserted) added.writeTo(rest)
+        return assemble(manifest_bytes, pool, rest.toByteArray())
+    }
+
+    private val permission_name = Regex("^[A-Za-z0-9_.]+\$")
+
+    private fun is_managed_permission(
+        manifest_bytes: ByteArray,
+        pos: Int,
+        header_size: Int,
+        pool: string_pool
+    ): Boolean {
+        val first = pos + header_size + read_u16(manifest_bytes, pos + header_size + 8)
+        val declared = pool.strings.getOrNull(read_u32(manifest_bytes, first + 16))
+        return declared != null && declared.startsWith(MANAGED_PERMISSION_PREFIX)
+    }
+
+    private fun read_pool(manifest_bytes: ByteArray): Pair<string_pool, Int> {
         val buffer = ByteBuffer.wrap(manifest_bytes).order(ByteOrder.LITTLE_ENDIAN)
 
         val file_type = buffer.short.toInt() and 0xFFFF
-        val file_header_size = buffer.short.toInt() and 0xFFFF
+        buffer.short
         val file_size = buffer.int
         check(file_type == 0x0003) { "不是二进制 AndroidManifest.xml" }
         check(file_size == manifest_bytes.size) { "AndroidManifest.xml 文件长度字段与实际不符" }
@@ -38,7 +160,6 @@ object binary_manifest_editor {
         val flags = buffer.int
         val strings_start = buffer.int
         val styles_start = buffer.int
-
         val is_utf8 = (flags and UTF8_FLAG) != 0
 
         val offsets = IntArray(string_count)
@@ -59,39 +180,32 @@ object binary_manifest_editor {
             encoded.add(data.copyOfRange(start, start + len))
         }
 
-        var changed = false
-        for (i in strings.indices) {
-            val exact = replacements[strings[i]]
-            val next = exact ?: prefix_swap(strings[i], prefix_replacements, protected_strings)
-            if (next != null && next != strings[i]) {
-                encoded[i] = encode_string(next, is_utf8)
-                strings[i] = next
-                changed = true
-            }
-        }
-        if (!changed) return manifest_bytes
-
-        val new_data = ByteArrayOutputStream()
-        val new_offsets = IntArray(encoded.size)
-        for (i in encoded.indices) {
-            new_offsets[i] = new_data.size()
-            new_data.write(encoded[i])
-        }
-        while (new_data.size() % 4 != 0) new_data.write(0)
-
-        val styles_copy = if (styles_start != 0) {
+        val styles = if (styles_start != 0) {
             val padded = ByteArrayOutputStream()
             padded.write(manifest_bytes.copyOfRange(styles_abs, CHUNK_HEADER_SIZE + pool_size))
             while (padded.size() % 4 != 0) padded.write(0)
             padded.toByteArray()
         } else ByteArray(0)
+        val pool = string_pool(strings, encoded, style_count, flags, styles, styles_start != 0)
+        return pool to (CHUNK_HEADER_SIZE + pool_size)
+    }
 
-        val new_strings_start = 28 + string_count * 4
+    private fun assemble(manifest_bytes: ByteArray, pool: string_pool, rest: ByteArray): ByteArray {
+        val buffer = ByteBuffer.wrap(manifest_bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val file_type = buffer.short.toInt() and 0xFFFF
+        val file_header_size = buffer.short.toInt() and 0xFFFF
+
+        val new_data = ByteArrayOutputStream()
+        val new_offsets = IntArray(pool.encoded.size)
+        for (i in pool.encoded.indices) {
+            new_offsets[i] = new_data.size()
+            new_data.write(pool.encoded[i])
+        }
+        while (new_data.size() % 4 != 0) new_data.write(0)
+
+        val new_strings_start = 28 + pool.encoded.size * 4
         val new_styles_start = new_strings_start + new_data.size()
-        val new_pool_size = new_styles_start + styles_copy.size
-        val new_flags = (flags and SORTED_FLAG.inv())
-
-        val rest = manifest_bytes.copyOfRange(CHUNK_HEADER_SIZE + pool_size, manifest_bytes.size)
+        val new_pool_size = new_styles_start + pool.styles.size
         val new_file_size = CHUNK_HEADER_SIZE + new_pool_size + rest.size
 
         val out = ByteArrayOutputStream()
@@ -104,14 +218,14 @@ object binary_manifest_editor {
         write_int(new_file_size)
         write_short(RES_STRING_POOL_TYPE); write_short(28)
         write_int(new_pool_size)
-        write_int(string_count)
-        write_int(style_count)
-        write_int(new_flags)
+        write_int(pool.encoded.size)
+        write_int(pool.style_count)
+        write_int(pool.flags and SORTED_FLAG.inv())
         write_int(new_strings_start)
-        write_int(if (styles_start != 0) new_styles_start else 0)
+        write_int(if (pool.has_styles) new_styles_start else 0)
         for (offset in new_offsets) write_int(offset)
         new_data.writeTo(out)
-        out.write(styles_copy)
+        out.write(pool.styles)
         out.write(rest)
         return out.toByteArray()
     }

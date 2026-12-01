@@ -21,7 +21,8 @@ internal object sdk_upgrade {
             File(sdk_dir, "image.go").isFile &&
             File(sdk_dir, "collection.go").isFile &&
             File(sdk_dir, "float.go").isFile &&
-            File(sdk_dir, "netdns.go").isFile
+            File(sdk_dir, "netdns.go").isFile &&
+            File(sdk_dir, "permission.go").isFile
         val mod_is_current = root_mod.isFile && root_mod.readText().contains(
             "replace gostudio/appsdk => ./gostudio"
         )

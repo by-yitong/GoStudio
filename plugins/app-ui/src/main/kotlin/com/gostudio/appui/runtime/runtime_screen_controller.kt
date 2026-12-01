@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -117,6 +118,8 @@ internal class runtime_screen_controller(
     private var file_picker: androidx.activity.result.ActivityResultLauncher<String>? = null
     private var gallery_permission_launcher: androidx.activity.result.ActivityResultLauncher<String>? = null
     private var pending_gallery_save: String? = null
+    private var permission_launcher: androidx.activity.result.ActivityResultLauncher<String>? = null
+    private var pending_permission_request: String? = null
     private var audio_player: MediaPlayer? = null
     private val main_handler = Handler(Looper.getMainLooper())
     private val lifecycle_gate = runtime_lifecycle_gate()
@@ -196,6 +199,8 @@ internal class runtime_screen_controller(
         file_picker = null
         gallery_permission_launcher?.unregister()
         gallery_permission_launcher = null
+        permission_launcher?.unregister()
+        permission_launcher = null
         val b = bridge
         view_scope.launch {
             delay(150)
@@ -247,6 +252,23 @@ internal class runtime_screen_controller(
         append_log("已启动 ${project_dir.name}")
     }
 
+    private fun permission_granted(name: String): Boolean =
+        ContextCompat.checkSelfPermission(activity, name) == PackageManager.PERMISSION_GRANTED
+
+    private fun request_runtime_permission(name: String) {
+        if (permission_granted(name)) {
+            bridge?.send_event("", "permission_result", text = name, checked = true)
+            return
+        }
+        val launcher = permission_launcher
+        if (launcher == null || pending_permission_request != null) {
+            bridge?.send_event("", "permission_result", text = name, checked = false)
+            return
+        }
+        pending_permission_request = name
+        launcher.launch(name)
+    }
+
     private fun register_pickers() {
         val component = activity as? androidx.activity.ComponentActivity ?: return
         file_picker = component.activityResultRegistry.register(
@@ -278,6 +300,14 @@ internal class runtime_screen_controller(
                     legacy_copy_image_to_gallery(image.file, image.mime)
                 }.onFailure { main_handler.post { append_log("保存相册失败: ${it.message}") } }
             }
+        }
+        permission_launcher = component.activityResultRegistry.register(
+            "appui_permission_${System.identityHashCode(this)}",
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            val name = pending_permission_request ?: return@register
+            pending_permission_request = null
+            bridge?.send_event("", "permission_result", text = name, checked = granted)
         }
     }
 
@@ -867,6 +897,11 @@ internal class runtime_screen_controller(
                 ""
             }
             "float_can" -> if (floating_windows.can_show()) "true" else "false"
+            "permission_check" -> if (permission_granted(msg.optString("text"))) "true" else "false"
+            "permission_request" -> {
+                request_runtime_permission(msg.optString("text"))
+                ""
+            }
             "show_page" -> {
                 val page_error = push_page(msg.optString("text"))
                 if (page_error != null) {
