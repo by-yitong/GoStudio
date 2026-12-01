@@ -148,7 +148,7 @@ internal fun editor_project_config_panel(
             .statusBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            config_top_bar(title = "项目配置", on_back = null, on_close = on_close)
+            config_top_bar(title = "项目配置", on_back = on_close, on_close = null)
             if (loaded != null) {
                 config_list(
                     project_root_path = project_root_path,

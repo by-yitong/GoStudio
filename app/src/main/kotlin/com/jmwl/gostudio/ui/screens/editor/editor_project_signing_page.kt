@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.project.project_signing
 import com.jmwl.gostudio.project.project_signing_store
+import com.jmwl.gostudio.runtime.build_exporter
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import com.jmwl.gostudio.ui.toast.app_toast
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,6 +58,8 @@ internal fun config_signing_page(
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirm_clear by remember { mutableStateOf(false) }
+    var choosing_source by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<config_edit?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -80,22 +84,56 @@ internal fun config_signing_page(
     }
     val current = project_signing(file_name, alias, store_password, key_password)
     val dirty = picked != null || current != saved
-    fun save() {
+
+    fun persist(signing: project_signing, file: File?) {
         busy = true
         problem = null
         scope.launch {
             val failure = withContext(Dispatchers.IO) {
-                project_signing_store(context).save(project_root, current, picked)
+                project_signing_store(context).save(project_root, signing, file)
             }
             busy = false
             if (failure == null) {
-                withContext(Dispatchers.IO) { picked?.delete() }
+                withContext(Dispatchers.IO) { file?.delete() }
                 picked = null
-                on_saved(current)
+                on_saved(signing)
                 on_back()
             } else {
                 problem = failure
             }
+        }
+    }
+    fun use_created(file: File, signing: project_signing) {
+        creating = false
+        file_name = signing.file_name
+        alias = signing.alias
+        store_password = signing.store_password
+        key_password = signing.key_password
+        scope.launch {
+            val previous = picked
+            picked = file
+            withContext(Dispatchers.IO) { previous?.delete() }
+            persist(signing, file)
+        }
+    }
+    fun export() {
+        val name = saved?.file_name.orEmpty().ifBlank { "signing.p12" }
+        busy = true
+        scope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                build_exporter.export_to_downloads(
+                    context = context,
+                    source = project_signing_store(context).keystore_file(project_root),
+                    display_name = name,
+                    subdir = "signing"
+                )
+            }
+            busy = false
+            app_toast.show(
+                context,
+                exported.fold({ "签名文件已导出到 $it" }, { "导出失败: ${it.message}" }),
+                app_toast.LENGTH_LONG
+            )
         }
     }
     fun clear() {
@@ -128,7 +166,7 @@ internal fun config_signing_page(
         ) {
             config_section("签名文件") {
                 config_value_row(title = "文件", value = file_name, blank_text = "未选择") {
-                    if (!busy) picker.launch(arrayOf("*/*"))
+                    if (!busy) choosing_source = true
                 }
                 config_value_row(title = "别名", value = alias, blank_text = "文件里的第一个条目") {
                     editing = config_edit.text(
@@ -187,9 +225,10 @@ internal fun config_signing_page(
                 text = "保存",
                 enabled = !busy && dirty && store_password.isNotEmpty() && file_name.isNotBlank(),
                 fill = true,
-                on_click = { save() }
+                on_click = { persist(current, picked) }
             )
             if (saved != null) {
+                config_card_button(text = "导出签名文件", enabled = !busy, on_click = { export() })
                 TextButton(
                     onClick = { confirm_clear = true },
                     enabled = !busy,
@@ -199,7 +238,8 @@ internal fun config_signing_page(
                 }
             }
             Text(
-                text = "签名文件支持 JKS、PKCS12 和 BKS,它和口令一起存在 App 私有目录,不会放进项目文件夹。" +
+                text = "可以用现成的 JKS / PKCS12 / BKS 文件,也可以在这里新建一个。它和口令一起存在 App 私有目录," +
+                    "不会放进项目文件夹;卸载 App 或清除数据会删掉,新建的记得导出一份备份。" +
                     "换过签名的安装包不能覆盖安装,要先卸载旧版。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
@@ -212,6 +252,27 @@ internal fun config_signing_page(
     when (val request = editing) {
         is config_edit.text -> config_text_sheet(request.spec) { editing = null }
         else -> Unit
+    }
+    if (choosing_source) {
+        config_choice_sheet(
+            config_choice_spec(
+                title = "签名文件",
+                options = listOf("pick" to "从文件选择", "create" to "新建签名文件"),
+                selected = "",
+                on_select = { value ->
+                    if (value == "create") creating = true else picker.launch(arrayOf("*/*"))
+                }
+            )
+        ) {
+            choosing_source = false
+        }
+    }
+    if (creating) {
+        config_create_keystore_sheet(
+            project_name = File(project_root).name,
+            on_created = { file, signing -> use_created(file, signing) },
+            on_dismiss = { creating = false }
+        )
     }
     if (confirm_clear) {
         AlertDialog(

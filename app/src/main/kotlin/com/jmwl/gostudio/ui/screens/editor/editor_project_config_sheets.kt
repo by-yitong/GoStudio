@@ -108,7 +108,8 @@ internal fun config_sheet_title(text: String) {
 internal fun config_sheet_actions(
     on_cancel: () -> Unit,
     confirm_enabled: Boolean,
-    on_confirm: () -> Unit
+    on_confirm: () -> Unit,
+    confirm_text: String = "确定"
 ) {
     val colors = app_theme_provider.colors
     Row(
@@ -122,7 +123,7 @@ internal fun config_sheet_actions(
             Text(text = "取消", fontSize = 14.sp, color = colors.dialog_hint)
         }
         Spacer(modifier = Modifier.width(8.dp))
-        config_accent_button(text = "确定", enabled = confirm_enabled, fill = false, on_click = on_confirm)
+        config_accent_button(text = confirm_text, enabled = confirm_enabled, fill = false, on_click = on_confirm)
     }
 }
 
