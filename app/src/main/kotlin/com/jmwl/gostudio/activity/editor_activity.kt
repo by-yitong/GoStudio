@@ -422,7 +422,7 @@ class editor_activity : ComponentActivity() {
                 emptyMap()
             },
             on_toggle_toolbar = { state.toolbar_visible = !state.toolbar_visible },
-            on_project_config_apply = { config, on_saved -> apply_project_config(config, on_saved) },
+            on_project_config_apply = { config, on_result -> apply_project_config(config, on_result) },
             on_project_config_compile = { config -> compile_project_from_config(config) },
             on_compile_cancel = { cross_compile_job?.cancel() },
             compile_dialog_state = compile_dialog_state,
@@ -750,17 +750,22 @@ class editor_activity : ComponentActivity() {
         import_editor_font_launcher.launch("font/*")
     }
 
-    private fun apply_project_config(config: project_ide_config, on_saved: () -> Unit) {
+    private fun apply_project_config(config: project_ide_config, on_result: (String?) -> Unit) {
         lifecycleScope.launch {
+            val previous = withContext(Dispatchers.IO) {
+                project_manager.read_project_ide_config(project_dir.absolutePath)
+            }
             val result = withContext(Dispatchers.IO) {
                 project_manager.save_project_ide_config(project_dir.absolutePath, config)
             }
             result.onSuccess {
-                on_saved()
-                app_toast.show(this@editor_activity, "项目配置已应用", app_toast.LENGTH_SHORT)
-                reset_language_service()
+                on_result(null)
+                if (previous.build != config.build || previous.go_version != config.go_version) {
+                    reset_language_service()
+                }
             }
             result.onFailure { error ->
+                on_result(error.message ?: "项目配置保存失败")
                 app_toast.show(this@editor_activity, "项目配置保存失败: ${error.message}", app_toast.LENGTH_LONG)
             }
         }

@@ -793,9 +793,7 @@ func main() {
                 go_version = config?.go_version.orEmpty(),
                 build = normalize_project_build_config(config?.build ?: project_build_config()),
                 // 旧配置文件没有 version_code，Gson 反序列化会得到 0，这里归一到合法值
-                app = (config?.app ?: project_app_config()).let { app ->
-                    app.copy(version_code = app.version_code.coerceIn(1, 2_000_000_000))
-                }
+                app = normalize_app_config(config?.app ?: project_app_config())
             )
         } catch (_: Exception) {
             project_ide_config()
@@ -832,8 +830,12 @@ func main() {
         }
     }
 
-    private fun normalize_app_config(app: project_app_config): project_app_config =
-        app.copy(version_code = app.version_code.coerceIn(1, 2_000_000_000))
+    private fun normalize_app_config(app: project_app_config): project_app_config = app.copy(
+        version_code = app.version_code.coerceIn(1, 2_000_000_000),
+        permissions = (app.permissions ?: app_permissions.default_permissions)
+            .filter(app_permissions::is_valid_name)
+            .distinct()
+    )
 
     private fun normalize_project_build_config(build: project_build_config): project_build_config {
         val goos = build.goos.takeIf { it in supported_goos } ?: "linux"
@@ -1128,7 +1130,8 @@ data class project_app_config(
     val package_name: String = "",
     val version_name: String = "1.0",
     val version_code: Int = 1,
-    val icon_path: String = "icon.png"
+    val icon_path: String = "icon.png",
+    val permissions: List<String> = app_permissions.default_permissions
 )
 
 data class project_ide_config(

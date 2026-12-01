@@ -1,5 +1,6 @@
 package com.jmwl.gostudio.plugins.host
 
+import com.google.common.truth.Truth.assertThat
 import com.jmwl.gostudio.pluginapi.CommandArgs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -53,6 +54,27 @@ class editor_action_dispatcher_test {
         } finally {
             editor_action_dispatcher.detach()
         }
+    }
+
+    @Test
+    fun `只有项目类型声明为打包动作的那个命令算打包命令`() {
+        val kind = com.jmwl.gostudio.pluginruntime.project_kind_def(
+            owner = "com.gostudio.appui",
+            id = "app-ui-project",
+            title = "App 界面",
+            template = null,
+            icon = null,
+            markers = emptyList(),
+            actions = mapOf("run" to "run", "pack" to "pack")
+        )
+        fun command(owner: String, id: String) =
+            com.jmwl.gostudio.pluginruntime.command_def(owner, id, id, "")
+
+        assertThat(is_project_pack_command(command("com.gostudio.appui", "pack"), listOf(kind))).isTrue()
+        assertThat(is_project_pack_command(command("com.gostudio.appui", "run"), listOf(kind))).isFalse()
+        assertThat(is_project_pack_command(command("com.gostudio.appui", "share"), listOf(kind))).isFalse()
+        assertThat(is_project_pack_command(command("com.example.other", "pack"), listOf(kind))).isFalse()
+        assertThat(is_project_pack_command(command("com.gostudio.appui", "pack"), emptyList())).isFalse()
     }
 
     @Test

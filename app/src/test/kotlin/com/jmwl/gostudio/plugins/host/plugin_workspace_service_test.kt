@@ -86,8 +86,33 @@ class plugin_workspace_service_test {
         val project = project()
         val config = workspace.config(project)
         assertThat(config.get("app.app_name")).isEqualTo("GoApp")
-        assertThat(config.get("app")).isInstanceOf(com.google.gson.JsonObject::class.java)
+        assertThat(config.get("app")).isEqualTo(mapOf("app_name" to "GoApp", "package" to "com.demo"))
         assertThat(config.get("missing.key")).isNull()
+    }
+
+    @Test
+    fun `config 里的数组和对象读成普通 List 和 Map 设值时也照原样写回`() {
+        val workspace = service()
+        val project = project()
+        val config = workspace.config(project)
+
+        config.set("app.permissions", listOf("android.permission.CAMERA", "android.permission.INTERNET"))
+        config.set("app.owner", mapOf("name" to "小明", "flags" to listOf(1L, 2L)))
+        config.set("keep.note", null)
+
+        assertThat(config.get("app.permissions"))
+            .isEqualTo(listOf("android.permission.CAMERA", "android.permission.INTERNET"))
+        assertThat(config.get("app.owner")).isEqualTo(mapOf("name" to "小明", "flags" to listOf(1L, 2L)))
+        assertThat(config.get("keep.note")).isNull()
+        val raw = com.google.gson.JsonParser.parseString(
+            File(File(project.root, ".gostudio"), ".gostudio-project.json").readText()
+        ).asJsonObject
+        val app = raw.getAsJsonObject("app")
+        assertThat(app.getAsJsonArray("permissions").map { it.asString })
+            .containsExactly("android.permission.CAMERA", "android.permission.INTERNET")
+        assertThat(app.getAsJsonObject("owner").get("name").asString).isEqualTo("小明")
+        assertThat(app.getAsJsonObject("owner").getAsJsonArray("flags").map { it.asInt }).containsExactly(1, 2)
+        assertThat(raw.getAsJsonObject("keep").has("note")).isFalse()
     }
 
     @Test

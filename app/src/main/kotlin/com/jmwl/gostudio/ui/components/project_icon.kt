@@ -25,9 +25,9 @@ import kotlinx.coroutines.withContext
  * 文件缺失或解码失败返回 null，由调用方回退到占位图标。
  */
 @Composable
-fun remember_project_icon_bitmap(path: String): ImageBitmap? {
-    var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(path) {
+fun remember_project_icon_bitmap(path: String, version: Any? = null): ImageBitmap? {
+    var bitmap by remember(path, version) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(path, version) {
         if (path.isBlank()) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
             runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()

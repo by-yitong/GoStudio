@@ -147,6 +147,37 @@ class project_config_merge_test {
     }
 
     @Test
+    fun `permissions round trip and configs without them get the shell defaults`() {
+        val project = tmp.newFolder("perms")
+        val config_file = File(File(project, ".gostudio"), ".gostudio-project.json")
+        config_file.parentFile?.mkdirs()
+        config_file.writeText(
+            """
+            {"name": "perms", "template": "app-ui", "go_version": "1.22", "created": 1, "app": {"app_name": "权限应用"}}
+            """.trimIndent()
+        )
+
+        val old = project_manager.read_project_ide_config(project.absolutePath)
+        assertThat(old.app.permissions).containsExactlyElementsIn(app_permissions.default_permissions)
+
+        val picked = old.copy(
+            app = old.app.copy(
+                permissions = listOf("android.permission.CAMERA", "带空格 的权限", "android.permission.CAMERA")
+            )
+        )
+        assertThat(project_manager.save_project_ide_config(project.absolutePath, picked).isSuccess).isTrue()
+        val saved = JsonParser.parseString(config_file.readText()).asJsonObject.get("app").asJsonObject
+        assertThat(saved.getAsJsonArray("permissions").map { it.asString })
+            .containsExactly("android.permission.CAMERA")
+        assertThat(project_manager.read_project_ide_config(project.absolutePath).app.permissions)
+            .containsExactly("android.permission.CAMERA")
+
+        val cleared = old.copy(app = old.app.copy(permissions = emptyList()))
+        assertThat(project_manager.save_project_ide_config(project.absolutePath, cleared).isSuccess).isTrue()
+        assertThat(project_manager.read_project_ide_config(project.absolutePath).app.permissions).isEmpty()
+    }
+
+    @Test
     fun `engine reports generation failure separately from after_create failure`() {        val project = tmp.newFolder("proj")
         val failed = runBlocking {
             project_template_engine.create(

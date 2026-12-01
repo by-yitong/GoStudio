@@ -90,7 +90,7 @@ internal fun editor_screen(
     terminal_cwd: String,
     terminal_extra_environment: Map<String, String>,
     on_toggle_toolbar: () -> Unit,
-    on_project_config_apply: (project_ide_config, () -> Unit) -> Unit,
+    on_project_config_apply: (project_ide_config, (String?) -> Unit) -> Unit,
     on_project_config_compile: (project_ide_config) -> Unit = {},
     on_compile_cancel: () -> Unit = {},
     compile_dialog_state: editor_compile_dialog_state? = null,
@@ -664,45 +664,16 @@ internal fun editor_screen(
             enter = page_motion.push_enter(),
             exit = page_motion.pop_exit()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.editor_bg)
-                    .statusBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "项目配置",
-                        color = colors.editor_text,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 18.dp)
-                    )
-                    IconButton(onClick = { show_project_config = false }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "关闭",
-                            tint = colors.editor_toolbar_icon
-                        )
-                    }
-                }
-                editor_project_config_panel(
-                    project_root_path = project_root_path,
-                    is_app_project = is_app_project,
-                    on_apply = on_project_config_apply,
-                    on_compile = on_project_config_compile,
-                    on_compile_cancel = on_compile_cancel,
-                    compile_state = compile_dialog_state,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            editor_project_config_panel(
+                project_root_path = project_root_path,
+                is_app_project = is_app_project,
+                on_close = { show_project_config = false },
+                on_apply = on_project_config_apply,
+                on_compile = on_project_config_compile,
+                on_compile_cancel = on_compile_cancel,
+                compile_state = compile_dialog_state,
+                modifier = Modifier.fillMaxSize()
+            )
         }
         AnimatedVisibility(
             visible = side_panel_request != null,

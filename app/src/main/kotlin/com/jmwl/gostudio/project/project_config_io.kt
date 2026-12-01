@@ -1,5 +1,6 @@
 package com.jmwl.gostudio.project
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
@@ -31,12 +32,16 @@ internal fun json_element_of(value: Any?): JsonElement = when (value) {
     is Number -> JsonPrimitive(value)
     is String -> JsonPrimitive(value)
     is JsonElement -> value
+    is List<*> -> JsonArray().apply { value.forEach { add(json_element_of(it)) } }
+    is Map<*, *> -> JsonObject().apply { value.forEach { (key, item) -> add(key.toString(), json_element_of(item)) } }
     else -> JsonPrimitive(value.toString())
 }
 
 internal fun json_value_of(element: JsonElement?): Any? = when {
     element == null || element.isJsonNull -> null
-    !element.isJsonPrimitive -> element
+    element.isJsonArray -> element.asJsonArray.map { json_value_of(it) }
+    element.isJsonObject -> element.asJsonObject.entrySet().associate { (key, value) -> key to json_value_of(value) }
+    !element.isJsonPrimitive -> null
     element.asJsonPrimitive.isBoolean -> element.asJsonPrimitive.asBoolean
     element.asJsonPrimitive.isNumber -> {
         val number = element.asJsonPrimitive.asDouble
