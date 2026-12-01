@@ -60,10 +60,12 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 
 private data class git_diff_target(val path: String, val cached: Boolean)
 
@@ -73,6 +75,7 @@ private sealed class git_confirmation {
     class discard(val entry: git_change_entry) : git_confirmation()
     class stop_tracking(val entry: git_change_entry) : git_confirmation()
     class drop_stash(val stash: git_stash_entry) : git_confirmation()
+    class remove_remote(val name: String, val url: String) : git_confirmation()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -246,6 +249,7 @@ internal fun git_panel_view(
             operation_busy = false
             if (!ok) operation_error = failure
             read_status()
+            read_stashes()
         }
     }
 
@@ -267,8 +271,10 @@ internal fun git_panel_view(
         run_file_action(
             action = {
                 val rule = gitignore_rule_for(entry.path)
-                val current = context.workspace.readFile(project, ".gitignore").orEmpty()
-                val written = context.workspace.writeFile(project, ".gitignore", merged_gitignore(current, rule))
+                val written = withContext(Dispatchers.IO) {
+                    val current = context.workspace.readFile(project, ".gitignore").orEmpty()
+                    context.workspace.writeFile(project, ".gitignore", merged_gitignore(current, rule))
+                }
                 if (!written) return@run_file_action false
                 if (entry.is_staged && !manager.unstage(project_root_path, listOf(entry.path))) return@run_file_action false
                 !stop_tracking || manager.stop_tracking(project_root_path, entry.path)
@@ -293,6 +299,13 @@ internal fun git_panel_view(
         }
     }
 
+    fun open_side_page(tab: git_page_tab) {
+        coroutine_scope.launch {
+            context.ui.openSide("history", input = tab)
+            refresh()
+        }
+    }
+
     fun push() {
         val remote = default_remote_name(remotes)
         if (remote.isEmpty()) {
@@ -300,7 +313,11 @@ internal fun git_panel_view(
             return
         }
         run_repo_action(
-            action = { manager.push_to(project_root_path, remote, branch, set_upstream = upstream.isBlank()) },
+            action = {
+                val status = manager.status(project_root_path)
+                status.branch.isNotBlank() &&
+                    manager.push_to(project_root_path, remote, status.branch, set_upstream = status.upstream.isBlank())
+            },
             failure = "推送失败，请查看日志"
         )
     }
@@ -315,10 +332,11 @@ internal fun git_panel_view(
         operation_busy = true
         operation_error = null
         coroutine_scope.launch {
+            val status = manager.status(project_root_path)
             val result = history.pull_merge(
                 project_root_path,
-                remote = if (upstream.isBlank()) remote else "",
-                branch = branch
+                remote = if (status.upstream.isBlank()) remote else "",
+                branch = status.branch
             )
             operation_busy = false
             if (result.ok) {
@@ -332,6 +350,10 @@ internal fun git_panel_view(
     }
 
     LaunchedEffect(project_root_path) { refresh(initial = true) }
+    LaunchedEffect(entries) {
+        val target = viewing_diff ?: return@LaunchedEffect
+        if (entries.none { it.path == target.path }) viewing_diff = null
+    }
 
     val staged_entries = entries.filter { staging.is_staged(it) }
     val unstaged_entries = entries.filter { !staging.is_staged(it) && it.is_modified && !it.is_untracked }
@@ -420,10 +442,7 @@ internal fun git_panel_view(
                         )
                     }
                 }
-                IconButton(
-                    onClick = { coroutine_scope.launch { context.ui.openSide("history", input = git_page_tab.BRANCHES) } },
-                    modifier = Modifier.size(30.dp)
-                ) {
+                IconButton(onClick = { open_side_page(git_page_tab.BRANCHES) }, modifier = Modifier.size(30.dp)) {
                     git_icon("CallSplit", colors.editor_hint, 18.dp, content_description = "分支")
                 }
                 IconButton(onClick = { remotes_open = true }, modifier = Modifier.size(30.dp)) {
@@ -434,10 +453,7 @@ internal fun git_panel_view(
                         content_description = "远程仓库"
                     )
                 }
-                IconButton(
-                    onClick = { coroutine_scope.launch { context.ui.openSide("history", input = git_page_tab.HISTORY) } },
-                    modifier = Modifier.size(30.dp)
-                ) {
+                IconButton(onClick = { open_side_page(git_page_tab.HISTORY) }, modifier = Modifier.size(30.dp)) {
                     git_icon("History", colors.editor_hint, 18.dp, content_description = "提交历史")
                 }
                 IconButton(
@@ -802,6 +818,17 @@ internal fun git_panel_view(
         }
     }
 
+    fun remove_remote(name: String) {
+        remotes_busy = true
+        remotes_error = null
+        coroutine_scope.launch {
+            val ok = manager.remove_remote(project_root_path, name)
+            remotes = manager.remotes(project_root_path)
+            remotes_busy = false
+            if (!ok) remotes_error = "删除失败,请查看日志"
+        }
+    }
+
     confirmation?.let { pending ->
         val (title, body, action) = when (pending) {
             is git_confirmation.discard -> Triple(
@@ -818,6 +845,11 @@ internal fun git_panel_view(
                 "丢弃贮藏",
                 "stash@{${pending.stash.index}} 将被永久删除。",
                 { run_file_action(action = { history.stash_drop(project_root_path, pending.stash.index) }) }
+            )
+            is git_confirmation.remove_remote -> Triple(
+                "删除远程仓库",
+                "「${pending.name}」的地址 ${pending.url} 会从仓库配置里移除,本地提交不受影响。",
+                { remove_remote(pending.name) }
             )
         }
         AlertDialog(
@@ -861,17 +893,39 @@ internal fun git_panel_view(
                 }
             },
             on_remove = { name ->
-                remotes_busy = true
-                remotes_error = null
-                coroutine_scope.launch {
-                    val ok = manager.remove_remote(project_root_path, name)
-                    remotes = manager.remotes(project_root_path)
-                    remotes_busy = false
-                    if (!ok) remotes_error = "删除失败,请查看日志"
-                }
+                val url = remotes.firstOrNull { it.name == name }?.push_url.orEmpty()
+                confirmation = git_confirmation.remove_remote(name, url)
             }
         )
     }
+}
+
+internal fun git_change_row_labels(path: String): Pair<String, String> {
+    val trimmed = path.removeSuffix("/")
+    val name = trimmed.substringAfterLast('/').ifBlank { trimmed }
+    return (if (path.endsWith("/")) "$name/" else name) to trimmed.substringBeforeLast('/', "")
+}
+
+internal const val git_untracked_preview_read_limit = 1 shl 20
+private const val git_untracked_preview_text_limit = 200_000
+
+internal fun git_untracked_preview(input: InputStream, file_size: Long): String {
+    val buffer = ByteArray(file_size.coerceIn(1L, git_untracked_preview_read_limit.toLong()).toInt())
+    var filled = 0
+    while (filled < buffer.size) {
+        val read = input.read(buffer, filled, buffer.size - filled)
+        if (read < 0) break
+        filled += read
+    }
+    val head_end = minOf(filled, 8192)
+    for (i in 0 until head_end) {
+        if (buffer[i] == 0.toByte()) return "这是二进制文件,没有可显示的文本内容"
+    }
+    val text = String(buffer, 0, filled, Charsets.UTF_8)
+    val shown = if (text.length > git_untracked_preview_text_limit) text.take(git_untracked_preview_text_limit) else text
+    val body = shown.lines().joinToString("\n") { "+$it" }
+    val truncated = filled < file_size || shown.length < text.length
+    return if (truncated) "$body\n... (文件过大已截断)" else body
 }
 
 private suspend fun untracked_preview(project_root: String, path: String): String = withContext(Dispatchers.IO) {
@@ -879,13 +933,13 @@ private suspend fun untracked_preview(project_root: String, path: String): Strin
     if (path.endsWith("/") || file.isDirectory) {
         return@withContext "这是一个新的文件夹,里面的文件还没有被 git 跟踪。"
     }
-    val raw = try {
-        file.readText(Charsets.UTF_8)
+    try {
+        file.inputStream().use { git_untracked_preview(it, file.length()) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
-        null
-    } ?: return@withContext "无法预览新文件内容"
-    if (raw.length > 200_000) raw.take(200_000).lines().joinToString("\n") { "+$it" } + "\n... (文件过大已截断)"
-    else raw.lines().joinToString("\n") { "+$it" }
+        "无法预览新文件内容"
+    }
 }
 
 @Composable
@@ -1182,14 +1236,14 @@ private fun git_change_row(
             Text(badge, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
+            val (file_name, directory) = git_change_row_labels(entry.path)
             Text(
-                text = entry.path.substringAfterLast('/').ifBlank { entry.path },
+                text = file_name,
                 color = colors.editor_text,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val directory = entry.path.substringBeforeLast('/', "")
             if (directory.isNotEmpty()) {
                 Text(
                     text = directory,
