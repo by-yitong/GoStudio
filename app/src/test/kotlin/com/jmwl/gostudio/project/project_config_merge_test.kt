@@ -178,6 +178,27 @@ class project_config_merge_test {
     }
 
     @Test
+    fun `ide config reports the go version that go dot mod holds right now`() {
+        val project = tmp.newFolder("goversion")
+        File(project, "go.mod").writeText("module goversion\n\ngo 1.26\n")
+        val config_file = File(File(project, ".gostudio"), ".gostudio-project.json")
+        config_file.parentFile?.mkdirs()
+        config_file.writeText(
+            """
+            {"name": "goversion", "template": "app-ui", "go_version": "1.21", "created": 1}
+            """.trimIndent()
+        )
+
+        assertThat(project_manager.read_project_ide_config(project.absolutePath).go_version).isEqualTo("1.26")
+
+        File(project, "go.mod").writeText("module goversion\n\ngo 1.25\n")
+        assertThat(project_manager.read_project_ide_config(project.absolutePath).go_version).isEqualTo("1.25")
+
+        File(project, "go.mod").writeText("module goversion\n")
+        assertThat(project_manager.read_project_ide_config(project.absolutePath).go_version).isEqualTo("1.21")
+    }
+
+    @Test
     fun `engine reports generation failure separately from after_create failure`() {        val project = tmp.newFolder("proj")
         val failed = runBlocking {
             project_template_engine.create(

@@ -31,6 +31,8 @@ object project_manager {
     private val supported_goarch = setOf("amd64", "arm64", "386", "arm")
     private val supported_build_types = setOf("Debug", "Release")
 
+    internal var installed_go_version: () -> String? = { toolchain_manager.installed_go()?.version }
+
     /**
      * 项目统一存放于 app 内部存储（proot 已绑定到 guest 内 /home/gostudio）。
      * 放内部存储是为了让 proot（native 进程）能稳定访问项目文件——外部存储的
@@ -98,7 +100,8 @@ object project_manager {
                 def = template,
                 values = values,
                 factory = factory,
-                log = log
+                log = log,
+                go_version = installed_go_version()
             )
 
             if (!render_result.generation_ok) {
@@ -790,7 +793,7 @@ func main() {
             val config_file = project_config_file(File(path))
             val config = json.fromJson(config_file.readText(), project_config::class.java)
             project_ide_config(
-                go_version = config?.go_version.orEmpty(),
+                go_version = read_go_version_from_mod(File(path)).ifBlank { config?.go_version.orEmpty() },
                 build = normalize_project_build_config(config?.build ?: project_build_config()),
                 // 旧配置文件没有 version_code，Gson 反序列化会得到 0，这里归一到合法值
                 app = normalize_app_config(config?.app ?: project_app_config())

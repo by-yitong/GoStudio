@@ -90,11 +90,15 @@ object project_template_engine {
         values: Map<String, String>,
         factory: (suspend (File, Map<String, String>) -> Unit)?,
         log: (String) -> Unit,
-        run_command: (suspend (command: String, working_dir: File, on_log: (String) -> Unit) -> Boolean)? = null
+        run_command: (suspend (command: String, working_dir: File, on_log: (String) -> Unit) -> Boolean)? = null,
+        go_version: String? = null
     ): template_render_result {
         val (created_files, generation_error) = generate_files(project_dir, def, values, factory, log)
         if (generation_error != null) {
             return template_render_result(0, false, generation_error, generation_ok = false)
+        }
+        raise_go_directive(project_dir, go_version)?.let { version ->
+            log("go.mod 的 Go 版本按已装工具链调整为 $version")
         }
 
         val command_runner = run_command ?: ::toolchain_command_runner

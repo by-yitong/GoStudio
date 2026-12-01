@@ -358,4 +358,63 @@ class project_template_engine_test {
             project_template_engine.after_create_timeout_millis = previous_timeout
         }
     }
+
+    @Test
+    fun `go mod is raised to the given toolchain version before after_create runs`() {
+        val source = tmp.newFolder("source-go")
+        File(source, "go.mod").writeText("module app\n\ngo 1.21\n")
+        val project = tmp.newFolder("project-go")
+        val logs = mutableListOf<String>()
+        var version_when_tidying: String? = null
+
+        val result = runBlocking {
+            project_template_engine.create(
+                project_dir = project,
+                def = template(directory = source, after_create = listOf("go mod tidy")),
+                values = emptyMap(),
+                factory = null,
+                log = { logs.add(it) },
+                run_command = { _, dir, _ ->
+                    version_when_tidying = go_directive_version(File(dir, "go.mod").readText())
+                    true
+                },
+                go_version = "1.26.4"
+            )
+        }
+
+        assertThat(result.after_create_ok).isTrue()
+        assertThat(File(project, "go.mod").readText()).isEqualTo("module app\n\ngo 1.26\n")
+        assertThat(version_when_tidying).isEqualTo("1.26")
+        assertThat(logs).contains("go.mod 的 Go 版本按已装工具链调整为 1.26")
+    }
+
+    @Test
+    fun `go mod stays as the template wrote it without a newer toolchain version`() {
+        var attempt = 0
+        fun created_with(go_version: String?): String {
+            attempt++
+            val source = tmp.newFolder("source-go-plain-$attempt")
+            File(source, "go.mod").writeText("module app\n\ngo 1.21\n")
+            val project = tmp.newFolder("project-go-plain-$attempt")
+            val logs = mutableListOf<String>()
+            val result = runBlocking {
+                project_template_engine.create(
+                    project_dir = project,
+                    def = template(directory = source),
+                    values = emptyMap(),
+                    factory = null,
+                    log = { logs.add(it) },
+                    go_version = go_version
+                )
+            }
+            assertThat(result.generation_ok).isTrue()
+            assertThat(logs.none { it.contains("已装工具链") }).isTrue()
+            return File(project, "go.mod").readText()
+        }
+
+        assertThat(created_with(null)).isEqualTo("module app\n\ngo 1.21\n")
+        assertThat(created_with("")).isEqualTo("module app\n\ngo 1.21\n")
+        assertThat(created_with("1.21.13")).isEqualTo("module app\n\ngo 1.21\n")
+        assertThat(created_with("1.20")).isEqualTo("module app\n\ngo 1.21\n")
+    }
 }
