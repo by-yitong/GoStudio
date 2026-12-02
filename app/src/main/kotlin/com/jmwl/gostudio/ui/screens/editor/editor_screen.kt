@@ -312,15 +312,17 @@ internal fun editor_screen(
     LaunchedEffect(plugin_task_running) {
         output_panel_state.plugin_task_running = plugin_task_running
     }
-    LaunchedEffect(output_panel_state.dock_level) {
-        if (output_panel_state.dock_level != editor_log_dock_level.COLLAPSED) {
+    var dock_was_open by remember { mutableStateOf(false) }
+    LaunchedEffect(output_panel_state.dock_level, ime_visible) {
+        val dock_open = output_panel_state.dock_level != editor_log_dock_level.COLLAPSED
+        if (dock_open && !dock_was_open && !ime_visible) {
             editor.clearFocus()
             editor_focused = false
         }
+        dock_was_open = dock_open
     }
-    LaunchedEffect(ime_visible) {
-        if (ime_visible) output_panel_state.collapse()
-    }
+    val dock_open_visible =
+        output_panel_state.dock_level != editor_log_dock_level.COLLAPSED && !ime_visible
     BackHandler(enabled = show_project_config) { show_project_config = false }
     BackHandler(enabled = side_panel_request != null) { editor_side_panel_host.close(null) }
     LaunchedEffect(search_visible) {
@@ -450,7 +452,7 @@ internal fun editor_screen(
                             modifier = Modifier.fillMaxSize(),
                             on_focus_change = { focused -> editor_focused = focused }
                         )
-                        if (output_panel_state.dock_level == editor_log_dock_level.COLLAPSED) {
+                        if (!dock_open_visible) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
@@ -522,6 +524,7 @@ internal fun editor_screen(
                         on_ai_fix_diagnostics = on_ai_fix_diagnostics,
                         show_ai_fix = ai_entry_visible(ai_entry_action.diagnostics, default_assistant),
                         on_height_change = { dock_height_px = it },
+                        hidden = ime_visible,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

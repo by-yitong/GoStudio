@@ -113,6 +113,7 @@ internal fun editor_log_dock(
     on_ai_fix_diagnostics: () -> Unit,
     show_ai_fix: Boolean,
     on_height_change: (Float) -> Unit,
+    hidden: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     collect_plugin_output_lines(state)
@@ -142,7 +143,7 @@ internal fun editor_log_dock(
             ) { value, _ -> height_px = value }
         }
     }
-    LaunchedEffect(height_px) { on_height_change(height_px) }
+    LaunchedEffect(height_px, hidden) { on_height_change(if (hidden) 0f else height_px) }
 
     fun Modifier.draggable_height(): Modifier = pointerInput(area_px) {
         detectDragGestures(
@@ -191,81 +192,83 @@ internal fun editor_log_dock(
             .fillMaxSize()
             .onSizeChanged { area_px = it.height.toFloat() }
     ) {
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(with(density) { height_px.coerceAtLeast(0f).toDp() })
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                .draggable_height(),
-            color = editor_log_dock_surface_color(colors),
-            tonalElevation = 0.dp,
-            shadowElevation = 10.dp
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (open) {
-                    editor_log_dock_header(
-                        state = state,
-                        plugin_views = plugin_views,
-                        error_count = error_count,
-                        diagnostic_errors = diagnostic_errors,
-                        on_copy = { copy_editor_output(context, selected_title, state.selected_tab_text()) },
-                        on_share = { share_editor_output_text(context, selected_title, state.selected_tab_text()) },
-                        on_clear = { state.clear_selected_tab() },
-                        on_collapse = { state.dock_level = editor_log_dock_level.COLLAPSED }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        when {
-                            state.selected_tab == editor_log_dock_tab_problems -> editor_errors_panel(
-                                file_name = file_name,
-                                diagnostics = diagnostics,
-                                on_diagnostic_click = on_diagnostic_click,
-                                on_ai_fix_all = on_ai_fix_diagnostics,
-                                show_ai_fix = show_ai_fix,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            selected_view != null -> editor_plugin_view_content(
-                                owner = selected_view.owner,
-                                view_id = selected_view.id,
-                                on_unavailable = on_plugin_unavailable,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (state.selected_tab == editor_output_tab.Output.key) {
-                                        "还没有输出,运行或构建后这里会显示详细日志"
-                                    } else {
-                                        "还没有日志"
-                                    },
-                                    color = colors.editor_hint,
-                                    fontSize = 13.sp
+        if (!hidden) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(with(density) { height_px.coerceAtLeast(0f).toDp() })
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .draggable_height(),
+                color = editor_log_dock_surface_color(colors),
+                tonalElevation = 0.dp,
+                shadowElevation = 10.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (open) {
+                        editor_log_dock_header(
+                            state = state,
+                            plugin_views = plugin_views,
+                            error_count = error_count,
+                            diagnostic_errors = diagnostic_errors,
+                            on_copy = { copy_editor_output(context, selected_title, state.selected_tab_text()) },
+                            on_share = { share_editor_output_text(context, selected_title, state.selected_tab_text()) },
+                            on_clear = { state.clear_selected_tab() },
+                            on_collapse = { state.dock_level = editor_log_dock_level.COLLAPSED }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            when {
+                                state.selected_tab == editor_log_dock_tab_problems -> editor_errors_panel(
+                                    file_name = file_name,
+                                    diagnostics = diagnostics,
+                                    on_diagnostic_click = on_diagnostic_click,
+                                    on_ai_fix_all = on_ai_fix_diagnostics,
+                                    show_ai_fix = show_ai_fix,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                selected_view != null -> editor_plugin_view_content(
+                                    owner = selected_view.owner,
+                                    view_id = selected_view.id,
+                                    on_unavailable = on_plugin_unavailable,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (state.selected_tab == editor_output_tab.Output.key) {
+                                            "还没有输出,运行或构建后这里会显示详细日志"
+                                        } else {
+                                            "还没有日志"
+                                        },
+                                        color = colors.editor_hint,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                else -> editor_log_dock_lines(
+                                    lines = lines,
+                                    revision = state.output_revision,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            else -> editor_log_dock_lines(
-                                lines = lines,
-                                revision = state.output_revision,
-                                modifier = Modifier.fillMaxSize()
-                            )
                         }
+                    } else {
+                        editor_log_dock_bar(
+                            preview = all_lines.lastOrNull { it.text.isNotBlank() }?.text ?: "日志",
+                            running = state.task_running || state.plugin_task_running,
+                            error_count = error_count,
+                            diagnostic_errors = diagnostic_errors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(editor_log_dock_bar_height)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { state.dock_level = editor_log_dock_level.HALF }
+                        )
                     }
-                } else {
-                    editor_log_dock_bar(
-                        preview = all_lines.lastOrNull { it.text.isNotBlank() }?.text ?: "日志",
-                        running = state.task_running || state.plugin_task_running,
-                        error_count = error_count,
-                        diagnostic_errors = diagnostic_errors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(editor_log_dock_bar_height)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { state.dock_level = editor_log_dock_level.HALF }
-                    )
                 }
             }
         }
