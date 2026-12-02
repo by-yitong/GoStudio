@@ -9,6 +9,7 @@ import com.jmwl.gostudio.ui.components.parse_setting_value
 import com.jmwl.gostudio.ui.screens.editor.drain_plugin_output_into
 import com.jmwl.gostudio.ui.screens.editor.editor_limited_views
 import com.jmwl.gostudio.ui.screens.editor.editor_output_panel_state
+import com.jmwl.gostudio.ui.screens.editor.skip_plugin_output_before
 import com.jmwl.gostudio.ui.screens.main.match_plugin_host_log_line
 import com.jmwl.gostudio.ui.screens.main.plugin_host_log_match
 import org.junit.Test
@@ -56,6 +57,27 @@ class drain_plugin_output_into_test {
     private val error_id = "ui-drain-c"
     private val tagged_id = "ui-drain-d"
     private val channel_id = "ui-drain-e"
+
+    @Test
+    fun `编辑器开始收集之前的旧输出不会进入这个编辑器的面板`() {
+        val target = state()
+        val id = "ui-skip-a"
+        plugin_output_channels.log(id, "插件P", "tasks", "old-1", error = false)
+        plugin_output_channels.log(id, "Git", "git", "old-2", error = true)
+
+        skip_plugin_output_before(target, channels_of(id))
+        drain_plugin_output_into(target, channels_of(id))
+
+        assertThat(target.output_lines).isEmpty()
+        assertThat(target.plugin_lines).isEmpty()
+
+        plugin_output_channels.log(id, "插件P", "tasks", "new-1", error = false)
+        plugin_output_channels.log(id, "Git", "git", "new-2", error = true)
+        drain_plugin_output_into(target, channels_of(id))
+
+        assertThat(target.output_lines.map { it.text }).containsExactly("new-1")
+        assertThat(target.plugin_lines.map { it.text }).containsExactly("Git / git: new-2")
+    }
 
     @Test
     fun `首次合并全量行且重复收集不重复追加`() {

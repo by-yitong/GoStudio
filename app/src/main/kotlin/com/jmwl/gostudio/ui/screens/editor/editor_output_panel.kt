@@ -1,12 +1,13 @@
 package com.jmwl.gostudio.ui.screens.editor
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -165,9 +166,21 @@ internal fun editor_process_line_level(text: String, from_stderr: Boolean): edit
 @Composable
 internal fun collect_plugin_output_lines(state: editor_output_panel_state) {
     val channels by com.jmwl.gostudio.plugins.host.plugin_output_channels.channels.collectAsState()
+    var caught_up by remember { mutableStateOf(false) }
     LaunchedEffect(channels) {
+        if (!caught_up) {
+            caught_up = true
+            skip_plugin_output_before(state, channels)
+        }
         drain_plugin_output_into(state, channels)
     }
+}
+
+internal fun skip_plugin_output_before(
+    state: editor_output_panel_state,
+    channels: List<com.jmwl.gostudio.plugins.host.plugin_output_channel>
+) {
+    channels.forEach { state.plugin_output_seen[it.key] = it.total }
 }
 
 internal fun drain_plugin_output_into(
