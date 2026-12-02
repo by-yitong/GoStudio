@@ -222,6 +222,9 @@ class rootfs_patcher {
                 content + "\nPROMPT_COMMAND=\"history -a\"\n"
             }
         }
+        if (!content.contains("PROMPT_DIRTRIM=")) {
+            content = content.trimEnd('\n') + "\nPROMPT_DIRTRIM=1\n"
+        }
         bashrc.writeText(content)
     }
 
