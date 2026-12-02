@@ -32,6 +32,14 @@ internal val build_log_env_keys = listOf("GOOS", "GOARCH", "GOARM", "CGO_ENABLED
 internal fun build_env_summary(env: Map<String, String>): String =
     build_log_env_keys.mapNotNull { key -> env[key]?.let { "$key=$it" } }.joinToString(" ")
 
+internal fun go_stderr_is_error(line: String): Boolean {
+    val lowered = line.trimStart().lowercase()
+    val progress = lowered.startsWith("go: downloading ") || lowered.startsWith("go: finding ") ||
+        lowered.startsWith("go: extracting ") || lowered.startsWith("go: noted ") || lowered.startsWith("go: found ")
+    val notice = lowered.startsWith("go: warning") || lowered.startsWith("warning") || lowered.startsWith("note:")
+    return !progress && !notice
+}
+
 internal fun elapsed_text(nanos: Long): String {
     val millis = nanos / 1_000_000
     return when {
@@ -392,7 +400,7 @@ internal class app_ui_commands(private val services: PluginContext) {
         process_ref.set(handle)
         return coroutineScope {
             val stdout_job = launch { for (line in handle.stdout) task.log(line) }
-            val stderr_job = launch { for (line in handle.stderr) task.error(line) }
+            val stderr_job = launch { for (line in handle.stderr) if (go_stderr_is_error(line)) task.error(line) else task.log(line) }
             val code = handle.awaitExit()
             stdout_job.join()
             stderr_job.join()

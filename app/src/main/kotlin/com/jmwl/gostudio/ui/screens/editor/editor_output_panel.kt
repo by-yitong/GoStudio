@@ -131,6 +131,29 @@ internal class editor_output_panel_state {
     }
 }
 
+internal fun editor_process_line(raw: String): Pair<String, Boolean> {
+    val line = raw.trimStart('\r')
+    val from_stderr = line.startsWith("[ERR] ")
+    if (!from_stderr && !line.startsWith("[OUT] ")) return raw to false
+    val body = line.substring(6)
+    val text = if (body.startsWith("-- ")) body.removePrefix("-- ") else body
+    return text to from_stderr
+}
+
+internal fun editor_process_line_level(text: String, from_stderr: Boolean): editor_output_line_level {
+    val lowered = text.lowercase()
+    val warning = lowered.startsWith("go: warning") || lowered.startsWith("warning") || lowered.startsWith("note:")
+    val progress = lowered.startsWith("go: downloading ") || lowered.startsWith("go: finding ") ||
+        lowered.startsWith("go: extracting ") || lowered.startsWith("go: noted ") || lowered.startsWith("go: found ")
+    return when {
+        progress -> editor_output_line_level.NORMAL
+        "error" in lowered || "failed" in lowered || "panic:" in lowered -> editor_output_line_level.ERROR
+        warning -> editor_output_line_level.WARNING
+        from_stderr -> editor_output_line_level.ERROR
+        else -> editor_output_line_level.NORMAL
+    }
+}
+
 @Composable
 internal fun collect_plugin_output_lines(state: editor_output_panel_state) {
     val channels by com.jmwl.gostudio.plugins.host.plugin_output_channels.channels.collectAsState()

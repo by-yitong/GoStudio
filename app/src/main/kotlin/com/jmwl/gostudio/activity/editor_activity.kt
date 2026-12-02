@@ -1260,7 +1260,7 @@ class editor_activity : ComponentActivity() {
                     command = build_go_build_command(build) + out_flag + " " + shell_quote(build.run_entry),
                     working_dir = project_dir.absolutePath,
                     extra_environment = cross_compile_environment(project_environment.environment, build),
-                    on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
+                    on_log = { line -> append_process_output(line) }
                 )
             } catch (_: CancellationException) {
                 output_panel_state.append_output("构建已停止", editor_output_line_level.WARNING)
@@ -1394,7 +1394,7 @@ class editor_activity : ComponentActivity() {
                     command = "go mod tidy",
                     working_dir = project_dir.absolutePath,
                     extra_environment = project_environment.environment,
-                    on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
+                    on_log = { line -> append_process_output(line) }
                 )
             } catch (_: CancellationException) {
                 output_panel_state.append_output("tidy 已停止", editor_output_line_level.WARNING)
@@ -1459,7 +1459,7 @@ class editor_activity : ComponentActivity() {
                     command = "go test ./...",
                     working_dir = project_dir.absolutePath,
                     extra_environment = project_environment.environment,
-                    on_log = { line -> output_panel_state.append_output(line, output_level_for_line(line)) }
+                    on_log = { line -> append_process_output(line) }
                 )
             } catch (_: CancellationException) {
                 output_panel_state.append_output("测试已停止", editor_output_line_level.WARNING)
@@ -1478,6 +1478,11 @@ class editor_activity : ComponentActivity() {
                 app_toast.show(this@editor_activity, "测试失败", app_toast.LENGTH_LONG)
             }
         }
+    }
+
+    private fun append_process_output(raw: String) {
+        val (text, from_stderr) = editor_process_line(raw)
+        output_panel_state.append_output(text, editor_process_line_level(text, from_stderr))
     }
 
     private fun output_level_for_line(line: String): editor_output_line_level {
