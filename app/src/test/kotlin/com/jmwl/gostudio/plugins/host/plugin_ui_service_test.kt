@@ -241,4 +241,38 @@ class plugin_ui_service_test {
         assertThat(staged).isNotNull()
         assertThat(staged!!.readBytes()).isEqualTo(byteArrayOf(1, 1))
     }
+
+    @Test
+    fun `不要求区分时暂存名保持原样,要求时在扩展名前加一段标记`() {
+        assertThat(staged_file_name("com.test.ui", "demo.apk")).isEqualTo("com.test.ui__demo.apk")
+        assertThat(staged_file_name("com.test.ui", "demo.apk", "1a2b3c4d")).isEqualTo("com.test.ui__demo-1a2b3c4d.apk")
+        assertThat(staged_file_name("com.test.ui", "demo", "1a2b3c4d")).isEqualTo("com.test.ui__demo-1a2b3c4d")
+        assertThat(staged_file_name("com.test.ui", ".hidden", "9f")).isEqualTo("com.test.ui__.hidden-9f")
+    }
+
+    @Test
+    fun `每次安装的暂存文件名都不一样,上一次的暂存包会被清掉`() {
+        val update_dir = tmp.newFolder("files-tagged", "update")
+        val first_dir = tmp.newFolder("pack-one")
+        val second_dir = tmp.newFolder("pack-two")
+        val first = File(first_dir, "demo.apk").apply { writeBytes(byteArrayOf(1)) }
+        val second = File(second_dir, "demo.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        val staged_first = stage_file_for_plugin_share(first, update_dir, "com.test.ui", tag_each_copy = true)!!
+        val staged_second = stage_file_for_plugin_share(second, update_dir, "com.test.ui", tag_each_copy = true)!!
+
+        assertThat(staged_first.name).isNotEqualTo(staged_second.name)
+        assertThat(staged_second.readBytes()).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(update_dir.listFiles()!!.map { it.name }).containsExactly(staged_second.name)
+        assertThat(staged_file_tag(File(first_dir, "demo.apk"))).isEqualTo(staged_file_tag(first))
+        assertThat(staged_file_tag(second)).isNotEqualTo(staged_file_tag(first))
+    }
+
+    @Test
+    fun `分享出去的文件名不带标记`() {
+        val update_dir = tmp.newFolder("files-share", "update")
+        val source = tmp.newFile("demo.apk").apply { writeBytes(byteArrayOf(1)) }
+
+        assertThat(stage_file_for_plugin_share(source, update_dir, "com.test.ui")!!.name).isEqualTo("com.test.ui__demo.apk")
+    }
 }

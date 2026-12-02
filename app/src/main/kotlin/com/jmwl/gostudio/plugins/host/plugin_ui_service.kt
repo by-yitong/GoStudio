@@ -15,7 +15,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal fun staged_file_name(plugin_id: String, file_name: String): String = "${plugin_id}__$file_name"
+internal fun staged_file_name(plugin_id: String, file_name: String, tag: String = ""): String {
+    if (tag.isEmpty()) return "${plugin_id}__$file_name"
+    val dot = file_name.lastIndexOf('.')
+    val stem = if (dot > 0) file_name.substring(0, dot) else file_name
+    val extension = if (dot > 0) file_name.substring(dot) else ""
+    return "${plugin_id}__${stem}-$tag$extension"
+}
+
+internal fun staged_file_tag(file: File): String =
+    Integer.toHexString((file.name + ":" + file.length() + ":" + file.lastModified()).hashCode())
 
 internal fun clear_staged_files_of(plugin_id: String, update_dir: File): Int {
     val prefix = staged_file_name(plugin_id, "")
@@ -27,12 +36,17 @@ internal fun clear_staged_files_of(plugin_id: String, update_dir: File): Int {
     return removed
 }
 
-internal fun stage_file_for_plugin_share(file: File, update_dir: File, plugin_id: String): File? {
+internal fun stage_file_for_plugin_share(
+    file: File,
+    update_dir: File,
+    plugin_id: String,
+    tag_each_copy: Boolean = false
+): File? {
     if (!file.isFile) return null
     return runCatching {
         update_dir.mkdirs()
         if (file.canonicalFile.parentFile == update_dir.canonicalFile) return@runCatching file
-        val target = File(update_dir, staged_file_name(plugin_id, file.name))
+        val target = File(update_dir, staged_file_name(plugin_id, file.name, if (tag_each_copy) staged_file_tag(file) else ""))
         clear_staged_files_of(plugin_id, update_dir)
         file.copyTo(target, overwrite = true)
         target
@@ -179,7 +193,7 @@ class plugin_ui_service(
 
     override suspend fun installApk(file: File): Boolean {
         if (!file.isFile) return false
-        val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of(), plugin_id) }
+        val staged = withContext(Dispatchers.IO) { stage_file_for_plugin_share(file, update_dir_of(), plugin_id, tag_each_copy = true) }
             ?: return false
         if (!can_request_installs()) {
             next_resume_actions.run_on_next_resume("plugin-install:$plugin_id") { resume_install(staged) }
