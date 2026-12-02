@@ -52,6 +52,12 @@ internal class editor_compile_dialog_state {
 
     fun finish() {
         running = false
+        for (index in lines.indices) {
+            val line = lines[index]
+            if (line.text.startsWith(running_prefix)) {
+                lines[index] = line.copy(text = line.text.removePrefix(running_prefix))
+            }
+        }
     }
 
     fun append(text: String, level: editor_output_line_level = editor_output_line_level.NORMAL) {
@@ -62,6 +68,10 @@ internal class editor_compile_dialog_state {
         if (lines.size > 500) {
             lines.subList(0, lines.size - 500).clear()
         }
+    }
+
+    private companion object {
+        const val running_prefix = "正在编译... "
     }
 }
 

@@ -130,4 +130,18 @@ class editor_log_dock_test {
         assertThat(state.error_count_of(editor_output_tab.Output.key)).isEqualTo(0)
         assertThat(state.error_count_of(editor_output_tab.Log.key)).isEqualTo(1)
     }
+
+    @Test
+    fun `编译结束后不再显示正在编译`() {
+        val state = editor_compile_dialog_state()
+        state.show()
+        state.append("正在编译... 目标平台 linux/arm64", editor_output_line_level.INFO)
+        state.append("# command-line-arguments", editor_output_line_level.NORMAL)
+
+        state.finish()
+
+        assertThat(state.running).isFalse()
+        assertThat(state.lines.map { it.text }).containsExactly("目标平台 linux/arm64", "# command-line-arguments").inOrder()
+        assertThat(state.lines.map { it.level }).containsExactly(editor_output_line_level.INFO, editor_output_line_level.NORMAL)
+    }
 }

@@ -841,7 +841,7 @@ class editor_activity : ComponentActivity() {
 
             if (success) {
                 compile_dialog_state.append(
-                    "编译完成: ${bin_file.absolutePath} (${bin_file.length() / 1024}KB)",
+                    "编译完成: ${bin_file.relativeToOrSelf(project_dir)} (${bin_file.length() / 1024}KB)",
                     editor_output_line_level.SUCCESS
                 )
                 export_compiled_binary(bin_file)
