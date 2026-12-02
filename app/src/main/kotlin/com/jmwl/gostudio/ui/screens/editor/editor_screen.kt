@@ -45,6 +45,7 @@ import com.jmwl.gostudio.plugins.host.ai_entry_action
 import com.jmwl.gostudio.plugins.host.ai_entry_route_of
 import com.jmwl.gostudio.plugins.host.ai_entry_visible
 import com.jmwl.gostudio.plugins.host.assistant_registry
+import com.jmwl.gostudio.plugins.host.editor_file_opener
 import com.jmwl.gostudio.plugins.host.editor_project_holder
 import com.jmwl.gostudio.plugins.host.editor_side_panel_host
 import com.jmwl.gostudio.plugins.host.plugin_command_launcher
@@ -298,6 +299,10 @@ internal fun editor_screen(
         output_panel_state.collapse()
     }
     BackHandler(enabled = drawer_open) { drawer_open = false }
+    DisposableEffect(Unit) {
+        editor_file_opener.before_open = { drawer_open = false }
+        onDispose { editor_file_opener.before_open = null }
+    }
     LaunchedEffect(log_dock_open_trigger) {
         if (log_dock_open_trigger > 0) output_panel_state.reveal(editor_output_tab.Output.key)
     }

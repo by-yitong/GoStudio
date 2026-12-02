@@ -22,6 +22,8 @@ object editor_file_opener {
     private val pending_opens = ArrayDeque<Pair<String, String?>>()
     private val main_handler by lazy { Handler(Looper.getMainLooper()) }
     internal var main_poster: (Runnable) -> Unit = { main_handler.post(it) }
+    @Volatile
+    internal var before_open: (() -> Unit)? = null
 
     fun register(handler: (file: String, symbol: String?) -> Unit): Long = synchronized(lock) {
         registration_id += 1
@@ -49,7 +51,10 @@ object editor_file_opener {
         if (foreground is editor_activity) {
             val current = synchronized(lock) { handler }
             if (current != null) {
-                main_poster { current(target, symbol) }
+                main_poster {
+                    before_open?.invoke()
+                    current(target, symbol)
+                }
                 return
             }
         }
