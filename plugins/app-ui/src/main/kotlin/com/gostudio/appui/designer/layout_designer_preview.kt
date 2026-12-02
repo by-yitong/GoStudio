@@ -1,5 +1,6 @@
 package com.gostudio.appui.designer
 
+import com.gostudio.appui.runtime_background_color
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.RectF
@@ -631,7 +632,7 @@ internal fun designer_preview(
     val context = LocalContext.current
     val colors = designer_colors()
     val density = LocalDensity.current
-    val device_background = colors.card_bg.toArgb()
+    val device_background = runtime_background_color().toArgb()
     var loaded by remember { mutableStateOf<loaded_layout?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var host by remember { mutableStateOf<designer_preview_host?>(null) }

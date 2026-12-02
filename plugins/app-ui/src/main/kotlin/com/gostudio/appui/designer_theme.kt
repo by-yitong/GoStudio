@@ -1,5 +1,6 @@
 package com.gostudio.appui
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -65,4 +66,15 @@ internal fun designer_colors(): designer_colors {
         dialog_input_border = scheme.outlineVariant,
         danger = scheme.error
     )
+}
+
+@Composable
+internal fun runtime_background_color(): Color {
+    val context = LocalContext.current
+    val values = context.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground))
+    return try {
+        Color(values.getColor(0, android.graphics.Color.TRANSPARENT))
+    } finally {
+        values.recycle()
+    }
 }

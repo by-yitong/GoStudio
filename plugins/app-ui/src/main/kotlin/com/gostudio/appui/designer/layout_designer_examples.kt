@@ -1,5 +1,6 @@
 package com.gostudio.appui.designer
 
+import com.gostudio.appui.runtime_background_color
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -825,7 +826,7 @@ private fun example_preview(xml: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.card_bg)
+            .background(runtime_background_color())
             .border(1.dp, colors.editor_divider, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
