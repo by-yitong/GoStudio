@@ -308,4 +308,49 @@ class git_manager_test {
         val manager = git_manager(fake_git_executor { true to "" }, fake_git_auth().manager)
         assertThat(manager.relative_display_path("/home/p", "/home/p/src/main.go")).isEqualTo("src/main.go")
     }
+
+    @Test
+    fun `unmerged entries are recognised as conflicts`() {
+        val status = parse_status_output("## master\nUU both.go\nAA added.go\nDD gone.go\n M plain.go\nM  staged.go\n?? new.go")
+
+        assertThat(status.entries.filter { it.is_conflicted }.map { it.path }).containsExactly("both.go", "added.go", "gone.go").inOrder()
+        assertThat(status.entries.filter { !it.is_conflicted }.map { it.path }).containsExactly("plain.go", "staged.go", "new.go").inOrder()
+        assertThat(status.merging).isFalse()
+    }
+
+    @Test
+    fun `status says whether a merge is in progress`() = runBlocking {
+        val porcelain = "## master\nUU both.go"
+        val (manager, executor) = new_manager { command ->
+            if (command.endsWith("MERGE_HEAD")) true to "abc1234" else true to porcelain
+        }
+
+        val status = manager.status("/proj")
+
+        assertThat(status.merging).isTrue()
+        assertThat(status.entries.single().is_conflicted).isTrue()
+        assertThat(executor.commands.last()).isEqualTo("git -c core.quotepath=false -c color.ui=never rev-parse -q --verify MERGE_HEAD")
+    }
+
+    @Test
+    fun `conflicts are resolved with ours or theirs and the merge can be finished or dropped`() = runBlocking {
+        val (manager, executor) = new_manager { true to "" }
+
+        val ours = manager.resolve_conflict("/proj", take_remote = false, paths = listOf("a b.go"))
+        val theirs = manager.resolve_conflict("/proj", take_remote = true, paths = listOf("c.go"))
+        val nothing = manager.resolve_conflict("/proj", take_remote = true, paths = emptyList())
+        val aborted = manager.abort_merge("/proj")
+        val completed = manager.complete_merge("/proj", "")
+        val described = manager.complete_merge("/proj", "合并 remote 的改动")
+
+        assertThat(listOf(ours, theirs, aborted, completed, described)).containsExactly(true, true, true, true, true)
+        assertThat(nothing).isFalse()
+        assertThat(executor.commands).containsExactly(
+            "git -c core.quotepath=false -c color.ui=never checkout --ours -- 'a b.go'",
+            "git -c core.quotepath=false -c color.ui=never checkout --theirs -- c.go",
+            "git -c core.quotepath=false -c color.ui=never merge --abort",
+            "git -c core.quotepath=false -c color.ui=never commit --no-edit",
+            "git -c core.quotepath=false -c color.ui=never commit -m '合并 remote 的改动' --no-status"
+        ).inOrder()
+    }
 }

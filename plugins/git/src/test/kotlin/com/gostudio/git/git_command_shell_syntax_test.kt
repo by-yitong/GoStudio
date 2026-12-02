@@ -122,6 +122,9 @@ class git_command_shell_syntax_test {
         manager.set_remote_url("/p", "origin", "git@example.com:a.git")
         manager.push_to("/p", "origin", "feature (x)", set_upstream = true)
         manager.stop_tracking("/p", "secrets.yaml")
+        manager.resolve_conflict("/p", take_remote = false, paths = listOf("a b.go", "c.go"))
+        manager.abort_merge("/p")
+        manager.complete_merge("/p", "合并 remote 的改动 (x) & 2")
         manager.diff_against_head("/p", "a.go")
         git_ref_manager(manager).all_refs("/p")
         history.log("/p")
@@ -129,7 +132,7 @@ class git_command_shell_syntax_test {
         history.stash_push("/p", "wip: test (1) & 2")
 
         val failures = outputs.flatten().filter { it.contains("syntax error") || it.contains("unexpected") }
-        assertThat(executor.commands).hasSize(13)
+        assertThat(executor.commands).hasSize(17)
         assertThat(failures).isEmpty()
     }
 

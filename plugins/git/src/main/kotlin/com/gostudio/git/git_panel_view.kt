@@ -74,6 +74,7 @@ private sealed class git_confirmation {
     class stop_tracking(val entry: git_change_entry) : git_confirmation()
     class drop_stash(val stash: git_stash_entry) : git_confirmation()
     class remove_remote(val name: String, val url: String) : git_confirmation()
+    object abort_merge : git_confirmation()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,6 +104,7 @@ internal fun git_panel_view(
     var not_a_repo by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf("") }
     var upstream by remember { mutableStateOf("") }
+    var merging by remember { mutableStateOf(false) }
     var ahead_count by remember { mutableIntStateOf(0) }
     var behind_count by remember { mutableIntStateOf(0) }
     var branches by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -136,6 +138,7 @@ internal fun git_panel_view(
         entries = status.entries
         branch = status.branch
         upstream = status.upstream
+        merging = status.merging
         ahead_count = status.ahead_count
         behind_count = status.behind_count
         staging.reconcile(status.entries)
@@ -337,12 +340,41 @@ internal fun git_panel_view(
                 branch = status.branch
             )
             operation_busy = false
-            if (result.ok) {
+            read_status()
+            if (!result.ok) {
+                operation_error = if (result.conflict_paths.isEmpty()) {
+                    "Git 操作失败，请查看日志"
+                } else {
+                    "拉取时有 ${result.conflict_paths.size} 个文件冲突，在「有冲突」里逐个选择保留哪一边，再完成合并"
+                }
+            }
+        }
+    }
+
+    val conflicted_entries = entries.filter { it.is_conflicted }
+
+    fun resolve_conflict(entry: git_change_entry, take_remote: Boolean) {
+        run_file_action(
+            action = {
+                manager.resolve_conflict(project_root_path, take_remote, listOf(entry.path)) &&
+                    manager.stage(project_root_path, listOf(entry.path))
+            },
+            failure = "处理冲突失败，请查看日志"
+        )
+    }
+
+    fun complete_merge() {
+        if (committing || applying || conflicted_entries.isNotEmpty()) return
+        committing = true
+        commit_error = null
+        coroutine_scope.launch {
+            val ok = manager.complete_merge(project_root_path, commit_message)
+            committing = false
+            if (ok) {
+                commit_message = ""
                 read_status()
-            } else if (result.conflict_paths.isEmpty()) {
-                operation_error = "Git 操作失败，请查看日志"
             } else {
-                operation_error = "拉取冲突：${result.conflict_paths.joinToString("、")}\n请在终端面板执行 git 解决冲突后重试"
+                commit_error = "完成合并失败，请查看日志"
             }
         }
     }
@@ -353,9 +385,9 @@ internal fun git_panel_view(
         if (entries.none { it.path == target.path }) viewing_diff = null
     }
 
-    val staged_entries = entries.filter { staging.is_staged(it) }
-    val unstaged_entries = entries.filter { !staging.is_staged(it) && it.is_modified && !it.is_untracked }
-    val untracked_entries = entries.filter { !staging.is_staged(it) && it.is_untracked }
+    val staged_entries = entries.filter { !it.is_conflicted && staging.is_staged(it) }
+    val unstaged_entries = entries.filter { !it.is_conflicted && !staging.is_staged(it) && it.is_modified && !it.is_untracked }
+    val untracked_entries = entries.filter { !it.is_conflicted && !staging.is_staged(it) && it.is_untracked }
     val pending_count = staging.pending_count
     val has_remote = remotes.isNotEmpty()
     val target_entry = viewing_diff
@@ -505,6 +537,13 @@ internal fun git_panel_view(
                 }
             }
 
+            if (merging) {
+                git_merge_banner(
+                    conflicts = conflicted_entries.size,
+                    busy = operation_busy,
+                    on_abort = { confirmation = git_confirmation.abort_merge }
+                )
+            }
             when {
                 loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("读取中...", color = colors.editor_hint, fontSize = 13.sp)
@@ -560,6 +599,13 @@ internal fun git_panel_view(
                                     run_file_action(action = { history.stash_pop(project_root_path, stash.index) })
                                 },
                                 on_drop = { stash -> confirmation = git_confirmation.drop_stash(stash) }
+                            )
+                            conflict_group(
+                                group_entries = conflicted_entries,
+                                busy = operation_busy,
+                                on_keep_mine = { entry -> resolve_conflict(entry, take_remote = false) },
+                                on_take_remote = { entry -> resolve_conflict(entry, take_remote = true) },
+                                on_more = { row_entry = it }
                             )
                             if (entries.isEmpty()) {
                                 item(key = "no-changes") {
@@ -617,6 +663,7 @@ internal fun git_panel_view(
                                 text = when {
                                     applying -> "正在暂存..."
                                     pending_count > 0 -> "还有 $pending_count 项待处理"
+                                    merging -> "合并说明（留空用默认的）"
                                     else -> "提交说明"
                                 },
                                 color = if (applying || pending_count > 0) colors.title_highlight else colors.editor_hint,
@@ -657,7 +704,15 @@ internal fun git_panel_view(
                                     if (staged_entries.isNotEmpty() && commit_message.isNotBlank()) colors.editor_sidebar_selected_bg
                                     else colors.editor_button_bg
                                 )
-                                .clickable(enabled = !committing && !applying && staged_entries.isNotEmpty() && commit_message.isNotBlank()) { commit() }
+                                .clickable(
+                                    enabled = !committing && !applying && if (merging) {
+                                        conflicted_entries.isEmpty()
+                                    } else {
+                                        staged_entries.isNotEmpty() && commit_message.isNotBlank()
+                                    }
+                                ) {
+                                    if (merging) complete_merge() else commit()
+                                }
                                 .padding(vertical = 10.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
@@ -666,7 +721,9 @@ internal fun git_panel_view(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    committing -> "提交中..."
+                                    committing -> if (merging) "正在完成合并..." else "提交中..."
+                                    merging && conflicted_entries.isNotEmpty() -> "还有 ${conflicted_entries.size} 个文件有冲突"
+                                    merging -> "完成合并"
                                     staged_entries.isEmpty() -> "先勾选要提交的文件"
                                     commit_message.isBlank() -> "写提交说明后提交 (${staged_entries.size})"
                                     else -> "提交已暂存 (${staged_entries.size})"
@@ -763,42 +820,61 @@ internal fun git_panel_view(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(6.dp))
-                git_sheet_action("SwapHoriz", if (untracked) "查看内容" else "查看改动") {
-                    row_entry = null
-                    open_diff(git_diff_target(entry.path, cached = entry.is_staged && !entry.is_modified))
-                }
-                git_sheet_action(if (staged) "Remove" else "Add", if (staged) "取消暂存" else "暂存") {
-                    row_entry = null
-                    toggle_staged(entry, !staged)
-                }
-                if (untracked) {
-                    git_sheet_action("VisibilityOff", "加入 .gitignore", subtitle = "以后不再出现在未跟踪列表里") {
+                if (entry.is_conflicted) {
+                    git_sheet_action("Check", "保留我的修改", subtitle = "丢掉远程对这个文件的改动") {
                         row_entry = null
-                        ignore(entry, stop_tracking = false)
+                        resolve_conflict(entry, take_remote = false)
+                    }
+                    git_sheet_action("CloudDownload", "使用远程的版本", subtitle = "丢掉本地对这个文件的改动") {
+                        row_entry = null
+                        resolve_conflict(entry, take_remote = true)
+                    }
+                    git_sheet_action("OpenInNew", "打开文件手动处理", subtitle = "改完后用下面的「标记为已解决」") {
+                        row_entry = null
+                        context.ui.openFile(File(project_root_path, entry.path).absolutePath)
+                    }
+                    git_sheet_action("CheckCircle", "标记为已解决") {
+                        row_entry = null
+                        run_file_action(action = { manager.stage(project_root_path, listOf(entry.path)) })
                     }
                 } else {
-                    git_sheet_action(
-                        "VisibilityOff",
-                        "停止跟踪并加入 .gitignore",
-                        subtitle = "保留本地文件,仓库里删除它"
-                    ) {
+                    git_sheet_action("SwapHoriz", if (untracked) "查看内容" else "查看改动") {
                         row_entry = null
-                        confirmation = git_confirmation.stop_tracking(entry)
+                        open_diff(git_diff_target(entry.path, cached = entry.is_staged && !entry.is_modified))
                     }
-                }
-                if (entry.is_modified && !untracked) {
-                    git_sheet_action("Undo", "放弃修改", subtitle = "恢复成上次提交的内容", danger = true) {
+                    git_sheet_action(if (staged) "Remove" else "Add", if (staged) "取消暂存" else "暂存") {
                         row_entry = null
-                        confirmation = git_confirmation.discard(entry)
+                        toggle_staged(entry, !staged)
                     }
-                }
-                git_sheet_action("OpenInNew", "在编辑器中打开") {
-                    row_entry = null
-                    context.ui.openFile(File(project_root_path, entry.path).absolutePath)
-                }
+                    if (untracked) {
+                        git_sheet_action("VisibilityOff", "加入 .gitignore", subtitle = "以后不再出现在未跟踪列表里") {
+                            row_entry = null
+                            ignore(entry, stop_tracking = false)
+                        }
+                    } else {
+                        git_sheet_action(
+                            "VisibilityOff",
+                            "停止跟踪并加入 .gitignore",
+                            subtitle = "保留本地文件,仓库里删除它"
+                        ) {
+                            row_entry = null
+                            confirmation = git_confirmation.stop_tracking(entry)
+                        }
+                    }
+                    if (entry.is_modified && !untracked) {
+                        git_sheet_action("Undo", "放弃修改", subtitle = "恢复成上次提交的内容", danger = true) {
+                            row_entry = null
+                            confirmation = git_confirmation.discard(entry)
+                        }
+                    }
+                    git_sheet_action("OpenInNew", "在编辑器中打开") {
+                        row_entry = null
+                        context.ui.openFile(File(project_root_path, entry.path).absolutePath)
+                    }
                 git_sheet_action("ContentCopy", "复制路径") {
                     row_entry = null
                     clipboard.setText(AnnotatedString(entry.path))
+                }
                 }
             }
         }
@@ -831,6 +907,11 @@ internal fun git_panel_view(
                 "丢弃贮藏",
                 "stash@{${pending.stash.index}} 将被永久删除。",
                 { run_file_action(action = { history.stash_drop(project_root_path, pending.stash.index) }) }
+            )
+            is git_confirmation.abort_merge -> Triple(
+                "放弃合并",
+                "这次拉取带来的合并会被撤销，项目回到拉取之前的样子。",
+                { run_repo_action(action = { manager.abort_merge(project_root_path) }) }
             )
             is git_confirmation.remove_remote -> Triple(
                 "删除远程仓库",
@@ -977,6 +1058,99 @@ private fun git_diff_mode(label: String, active: Boolean, on_click: () -> Unit) 
             .clickable(onClick = on_click)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
+}
+
+@Composable
+private fun git_merge_banner(conflicts: Int, busy: Boolean, on_abort: () -> Unit) {
+    val colors = app_theme_provider.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = if (conflicts > 0) "合并进行中，还有 $conflicts 个文件有冲突" else "冲突都处理完了，可以完成合并",
+            color = if (conflicts > 0) colors.warning else colors.editor_hint,
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f)
+        )
+        git_panel_action(label = "放弃合并", enabled = !busy, danger = true, on_click = on_abort)
+    }
+}
+
+private fun LazyListScope.conflict_group(
+    group_entries: List<git_change_entry>,
+    busy: Boolean,
+    on_keep_mine: (git_change_entry) -> Unit,
+    on_take_remote: (git_change_entry) -> Unit,
+    on_more: (git_change_entry) -> Unit
+) {
+    if (group_entries.isEmpty()) return
+    item(key = "group-conflicts") {
+        val colors = app_theme_provider.colors
+        Text(
+            text = "有冲突 (${group_entries.size}) · 「我的」保留你的修改，「远程」用拉下来的版本",
+            color = colors.warning,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)
+        )
+    }
+    items(group_entries, key = { "conflict-${it.path}" }) { entry ->
+        git_conflict_row(entry, busy, on_keep_mine, on_take_remote, on_more)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun git_conflict_row(
+    entry: git_change_entry,
+    busy: Boolean,
+    on_keep_mine: (git_change_entry) -> Unit,
+    on_take_remote: (git_change_entry) -> Unit,
+    on_more: (git_change_entry) -> Unit
+) {
+    val colors = app_theme_provider.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(enabled = true, onClick = { on_more(entry) }, onLongClick = { on_more(entry) })
+            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .background(colors.danger.copy(alpha = 0.16f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("!", color = colors.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)) {
+            val (file_name, directory) = git_change_row_labels(entry.path)
+            Text(
+                text = file_name,
+                color = colors.editor_text,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (directory.isNotEmpty()) {
+                Text(
+                    text = directory,
+                    color = colors.editor_hint,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        git_panel_action(label = "我的", enabled = !busy) { on_keep_mine(entry) }
+        git_panel_action(label = "远程", enabled = !busy) { on_take_remote(entry) }
+    }
 }
 
 private fun LazyListScope.change_group(
