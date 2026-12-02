@@ -605,16 +605,16 @@ class main_activity : ComponentActivity() {
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
 
-    /** 把外部传入的项目目录直接登记打开：加入最近列表并补齐项目配置后进编辑器；登记失败时提示原因并返回 false。 */
+    /** 把外部传入的项目目录直接登记打开：先补齐项目配置（刚克隆下来的仓库没有）再加入最近列表并进编辑器；登记失败时提示原因并返回 false。 */
     private suspend fun import_project_dir(path: String): Boolean {
         val project_dir = File(path)
-        val recent = project_manager.add_recent_project(path)
-        val failure = recent.exceptionOrNull()
+        val prepared = withContext(Dispatchers.IO) { project_manager.ensure_project_config(path) }
+        val failure = prepared.exceptionOrNull()
+            ?: project_manager.add_recent_project(path).exceptionOrNull()
         if (failure != null) {
             app_toast.show(this, failure.message ?: "不是 GoStudio 项目目录", app_toast.LENGTH_LONG)
             return false
         }
-        withContext(Dispatchers.IO) { project_manager.ensure_project_config(path) }
         reload_recent_projects()
         open_editor(project_dir.name, path, auto_tidy = true)
         return true
