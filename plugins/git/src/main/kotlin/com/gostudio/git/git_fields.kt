@@ -65,7 +65,8 @@ internal fun git_field(
     show_problem: Boolean = false,
     enabled: Boolean = true,
     keyboard_type: KeyboardType = KeyboardType.Text,
-    ime_action: ImeAction = ImeAction.Default
+    ime_action: ImeAction = ImeAction.Default,
+    max_lines: Int = 1
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         if (caption != null) {
@@ -76,8 +77,10 @@ internal fun git_field(
             value = value,
             onValueChange = on_value_change,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            singleLine = true,
+            placeholder = { Text(placeholder, maxLines = max_lines, overflow = TextOverflow.Ellipsis) },
+            singleLine = max_lines == 1,
+            minLines = 1,
+            maxLines = max_lines,
             shape = git_field_shape,
             enabled = enabled,
             isError = show_problem && problem != null,
@@ -110,8 +113,9 @@ internal fun git_command_field(
         value = value,
         onValueChange = on_value_change,
         modifier = modifier.fillMaxWidth(),
-        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        minLines = 3,
+        placeholder = { Text(placeholder, maxLines = 4, overflow = TextOverflow.Ellipsis) },
+        minLines = 4,
+        maxLines = 10,
         shape = git_field_shape,
         textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
         isError = problem != null,

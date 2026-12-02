@@ -210,7 +210,7 @@ class git_clone_flow_test {
 
         val ok = flow.clone_with_command(root, "git clone --recurse-submodules -b 'release 1' https://github.com/o/repo.git", {}, {})
 
-        assertThat(ok).isTrue()
+        assertThat(ok).isEqualTo(File(root, "repo"))
         assertThat(runner.commands.single()).isEqualTo(
             "git -c core.quotepath=false -c color.ui=never clone --recurse-submodules -b 'release 1' " +
                 "https://github.com/o/repo.git repo"
@@ -232,11 +232,11 @@ class git_clone_flow_test {
         val refused_logs = mutableListOf<String>()
         val refused = flow.clone_with_command(root, "git clone https://github.com/o/repo.git mine", { refused_logs.add(it) }, {})
 
-        assertThat(ok).isTrue()
+        assertThat(ok).isEqualTo(File(root, "mine"))
         assertThat(runner.commands.first()).isEqualTo(
             "git -c core.quotepath=false -c color.ui=never clone git@github.com:o/repo.git mine"
         )
-        assertThat(refused).isFalse()
+        assertThat(refused).isNull()
         assertThat(refused_logs.single()).contains("mine 已经存在")
         assertThat(runner.commands).hasSize(1)
         assertThat(File(root, "mine/go.mod").isFile).isTrue()
@@ -252,8 +252,71 @@ class git_clone_flow_test {
 
         val ok = flow.clone_with_command(root, "rm -rf /", { logs.add(it) }, {})
 
-        assertThat(ok).isFalse()
+        assertThat(ok).isNull()
         assertThat(runner.commands).isEmpty()
         assertThat(logs.single()).contains("git clone")
+    }
+
+    @Test
+    fun `typed command without a folder name takes whatever folder the command created`() = runBlocking {
+        val root = temp_root()
+        val runner = fake_stream_runner {
+            File(root, "oddly-named").apply {
+                mkdirs()
+                File(this, "go.mod").writeText("module demo")
+            }
+            git_execution(true, "")
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+
+        val created = flow.clone_with_command(root, "git clone https://github.com/o/repo.git", {}, {})
+
+        assertThat(created).isEqualTo(File(root, "oddly-named"))
+        assertThat(runner.commands.single()).endsWith(" https://github.com/o/repo.git repo")
+        assertThat(root.deleteRecursively()).isTrue()
+    }
+
+    @Test
+    fun `typed command that produced no go project says so and removes what it created`() = runBlocking {
+        val root = temp_root()
+        val runner = fake_stream_runner {
+            File(root, "repo").apply {
+                mkdirs()
+                File(this, "README.md").writeText("not go")
+            }
+            git_execution(true, "")
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+        val logs = mutableListOf<String>()
+
+        val created = flow.clone_with_command(root, "git clone https://github.com/o/repo.git", { logs.add(it) }, {})
+
+        assertThat(created).isNull()
+        assertThat(logs.single()).contains("没找到带 go.mod 的项目目录")
+        assertThat(File(root, "repo").exists()).isFalse()
+        assertThat(root.deleteRecursively()).isTrue()
+    }
+
+    @Test
+    fun `typed command that fails removes the folder it half made and keeps older folders`() = runBlocking {
+        val root = temp_root()
+        val older = File(root, "older").apply { mkdirs() }
+        val runner = fake_stream_runner {
+            File(root, "repo").apply {
+                mkdirs()
+                File(this, "partial").writeText("x")
+            }
+            git_execution(false, "fatal: the remote end hung up unexpectedly")
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+        val logs = mutableListOf<String>()
+
+        val created = flow.clone_with_command(root, "git clone https://github.com/o/repo.git", { logs.add(it) }, {})
+
+        assertThat(created).isNull()
+        assertThat(logs.last()).contains("the remote end hung up")
+        assertThat(File(root, "repo").exists()).isFalse()
+        assertThat(older.isDirectory).isTrue()
+        assertThat(root.deleteRecursively()).isTrue()
     }
 }

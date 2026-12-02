@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,11 +31,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-internal enum class git_clone_mode { STEPS, COMMAND }
+private enum class git_clone_mode { STEPS, COMMAND }
 
 private const val clone_branch_chip_limit = 50
 
-/** 克隆弹层:默认分两步——填仓库地址,下一步后选分支、改目录名再克隆;也可以切到「输入命令」自己写一条 git clone 命令。
+/** 克隆弹层:默认分两步——填仓库地址,下一步后选分支、改目录名再克隆;点底部的「输入指令」可以自己写一条 git clone 命令。
  * 运行中实时展示进度与日志,成功后直接打开克隆出的项目。 */
 @Composable
 internal fun git_clone_view(
@@ -63,7 +64,7 @@ internal fun git_clone_view(
 
     val url = repository_url.trim()
     val url_valid = is_valid_repository_url(url)
-    val command_parts = parse_clone_command(command)
+    val command_parts = parse_clone_command(command.trim())
     val command_valid = command_parts != null && is_valid_repository_url(command_parts.repository)
 
     fun add_log(text: String) {
@@ -106,12 +107,10 @@ internal fun git_clone_view(
             logs = listOf("无法定位项目根目录，请先在首页打开或新建一个项目")
             return
         }
-        val target: File
-        val clone: suspend (on_log: (String) -> Unit, on_progress: (Int) -> Unit) -> Boolean
+        val clone: suspend (on_log: (String) -> Unit, on_progress: (Int) -> Unit) -> File?
         if (mode == git_clone_mode.COMMAND) {
             val parts = command_parts ?: return
             if (!is_valid_repository_url(parts.repository)) return
-            target = File(projects_root, parts.directory.ifBlank { clone_base_name(parts.repository) ?: "github-project" })
             val typed_command = command.trim()
             clone = { on_log, on_progress ->
                 clone_flow.clone_with_command(projects_root, typed_command, on_log, on_progress)
@@ -120,18 +119,19 @@ internal fun git_clone_view(
             if (!url_valid) return
             val base_name = clone_base_name(url) ?: "github-project"
             val wanted_name = sanitize_directory_name(directory_name.ifBlank { base_name }, base_name)
-            target = resolve_clone_target(projects_root, wanted_name)
+            val target = resolve_clone_target(projects_root, wanted_name)
             val chosen_branch = branch.trim()
             clone = { on_log, on_progress ->
-                clone_flow.clone_repository(projects_root, target.name, url, chosen_branch, on_log, on_progress)
+                val cloned = clone_flow.clone_repository(projects_root, target.name, url, chosen_branch, on_log, on_progress)
+                if (cloned) target else null
             }
         }
         running = true
         progress = 0
         logs = emptyList()
         coroutine_scope.launch {
-            val ok = clone({ line -> add_log(line) }, { value -> progress = value })
-            if (!ok) {
+            val target = clone({ line -> add_log(line) }, { value -> progress = value })
+            if (target == null) {
                 running = false
                 return@launch
             }
@@ -166,15 +166,15 @@ internal fun git_clone_view(
         mode == git_clone_mode.COMMAND -> git_clone_command_form(
             command = command,
             command_valid = command_valid,
-            on_mode = { mode = it },
             on_command_change = { command = it },
             on_clone = { start_clone() },
+            on_back = { mode = git_clone_mode.STEPS },
             on_close = { scope.close() }
         )
         step == 1 -> git_clone_address_form(
             address = repository_url,
             address_valid = url_valid,
-            on_mode = { mode = it },
+            on_command = { mode = git_clone_mode.COMMAND },
             on_address_change = { text ->
                 if (looks_like_git_command(text)) {
                     command = text
@@ -188,7 +188,6 @@ internal fun git_clone_view(
         )
         else -> git_clone_details_form(
             url = url,
-            on_mode = { mode = it },
             branch = branch,
             on_branch_change = { branch = it },
             directory_name = directory_name,
@@ -217,37 +216,28 @@ private fun git_clone_form_modifier(): Modifier = Modifier
     .padding(horizontal = 16.dp, vertical = 14.dp)
 
 @Composable
-private fun git_clone_mode_tabs(selected: git_clone_mode, on_select: (git_clone_mode) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        git_chip("分步克隆", selected == git_clone_mode.STEPS) { on_select(git_clone_mode.STEPS) }
-        git_chip("输入命令", selected == git_clone_mode.COMMAND) { on_select(git_clone_mode.COMMAND) }
-    }
-}
-
-@Composable
 internal fun git_clone_address_form(
     address: String,
     address_valid: Boolean,
-    on_mode: (git_clone_mode) -> Unit,
+    on_command: () -> Unit,
     on_address_change: (String) -> Unit,
     on_next: () -> Unit,
     on_close: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Column(modifier = git_clone_form_modifier(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        git_clone_mode_tabs(git_clone_mode.STEPS, on_mode)
         git_field(
             value = address,
             on_value_change = on_address_change,
             placeholder = "https://gitee.com/user/repo",
             caption = "仓库地址",
-            leading_icon = "Link",
             problem = "请输入有效的 Git 仓库地址",
             show_problem = address.isNotBlank() && !address_valid,
-            keyboard_type = KeyboardType.Uri
+            keyboard_type = KeyboardType.Uri,
+            max_lines = 4
         )
         Text(
-            "支持 GitHub/Gitee/GitLab 的 HTTPS 与 SSH 地址，直接粘贴 git clone 命令也可以；仅打开根目录含 go.mod 的项目",
+            "支持 GitHub/Gitee/GitLab 的 HTTPS 与 SSH 地址，直接粘贴 git clone 指令也可以；仅打开根目录含 go.mod 的项目",
             fontSize = 12.sp,
             color = colors.dialog_hint
         )
@@ -255,13 +245,13 @@ internal fun git_clone_address_form(
             clone_button(label = "下一步", modifier = Modifier.weight(1f), enabled = address_valid, emphasized = true, on_click = on_next)
             clone_button(label = "关闭", on_click = on_close)
         }
+        clone_text_button(label = "输入指令", on_click = on_command)
     }
 }
 
 @Composable
 internal fun git_clone_details_form(
     url: String,
-    on_mode: (git_clone_mode) -> Unit,
     branch: String,
     on_branch_change: (String) -> Unit,
     directory_name: String,
@@ -279,7 +269,6 @@ internal fun git_clone_details_form(
     val colors = app_theme_provider.colors
     val default_branch = heads?.default_branch.orEmpty()
     Column(modifier = git_clone_form_modifier(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        git_clone_mode_tabs(git_clone_mode.STEPS, on_mode)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = url,
@@ -360,24 +349,23 @@ internal fun git_clone_details_form(
 internal fun git_clone_command_form(
     command: String,
     command_valid: Boolean,
-    on_mode: (git_clone_mode) -> Unit,
     on_command_change: (String) -> Unit,
     on_clone: () -> Unit,
+    on_back: () -> Unit,
     on_close: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Column(modifier = git_clone_form_modifier(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        git_clone_mode_tabs(git_clone_mode.COMMAND, on_mode)
-        git_section_caption("命令")
+        git_section_caption("指令")
         Spacer(Modifier.height(6.dp))
         git_command_field(
             value = command,
             on_value_change = on_command_change,
-            placeholder = "git clone https://github.com/user/repo.git 目录名",
-            problem = if (command.isNotBlank() && !command_valid) "请输入 git clone 开头的一条命令，后面跟仓库地址" else null
+            placeholder = "git clone https://github.com/user/repo.git",
+            problem = if (command.isNotBlank() && !command_valid) "请输入 git clone 开头的一条指令，后面跟仓库地址" else null
         )
         Text(
-            "在项目目录下执行这一条命令；仓库地址后面可以写目录名，不写就按仓库地址起名。",
+            "在项目目录下执行这一条指令，克隆完成后自动创建并打开项目；仓库地址后面可以写目录名，不写就按仓库地址起名。",
             fontSize = 12.sp,
             color = colors.dialog_hint
         )
@@ -385,7 +373,22 @@ internal fun git_clone_command_form(
             clone_button(label = "克隆", modifier = Modifier.weight(1f), enabled = command_valid, emphasized = true, on_click = on_clone)
             clone_button(label = "关闭", on_click = on_close)
         }
+        clone_text_button(label = "返回填写地址", on_click = on_back)
     }
+}
+
+@Composable
+private fun clone_text_button(label: String, on_click: () -> Unit) {
+    Text(
+        text = label,
+        color = app_theme_provider.colors.editor_icon,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = on_click)
+            .padding(vertical = 8.dp),
+        textAlign = TextAlign.Center
+    )
 }
 
 @Composable
