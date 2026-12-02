@@ -21,7 +21,7 @@ data class plugin_output_channel(
 object plugin_output_channels {
 
     private const val max_lines_per_channel = 1000
-    private const val tasks_channel_name = "tasks"
+    internal const val tasks_channel_name = "tasks"
 
     private val lock = Any()
     private class channel_entry(

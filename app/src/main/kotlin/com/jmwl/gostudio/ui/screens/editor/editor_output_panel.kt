@@ -35,6 +35,7 @@ private val editor_log_time_formatter: DateTimeFormatter = DateTimeFormatter.ofP
 internal class editor_output_panel_state {
     var selected_tab by mutableStateOf(editor_output_tab.Output.key)
     var task_running by mutableStateOf(false)
+    var plugin_task_running by mutableStateOf(false)
     var task_stopping by mutableStateOf(false)
     var output_revision by mutableStateOf(0)
     var dock_level by mutableStateOf(editor_log_dock_level.COLLAPSED)
@@ -142,8 +143,18 @@ internal fun drain_plugin_output_into(
         val fresh = (channel.total - seen).toInt()
         if (fresh <= 0) continue
         val fresh_lines = channel.lines.takeLast(minOf(fresh, channel.lines.size))
-        for (line in fresh_lines) {
-            state.append_plugin_output("${channel.plugin_name} / ${channel.name}", line.text, line.error)
+        if (channel.name == com.jmwl.gostudio.plugins.host.plugin_output_channels.tasks_channel_name) {
+            val tag = "[${channel.plugin_name}] "
+            for (line in fresh_lines) {
+                state.append_output(
+                    line.text.removePrefix(tag),
+                    if (line.error) editor_output_line_level.ERROR else editor_output_line_level.NORMAL
+                )
+            }
+        } else {
+            for (line in fresh_lines) {
+                state.append_plugin_output("${channel.plugin_name} / ${channel.name}", line.text, line.error)
+            }
         }
         state.plugin_output_seen[channel.key] = channel.total
     }

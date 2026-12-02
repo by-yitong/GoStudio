@@ -253,7 +253,7 @@ internal fun editor_log_dock(
                 } else {
                     editor_log_dock_bar(
                         preview = all_lines.lastOrNull { it.text.isNotBlank() }?.text ?: "日志",
-                        running = state.task_running,
+                        running = state.task_running || state.plugin_task_running,
                         error_count = error_count,
                         diagnostic_errors = diagnostic_errors,
                         modifier = Modifier

@@ -11,8 +11,10 @@ import com.jmwl.gostudio.pluginapi.ProcessHandle
 import com.jmwl.gostudio.pluginapi.ProcessSpec
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.TaskSpec
+import com.jmwl.gostudio.pluginapi.TaskHandle
 import com.jmwl.gostudio.pluginapi.Ui
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -23,6 +25,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val SETTING_PACK_AUTO_INSTALL = "packAutoInstall"
+internal const val PACK_TASK_TITLE = "打包 APK"
+
+internal val build_log_env_keys = listOf("GOOS", "GOARCH", "GOARM", "CGO_ENABLED", "CC")
+
+internal fun build_env_summary(env: Map<String, String>): String =
+    build_log_env_keys.mapNotNull { key -> env[key]?.let { "$key=$it" } }.joinToString(" ")
+
+internal fun elapsed_text(nanos: Long): String {
+    val millis = nanos / 1_000_000
+    return when {
+        millis < 1000 -> "$millis 毫秒"
+        millis < 60_000 -> String.format(Locale.ROOT, "%.1f 秒", millis / 1000.0)
+        else -> "${millis / 60_000} 分 ${(millis % 60_000) / 1000} 秒"
+    }
+}
 
 internal class app_ui_commands(private val services: PluginContext) {
 
@@ -169,68 +186,85 @@ internal class app_ui_commands(private val services: PluginContext) {
             val so_command = go_build_command(
                 settings.copy(build_tags = so_build_support.append_build_tag(settings.build_tags, "so"))
             ) + " -buildmode=c-shared -o " + shell_quote(binary.absolutePath) + " " + shell_quote(settings.run_entry)
-            val ok = run_build_task(
-                title = "打包 APK",
-                project = project,
-                command = so_command,
-                working_dir = project.root.absolutePath,
-                env = mapOf("GOOS" to "android", "GOARCH" to "arm64") + so_build_support.cgo_build_environment(
-                    sysroot_guest_dir = so_build_support.SYSROOT_GUEST_DIR,
-                    zig_cache_guest_dir = zig_cache_guest
-                )
+            val build_env = mapOf("GOOS" to "android", "GOARCH" to "arm64") + so_build_support.cgo_build_environment(
+                sysroot_guest_dir = so_build_support.SYSROOT_GUEST_DIR,
+                zig_cache_guest_dir = zig_cache_guest
             )
-            if (!ok) {
-                services.ui.toast("构建失败,打包终止")
-                return
-            }
 
             val effective_package = effective_package_name(settings.package_name, project.name)
             val output_apk = File(bin_dir, project.name + ".apk")
-            val packed = withContext(Dispatchers.IO) {
-                apk_packer.pack(
-                    work_dir = File(services.plugin.dataDir, "cache/apkpack"),
-                    assets_dir = services.plugin.assetsDir,
-                    layout_file = File(project.root, "layout.xml"),
-                    binary_file = binary,
-                    output_apk = output_apk,
-                    app_name = settings.app_name.ifBlank { project.name },
-                    package_name = effective_package,
-                    version_name = settings.version_name,
-                    version_code = settings.version_code,
-                    icon_file = File(project.root, settings.icon_path).takeIf { it.isFile },
-                    image_dir = File(project.root, "images"),
-                    float_dir = File(project.root, "floats"),
-                    audio_dir = File(project.root, "audio"),
-                    signer = pack_signer_of(args.params),
-                    permissions = manifest_permissions_of(services.workspace.config(project))
-                )
-            }
-            packed.fold(
-                onSuccess = { file ->
-                    services.ui.toast("打包完成: ${file.name} (${size_mb(file)}MB)")
-                    if (services.settings.get(SETTING_PACK_AUTO_INSTALL) == true) {
-                        install_apk(file)
-                    } else {
-                        when (services.ui.choose(
-                            "打包完成",
-                            listOf(
-                                Ui.Choice("install", "安装"),
-                                Ui.Choice("export", "导出到下载"),
-                                Ui.Choice("share", "分享")
-                            )
-                        )?.id) {
-                            "install" -> install_apk(file)
-                            "export" -> export_apk(file, project.name, settings.version_name)
-                            "share" -> share_apk(file)
-                        }
+            val app_name = settings.app_name.ifBlank { project.name }
+            val signer = pack_signer_of(args.params)
+            var packed_file: File? = null
+            var pack_error: String? = null
+            val ok = run_task(PACK_TASK_TITLE, project) { task, process_ref ->
+                if (!run_compile(task, process_ref, so_command, project.root.absolutePath, build_env)) {
+                    false
+                } else {
+                    val version = settings.version_name.ifBlank { "1.0" }
+                    task.log("组装 APK: $app_name,包名 $effective_package,版本 $version (${settings.version_code})")
+                    if (signer != null) task.log("签名: 使用项目里配置的签名文件")
+                    val packed = withContext(Dispatchers.IO) {
+                        apk_packer.pack(
+                            work_dir = File(services.plugin.dataDir, "cache/apkpack"),
+                            assets_dir = services.plugin.assetsDir,
+                            layout_file = File(project.root, "layout.xml"),
+                            binary_file = binary,
+                            output_apk = output_apk,
+                            app_name = app_name,
+                            package_name = effective_package,
+                            version_name = settings.version_name,
+                            version_code = settings.version_code,
+                            icon_file = File(project.root, settings.icon_path).takeIf { it.isFile },
+                            image_dir = File(project.root, "images"),
+                            float_dir = File(project.root, "floats"),
+                            audio_dir = File(project.root, "audio"),
+                            signer = signer,
+                            permissions = manifest_permissions_of(services.workspace.config(project))
+                        )
                     }
-                },
-                onFailure = { e ->
-                    val reason = e.message.orEmpty()
+                    packed.fold(
+                        onSuccess = { file ->
+                            packed_file = file
+                            task.log("打包完成: ${file.name} (${size_mb(file)}MB)")
+                            true
+                        },
+                        onFailure = { e ->
+                            pack_error = e.message.orEmpty()
+                            task.error("打包失败: $pack_error")
+                            false
+                        }
+                    )
+                }
+            }
+            if (!ok) {
+                val reason = pack_error
+                if (reason == null) {
+                    services.ui.toast("构建失败,打包终止")
+                } else {
                     services.output.channel("pack").error("打包失败: $reason")
                     services.ui.toast(if (reason.startsWith("签名")) "打包失败: $reason" else "打包失败")
                 }
-            )
+                return
+            }
+            val file = packed_file ?: return
+            services.ui.toast("打包完成: ${file.name} (${size_mb(file)}MB)")
+            if (services.settings.get(SETTING_PACK_AUTO_INSTALL) == true) {
+                install_apk(file)
+            } else {
+                when (services.ui.choose(
+                    "打包完成",
+                    listOf(
+                        Ui.Choice("install", "安装"),
+                        Ui.Choice("export", "导出到下载"),
+                        Ui.Choice("share", "分享")
+                    )
+                )?.id) {
+                    "install" -> install_apk(file)
+                    "export" -> export_apk(file, project.name, settings.version_name)
+                    "share" -> share_apk(file)
+                }
+            }
         } finally {
             busy.set(false)
         }
@@ -311,38 +345,64 @@ internal class app_ui_commands(private val services: PluginContext) {
         }
     }
 
+    private suspend fun run_task(
+        title: String,
+        project: ProjectHandle,
+        block: suspend (task: TaskHandle, process_ref: AtomicReference<ProcessHandle?>) -> Boolean
+    ): Boolean {
+        val process_ref = AtomicReference<ProcessHandle?>(null)
+        val task = services.tasks.start(TaskSpec(title, project, stop = { process_ref.get()?.stop() }))
+        task.log(title)
+        val ok = try {
+            block(task, process_ref)
+        } catch (e: CancellationException) {
+            process_ref.get()?.stop()
+            throw e
+        } catch (e: Exception) {
+            task.error("错误: ${e.message}")
+            false
+        }
+        task.finish(ok)
+        return ok
+    }
+
     private suspend fun run_build_task(
         title: String,
         project: ProjectHandle,
         command: String,
         working_dir: String,
         env: Map<String, String>
+    ): Boolean = run_task(title, project) { task, process_ref ->
+        run_compile(task, process_ref, command, working_dir, env)
+    }
+
+    private suspend fun run_compile(
+        task: TaskHandle,
+        process_ref: AtomicReference<ProcessHandle?>,
+        command: String,
+        working_dir: String,
+        env: Map<String, String>
     ): Boolean {
-        val process_ref = AtomicReference<ProcessHandle?>(null)
-        val task = services.tasks.start(
-            TaskSpec(title, project, stop = { process_ref.get()?.stop() })
+        build_env_summary(env).takeIf { it.isNotEmpty() }?.let { task.log(it) }
+        task.log("$ " + command.replace("$working_dir/", ""))
+        val started = System.nanoTime()
+        val handle = services.processes.start(
+            ProcessSpec(command = command, workingDir = working_dir, env = env)
         )
-        return try {
-            val handle = services.processes.start(
-                ProcessSpec(command = command, workingDir = working_dir, env = env)
-            )
-            process_ref.set(handle)
-            coroutineScope {
-                val stdout_job = launch { for (line in handle.stdout) task.log(line) }
-                val stderr_job = launch { for (line in handle.stderr) task.error(line) }
-                val code = handle.awaitExit()
-                stdout_job.join()
-                stderr_job.join()
-                task.finish(code == 0)
-                code == 0
+        process_ref.set(handle)
+        return coroutineScope {
+            val stdout_job = launch { for (line in handle.stdout) task.log(line) }
+            val stderr_job = launch { for (line in handle.stderr) task.error(line) }
+            val code = handle.awaitExit()
+            stdout_job.join()
+            stderr_job.join()
+            val elapsed = elapsed_text(System.nanoTime() - started)
+            if (code == 0) {
+                task.log("编译完成,用时 $elapsed")
+            } else {
+                task.error("编译失败(退出码 $code),用时 $elapsed")
             }
-        } catch (e: CancellationException) {
-            process_ref.get()?.stop()
-            throw e
-        } catch (e: Exception) {
-            task.error("错误: ${e.message}")
-            task.finish(false)
-            false
+            code == 0
         }
     }
 

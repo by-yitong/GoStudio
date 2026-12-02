@@ -54,6 +54,8 @@ class drain_plugin_output_into_test {
     private val first_id = "ui-drain-a"
     private val truncate_id = "ui-drain-b"
     private val error_id = "ui-drain-c"
+    private val tagged_id = "ui-drain-d"
+    private val channel_id = "ui-drain-e"
 
     @Test
     fun `首次合并全量行且重复收集不重复追加`() {
@@ -61,11 +63,10 @@ class drain_plugin_output_into_test {
         plugin_output_channels.log(first_id, "插件P", "tasks", "line1\nline2", error = false)
 
         drain_plugin_output_into(target, channels_of(first_id))
-        val after_first = target.plugin_lines.size
-        assertThat(after_first).isEqualTo(2)
+        assertThat(target.output_lines.map { it.text }).containsExactly("line1", "line2").inOrder()
 
         drain_plugin_output_into(target, channels_of(first_id))
-        assertThat(target.plugin_lines.size).isEqualTo(2)
+        assertThat(target.output_lines.map { it.text }).containsExactly("line1", "line2").inOrder()
     }
 
     @Test
@@ -75,17 +76,16 @@ class drain_plugin_output_into_test {
             plugin_output_channels.log(truncate_id, "插件P", "tasks", "old-$i", error = false)
         }
         drain_plugin_output_into(target, channels_of(truncate_id))
-        val before = target.plugin_lines.size
-        assertThat(before).isEqualTo(1000)
+        assertThat(target.output_lines.size).isEqualTo(1000)
 
         plugin_output_channels.log(truncate_id, "插件P", "tasks", "new-1", error = false)
         plugin_output_channels.log(truncate_id, "插件P", "tasks", "new-2", error = false)
         drain_plugin_output_into(target, channels_of(truncate_id))
 
-        assertThat(target.plugin_lines.size).isEqualTo(1000)
-        val texts = target.plugin_lines.map { it.text }
-        assertThat(texts.last()).contains("new-2")
-        assertThat(texts[texts.size - 2]).contains("new-1")
+        assertThat(target.output_lines.size).isEqualTo(1000)
+        val texts = target.output_lines.map { it.text }
+        assertThat(texts.last()).isEqualTo("new-2")
+        assertThat(texts[texts.size - 2]).isEqualTo("new-1")
         assertThat(texts.toSet()).hasSize(texts.size)
     }
 
@@ -94,7 +94,19 @@ class drain_plugin_output_into_test {
         val target = state()
         plugin_output_channels.log(error_id, "插件P", "tasks", "boom", error = true)
         drain_plugin_output_into(target, channels_of(error_id))
-        assertThat(target.plugin_lines.single().level).isEqualTo(editor_output_line_level.ERROR)
+        assertThat(target.output_lines.single().level).isEqualTo(editor_output_line_level.ERROR)
+    }
+
+    @Test
+    fun `任务的输出进「输出」页签并去掉插件名前缀,别的通道仍带前缀进「日志」`() {
+        val target = state()
+        plugin_output_channels.log(tagged_id, "插件P", "tasks", "[插件P] 运行 demo\n[插件P] 编译完成", error = false)
+        plugin_output_channels.log(channel_id, "插件P", "pack", "打包失败", error = true)
+
+        drain_plugin_output_into(target, channels_of(tagged_id) + channels_of(channel_id))
+
+        assertThat(target.output_lines.map { it.text }).containsExactly("运行 demo", "编译完成").inOrder()
+        assertThat(target.plugin_lines.map { it.text }).containsExactly("插件P / pack: 打包失败")
     }
 }
 
