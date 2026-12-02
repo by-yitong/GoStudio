@@ -39,6 +39,49 @@ class project_text_search_test {
     }
 
     @Test
+    fun `file name search lists the files whose path matches without reading them`() {
+        file("main.go", "nothing to see")
+        file("layouts/login_layout.xml", "<LinearLayout/>")
+        file("ui/LoginButton.kt", "class LoginButton")
+        File(tmp.root, "images/login.png").apply { parentFile.mkdirs(); writeBytes(byteArrayOf(0, 1, 0, 1)) }
+        file("sdk/button_login.go", "package sdk")
+        assertThat(
+            project_text_search.search(tmp.root, "sdk/login", project_search_options(file_names = true))
+        ).isEmpty()
+        assertThat(
+            project_text_search.search(tmp.root, "sdk", project_search_options(file_names = true)).map { it.file_name }
+        ).containsExactly("button_login.go")
+
+        file("bin/login.go", "login")
+
+        val hits = project_text_search.search(
+            tmp.root, "login", project_search_options(file_names = true), limit = 2
+        )
+
+        assertThat(hits.map { it.relative_path }).containsExactly("images/login.png", "layouts/login_layout.xml").inOrder()
+        val first = hits.first()
+        assertThat(first.preview.substring(first.match_start, first.match_end)).isEqualTo("login")
+        assertThat(first.file_name).isEqualTo("login.png")
+        assertThat(first.line).isEqualTo(1)
+
+        val everything = project_text_search.search(tmp.root, "login", project_search_options(file_names = true))
+        assertThat(everything.map { it.relative_path })
+            .containsExactly("images/login.png", "layouts/login_layout.xml", "sdk/button_login.go", "ui/LoginButton.kt")
+            .inOrder()
+        val sdk_hit = project_text_search.search(tmp.root, "sdk", project_search_options(file_names = true)).single()
+        assertThat(sdk_hit.relative_path).isEqualTo("sdk/button_login.go")
+        assertThat(sdk_hit.preview.substring(sdk_hit.match_start, sdk_hit.match_end)).isEqualTo("sdk")
+
+        assertThat(
+            project_text_search.search(tmp.root, "LOGIN", project_search_options(file_names = true, match_case = true))
+        ).isEmpty()
+        assertThat(
+            project_text_search.search(tmp.root, "^sdk/.*login\\.go$", project_search_options(file_names = true, regex = true))
+                .map { it.relative_path }
+        ).containsExactly("sdk/button_login.go")
+    }
+
+    @Test
     fun `case, whole word and regex options change what matches`() {
         file("a.txt", "Log\nlogin\nLogin\n catalogue\n")
 

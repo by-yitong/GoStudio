@@ -135,7 +135,7 @@ internal fun editor_search_project_panel(
             Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "搜索项目里的文本",
+                        text = if (options.file_names) "按文件名或路径找文件" else "搜索项目里的文本",
                         color = colors.editor_hint,
                         fontSize = 14.sp,
                         maxLines = 1
@@ -180,13 +180,16 @@ internal fun editor_search_project_panel(
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            editor_search_option("文件名", options.file_names) { toggle { copy(file_names = !file_names) } }
             editor_search_option("区分大小写", options.match_case) { toggle { copy(match_case = !match_case) } }
-            editor_search_option("全词", options.whole_word) { toggle { copy(whole_word = !whole_word) } }
-            editor_search_option("正则", options.regex) { toggle { copy(regex = !regex) } }
+            if (!options.file_names) {
+                editor_search_option("全词", options.whole_word) { toggle { copy(whole_word = !whole_word) } }
+                editor_search_option("正则", options.regex) { toggle { copy(regex = !regex) } }
+            }
             Spacer(Modifier.weight(1f))
             if (searched && error == null) {
                 Text(
-                    text = "${hits.size} 处 · ${grouped.size} 个文件",
+                    text = if (options.file_names) "${hits.size} 个文件" else "${hits.size} 处 · ${grouped.size} 个文件",
                     color = colors.editor_hint,
                     fontSize = 11.sp,
                     maxLines = 1
@@ -199,7 +202,7 @@ internal fun editor_search_project_panel(
             }
             !searched && !searching -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "输入关键字,在项目里的代码、布局、配置等文本文件中查找",
+                    if (options.file_names) "输入文件名或路径的一部分，比如 login 或 sdk/ui" else "输入关键字,在项目里的代码、布局、配置等文本文件中查找",
                     color = colors.editor_hint,
                     fontSize = 13.sp
                 )
@@ -211,7 +214,12 @@ internal fun editor_search_project_panel(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp)
             ) {
-                grouped.forEach { (path, file_hits) ->
+                if (options.file_names) {
+                    items(hits, key = { "file-${it.path}" }) { hit ->
+                        editor_search_file_row(hit, on_open_hit)
+                    }
+                }
+                grouped.takeIf { !options.file_names }?.forEach { (path, file_hits) ->
                     item(key = "file-$path") {
                         Row(
                             modifier = Modifier
@@ -253,6 +261,43 @@ internal fun editor_search_project_panel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun editor_search_file_row(hit: project_search_hit, on_open_hit: (project_search_hit) -> Unit) {
+    val colors = app_theme_provider.colors
+    val name_start = hit.relative_path.length - hit.file_name.length
+    val start = (hit.match_start - name_start).coerceAtLeast(0)
+    val end = (hit.match_end - name_start).coerceIn(start, hit.file_name.length)
+    val directory = hit.relative_path.substringBeforeLast('/', "")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { on_open_hit(hit) }
+            .padding(horizontal = 16.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                append(hit.file_name)
+                if (end > start) {
+                    addStyle(SpanStyle(color = colors.title_highlight, fontWeight = FontWeight.SemiBold), start, end)
+                }
+            },
+            color = colors.editor_text,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (directory.isNotEmpty()) {
+            Text(
+                text = directory,
+                color = colors.editor_hint,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

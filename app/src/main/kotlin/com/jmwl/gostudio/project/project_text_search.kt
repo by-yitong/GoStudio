@@ -17,7 +17,8 @@ data class project_search_hit(
 data class project_search_options(
     val match_case: Boolean = false,
     val whole_word: Boolean = false,
-    val regex: Boolean = false
+    val regex: Boolean = false,
+    val file_names: Boolean = false
 )
 
 class project_search_error(message: String) : IllegalArgumentException(message)
@@ -47,6 +48,7 @@ object project_text_search {
         val keyword = query.trim()
         if (keyword.isEmpty() || !root.isDirectory) return emptyList()
         val pattern = pattern_for(keyword, options)
+        if (options.file_names) return search_file_names(root, pattern, limit)
         val hits = ArrayList<project_search_hit>()
         for (file in text_files(root)) {
             if (hits.size >= limit) break
@@ -73,6 +75,30 @@ object project_text_search {
         }
         return hits
     }
+
+    internal fun search_file_names(root: File, pattern: Pattern, limit: Int): List<project_search_hit> =
+        root.walkTopDown()
+            .onEnter { directory -> directory == root || is_searchable_dir(directory) }
+            .filter { it.isFile }
+            .mapNotNull { file ->
+                val relative = file.relativeToOrSelf(root).invariantSeparatorsPath
+                val name_offset = relative.length - file.name.length
+                val in_name = pattern.matcher(file.name).takeIf { it.find() }
+                val in_path = if (in_name == null) pattern.matcher(relative).takeIf { it.find() } else null
+                if (in_name == null && in_path == null) return@mapNotNull null
+                project_search_hit(
+                    path = file.absolutePath,
+                    relative_path = relative,
+                    file_name = file.name,
+                    line = 1,
+                    preview = relative,
+                    match_start = (in_name?.start() ?: in_path!!.start()) + if (in_name != null) name_offset else 0,
+                    match_end = (in_name?.end() ?: in_path!!.end()) + if (in_name != null) name_offset else 0
+                )
+            }
+            .sortedWith(compareBy<project_search_hit> { it.relative_path.count { c -> c == '/' } }.thenBy { it.relative_path })
+            .take(limit)
+            .toList()
 
     internal fun pattern_for(keyword: String, options: project_search_options): Pattern {
         val body = if (options.regex) keyword else Pattern.quote(keyword)
