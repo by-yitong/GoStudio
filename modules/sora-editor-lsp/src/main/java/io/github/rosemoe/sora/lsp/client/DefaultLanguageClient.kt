@@ -24,6 +24,8 @@
 
 package io.github.rosemoe.sora.lsp.client
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import io.github.rosemoe.sora.lsp.events.EventContext
 import io.github.rosemoe.sora.lsp.events.EventType
@@ -44,6 +46,8 @@ import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.services.LanguageClient
 import java.net.URI
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 
 open class DefaultLanguageClient(protected val context: ClientContext) :
@@ -51,13 +55,10 @@ open class DefaultLanguageClient(protected val context: ClientContext) :
 
     override fun applyEdit(params: ApplyWorkspaceEditParams): CompletableFuture<ApplyWorkspaceEditResponse> {
         val project = context.project ?: return CompletableFuture.completedFuture(null)
-        val eventContext = EventContext().apply {
-            put("arg-0", params.edit)
-            put("lsp-project", context.project)
-        }
+        val eventContext = apply_edit_context(params, project)
 
         try {
-            project.eventEmitter.emit(EventType.workSpaceApplyEdit, eventContext, true)
+            run_on_main_thread { project.eventEmitter.emit(EventType.workSpaceApplyEdit, eventContext, true) }
 
             return CompletableFuture.completedFuture(
                 ApplyWorkspaceEditResponse(true)
@@ -137,4 +138,40 @@ open class DefaultLanguageClient(protected val context: ClientContext) :
     companion object {
         private const val TAG = "DefaultLanguageClient"
     }
+}
+
+internal fun apply_edit_context(params: ApplyWorkspaceEditParams, project: io.github.rosemoe.sora.lsp.editor.LspProject): EventContext =
+    EventContext().apply {
+        put("arg-0", params.edit)
+        put(ApplyWorkspaceEditParams::class.java.name, params)
+        put("lsp-project", project)
+    }
+
+internal var main_thread_wait_seconds = 5L
+internal var on_main_thread: () -> Boolean = { Looper.myLooper() == Looper.getMainLooper() }
+internal var post_to_main_thread: (() -> Unit) -> Boolean = { block -> Handler(Looper.getMainLooper()).post(block) }
+
+internal fun run_on_main_thread(block: () -> Unit) {
+    if (on_main_thread()) {
+        block()
+        return
+    }
+    val done = CountDownLatch(1)
+    var failure: Throwable? = null
+    if (!post_to_main_thread {
+            try {
+                block()
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                done.countDown()
+            }
+        }
+    ) {
+        throw IllegalStateException("cannot reach the main thread to apply an edit")
+    }
+    if (!done.await(main_thread_wait_seconds, TimeUnit.SECONDS)) {
+        throw IllegalStateException("applying an edit on the main thread timed out")
+    }
+    failure?.let { throw it }
 }

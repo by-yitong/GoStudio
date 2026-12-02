@@ -161,6 +161,7 @@ class editor_quick_fix_controller(
 
     private fun open_actions() {
         val diagnostic = fixable_diagnostic ?: return
+        bulb?.dismiss()
         on_ready(diagnostic, fixable_actions)
     }
 }

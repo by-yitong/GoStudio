@@ -64,6 +64,7 @@ import com.jmwl.gostudio.lsp.gopls.translation.gopls_translation_settings
 import com.jmwl.gostudio.lsp.gopls.apply_code_action
 import com.jmwl.gostudio.lsp.gopls.current_diagnostics
 import com.jmwl.gostudio.lsp.gopls.is_hover_available
+import com.jmwl.gostudio.lsp.gopls.on_diagnostics_published
 import com.jmwl.gostudio.lsp.gopls.warm_up_analysis
 import com.jmwl.gostudio.lsp.gopls.request_code_actions
 import com.jmwl.gostudio.lsp.gopls.request_definition
@@ -131,6 +132,7 @@ class editor_activity : ComponentActivity() {
     /** 当前文件的 gopls 诊断（问题页签 + 诊断弹层数据源） */
     private var file_diagnostics by mutableStateOf(emptyList<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic>())
     private var diagnostics_job: Job? = null
+    private var diagnostics_subscription: (() -> Unit)? = null
     /** 诊断详情弹层状态 */
     private var sheet_diagnostic by mutableStateOf<com.jmwl.gostudio.lsp.gopls.gopls_diagnostic?>(null)
     private var sheet_actions by mutableStateOf(emptyList<com.jmwl.gostudio.lsp.gopls.gopls_code_action>())
@@ -312,6 +314,8 @@ class editor_activity : ComponentActivity() {
             com.jmwl.gostudio.plugins.host.editor_project_state.clear(this)
         }
         editor_file_opener.unregister(file_opener_registration, isChangingConfigurations)
+        diagnostics_subscription?.invoke()
+        diagnostics_subscription = null
         editor_recovery_job?.cancel()
         flush_editor_recovery_drafts()
         persist_editor_session()
@@ -487,7 +491,10 @@ class editor_activity : ComponentActivity() {
                 actions = sheet_actions,
                 actions_loading = sheet_actions_loading,
                 on_apply_action = { action -> apply_diagnostic_action(action) },
-                on_dismiss = { sheet_diagnostic = null }
+                on_dismiss = {
+                    sheet_diagnostic = null
+                    quick_fix_controller.recheck()
+                }
             )
         }
 
@@ -2095,6 +2102,10 @@ class editor_activity : ComponentActivity() {
                         }
                     }
                 }
+                diagnostics_subscription?.invoke()
+                diagnostics_subscription = go_project.on_diagnostics_published(file) {
+                    runOnUiThread { schedule_diagnostics_refresh(400L) }
+                }
             }
             if (lsp_editor == null || !lsp_editor.isConnected) {
                 output_panel_state.append_log("${language.name}: 正在连接 ${file.name}")
@@ -2227,18 +2238,22 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    /** 应用快速修复后：关闭弹层并延时刷新诊断。 */
+    /** 应用快速修复后：关闭弹层，等修复执行完再延时刷新诊断；执行失败时提示。 */
     private fun apply_diagnostic_action(action: com.jmwl.gostudio.lsp.gopls.gopls_code_action) {
         val project = go_lsp_project()
         val path = state.current_file_path
-        if (project != null && path != null) {
-            val ok = runCatching { project.apply_code_action(File(path), action) }.getOrDefault(false)
-            if (!ok) {
-                app_toast.show(this, "修复应用失败", app_toast.LENGTH_SHORT)
-            }
-        }
         sheet_diagnostic = null
-        schedule_diagnostics_refresh()
+        if (project == null || path == null) {
+            app_toast.show(this, "修复应用失败", app_toast.LENGTH_SHORT)
+            return
+        }
+        lifecycleScope.launch {
+            val ok = project.apply_code_action(File(path), action)
+            if (!ok) {
+                app_toast.show(this@editor_activity, "修复应用失败", app_toast.LENGTH_SHORT)
+            }
+            schedule_diagnostics_refresh()
+        }
     }
 
     private suspend fun search_project(
