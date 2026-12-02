@@ -96,7 +96,7 @@ class git_clone_flow_test {
         assertThat(ok).isTrue()
         assertThat(target.exists()).isTrue()
         assertThat(File(target, "go.mod").isFile).isTrue()
-        assertThat(progress.last()).isEqualTo(88)
+        assertThat(progress.last()).isEqualTo(92)
         assertThat(logs).contains("仓库：https://github.com/o/repo")
         assertThat(logs).contains("目标：repo")
         assertThat(root.deleteRecursively()).isTrue()
@@ -240,6 +240,49 @@ class git_clone_flow_test {
         assertThat(refused_logs.single()).contains("mine 已经存在")
         assertThat(runner.commands).hasSize(1)
         assertThat(File(root, "mine/go.mod").isFile).isTrue()
+        assertThat(root.deleteRecursively()).isTrue()
+    }
+
+    @Test
+    fun `clone progress follows the download and is capped until the repository is checked`() = runBlocking {
+        val root = temp_root()
+        val runner = object : git_stream_executor {
+            override suspend fun execute(
+                command: String,
+                working_dir: String?,
+                env: Map<String, String>,
+                timeout_ms: Long,
+                on_log: (String) -> Unit
+            ): git_execution = error("the clone should ask for progress")
+
+            override suspend fun execute_with_progress(
+                command: String,
+                working_dir: String?,
+                env: Map<String, String>,
+                timeout_ms: Long,
+                on_log: (String) -> Unit,
+                on_progress: (git_progress) -> Unit
+            ): git_execution {
+                on_progress(git_progress("receiving", 10))
+                on_progress(git_progress("receiving", 80))
+                on_progress(git_progress("receiving", 30))
+                on_progress(git_progress("resolving", 100))
+                File(root, "repo").apply {
+                    mkdirs()
+                    File(this, "go.mod").writeText("module demo")
+                }
+                return git_execution(true, "")
+            }
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+        val progress = mutableListOf<Int>()
+        val stages = mutableListOf<String>()
+
+        val ok = flow.clone_repository(root, "repo", "https://github.com/o/repo", "", {}, { progress.add(it) }, { stages.add(it) })
+
+        assertThat(ok).isTrue()
+        assertThat(progress).containsExactly(8, 20, 59, 88, 90, 92).inOrder()
+        assertThat(stages).containsExactly("接收对象 10%", "接收对象 80%", "接收对象 30%", "解析增量 100%").inOrder()
         assertThat(root.deleteRecursively()).isTrue()
     }
 

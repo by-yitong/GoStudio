@@ -9,7 +9,7 @@ import java.io.File
 private const val clone_timeout_millis = 600_000L
 private const val remote_heads_timeout_millis = 20_000L
 
-class git_clone_flow(
+internal class git_clone_flow(
     private val runner: git_stream_executor,
     private val auth: git_auth_manager,
     private val is_git_available: suspend () -> Boolean
@@ -22,7 +22,8 @@ class git_clone_flow(
         repository_url: String,
         branch: String,
         on_log: (String) -> Unit,
-        on_progress: (Int) -> Unit
+        on_progress: (Int) -> Unit,
+        on_stage: (String) -> Unit = {}
     ): Boolean {
         if (!is_git_available()) {
             on_log("Git 未安装，请先到「工具」页安装 Git")
@@ -34,7 +35,7 @@ class git_clone_flow(
         return try {
             finish_clone(
                 project_dir,
-                run_command(projects_root, clone_command_text(repository_url, branch, destination_name), on_log, on_progress),
+                run_command(projects_root, clone_command_text(repository_url, branch, destination_name), on_log, on_progress, on_stage),
                 on_log,
                 on_progress
             )
@@ -48,7 +49,8 @@ class git_clone_flow(
         projects_root: File,
         command: String,
         on_log: (String) -> Unit,
-        on_progress: (Int) -> Unit
+        on_progress: (Int) -> Unit,
+        on_stage: (String) -> Unit = {}
     ): File? {
         val typed = command.trim()
         val parts = parse_clone_command(typed)
@@ -74,14 +76,13 @@ class git_clone_flow(
         val line = "git -c core.quotepath=false -c color.ui=never $arguments" +
             if (parts.directory.isBlank()) " ${shell_quote(directory)}" else ""
         return try {
-            val cloned = run_command(projects_root, line, on_log, on_progress)
+            val cloned = run_command(projects_root, line, on_log, on_progress, on_stage)
             val created = withContext(Dispatchers.IO) { directories_created_since(projects_root, before) }
             if (!cloned) {
                 on_progress(100)
                 withContext(Dispatchers.IO) { created.forEach { it.deleteRecursively() } }
                 return null
             }
-            on_progress(70)
             val project_dir = withContext(Dispatchers.IO) {
                 (listOf(expected) + created.filter { it != expected }).firstOrNull { has_go_mod(it) }
             }
@@ -91,7 +92,7 @@ class git_clone_flow(
                 withContext(Dispatchers.IO) { created.forEach { it.deleteRecursively() } }
                 return null
             }
-            on_progress(88)
+            on_progress(92)
             project_dir
         } catch (error: CancellationException) {
             withContext(NonCancellable + Dispatchers.IO) {
@@ -128,20 +129,30 @@ class git_clone_flow(
         projects_root: File,
         command: String,
         on_log: (String) -> Unit,
-        on_progress: (Int) -> Unit
+        on_progress: (Int) -> Unit,
+        on_stage: (String) -> Unit
     ): Boolean {
         on_progress(8)
-        val execution = runner.execute(
+        var shown = 8
+        val execution = runner.execute_with_progress(
             command = command,
             working_dir = projects_root.absolutePath,
             env = auth.authentication_environment(),
             timeout_ms = clone_timeout_millis,
             on_log = on_log
-        )
+        ) { progress ->
+            on_stage(git_progress_label(progress))
+            val value = clone_progress_percent(progress).coerceIn(10, 88)
+            if (value > shown) {
+                shown = value
+                on_progress(value)
+            }
+        }
         if (!execution.ok) {
             on_log(execution.output.ifBlank { "克隆失败" })
             return false
         }
+        on_progress(90)
         return true
     }
 
@@ -156,7 +167,6 @@ class git_clone_flow(
             withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
             return false
         }
-        on_progress(70)
         val is_project = withContext(Dispatchers.IO) { has_go_mod(project_dir) }
         if (!is_project) {
             on_progress(100)
@@ -164,7 +174,7 @@ class git_clone_flow(
             withContext(Dispatchers.IO) { project_dir.deleteRecursively() }
             return false
         }
-        on_progress(88)
+        on_progress(92)
         return true
     }
 

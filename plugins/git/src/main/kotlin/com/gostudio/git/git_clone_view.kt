@@ -60,6 +60,7 @@ internal fun git_clone_view(
     var command by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
+    var progress_stage by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf(listOf<String>()) }
 
     val url = repository_url.trim()
@@ -113,7 +114,9 @@ internal fun git_clone_view(
             if (!is_valid_repository_url(parts.repository)) return
             val typed_command = command.trim()
             clone = { on_log, on_progress ->
-                clone_flow.clone_with_command(projects_root, typed_command, on_log, on_progress)
+                clone_flow.clone_with_command(projects_root, typed_command, on_log, on_progress) { stage ->
+                    progress_stage = stage
+                }
             }
         } else {
             if (!url_valid) return
@@ -122,12 +125,15 @@ internal fun git_clone_view(
             val target = resolve_clone_target(projects_root, wanted_name)
             val chosen_branch = branch.trim()
             clone = { on_log, on_progress ->
-                val cloned = clone_flow.clone_repository(projects_root, target.name, url, chosen_branch, on_log, on_progress)
+                val cloned = clone_flow.clone_repository(projects_root, target.name, url, chosen_branch, on_log, on_progress) { stage ->
+                    progress_stage = stage
+                }
                 if (cloned) target else null
             }
         }
         running = true
         progress = 0
+        progress_stage = ""
         logs = emptyList()
         coroutine_scope.launch {
             val target = clone({ line -> add_log(line) }, { value -> progress = value })
@@ -153,6 +159,7 @@ internal fun git_clone_view(
     if (running || logs.isNotEmpty()) {
         git_clone_progress_form(
             progress = progress.takeIf { running },
+            stage = progress_stage.takeIf { running && it.isNotBlank() },
             running = running,
             logs = logs,
             list_state = list_state,
@@ -385,6 +392,7 @@ private fun clone_text_button(label: String, on_click: () -> Unit) {
 @Composable
 internal fun git_clone_progress_form(
     progress: Int?,
+    stage: String?,
     running: Boolean,
     logs: List<String>,
     list_state: LazyListState,
@@ -395,15 +403,23 @@ internal fun git_clone_progress_form(
     val colors = app_theme_provider.colors
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (progress != null) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = colors.dialog_clone_bg,
-                trackColor = colors.dialog_hint.copy(alpha = 0.3f)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = colors.dialog_clone_bg,
+                    trackColor = colors.dialog_hint.copy(alpha = 0.3f)
+                )
+                Text(
+                    text = stage ?: "$progress%",
+                    color = colors.dialog_hint,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
         }
         Box(
             modifier = Modifier

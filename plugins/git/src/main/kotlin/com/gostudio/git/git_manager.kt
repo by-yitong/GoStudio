@@ -13,8 +13,8 @@ fun interface git_executor {
     ): git_execution
 }
 
-/** 边执行边输出日志的执行抽象:真实实现走 Processes.start,克隆用它拿实时日志。 */
-fun interface git_stream_executor {
+/** 边执行边输出日志的执行抽象:真实实现走 Processes.start,克隆用它拿实时日志;能识别 git 进度的实现再覆盖 [execute_with_progress]。 */
+internal fun interface git_stream_executor {
     suspend fun execute(
         command: String,
         working_dir: String?,
@@ -22,6 +22,15 @@ fun interface git_stream_executor {
         timeout_ms: Long,
         on_log: (String) -> Unit
     ): git_execution
+
+    suspend fun execute_with_progress(
+        command: String,
+        working_dir: String?,
+        env: Map<String, String>,
+        timeout_ms: Long,
+        on_log: (String) -> Unit,
+        on_progress: (git_progress) -> Unit
+    ): git_execution = execute(command, working_dir, env, timeout_ms, on_log)
 }
 
 /** git 变更条目:path 相对项目根。 */
@@ -33,14 +42,18 @@ data class git_change_entry(
     val is_untracked: Boolean get() = worktree_status == '?'
     val is_staged: Boolean get() = staged_status != ' ' && staged_status != '?'
     val is_modified: Boolean get() = worktree_status != ' ' && worktree_status != '?'
+    val is_conflicted: Boolean get() = git_unmerged_codes.contains("$staged_status$worktree_status")
 }
+
+internal val git_unmerged_codes = setOf("DD", "AU", "UD", "UA", "DU", "AA", "UU")
 
 data class git_status_result(
     val branch: String,
     val entries: List<git_change_entry>,
     val ahead_count: Int = 0,
     val behind_count: Int = 0,
-    val upstream: String = ""
+    val upstream: String = "",
+    val merging: Boolean = false
 )
 
 /** 规整单行输出：去掉行首回车，空行返回 null。 */
@@ -236,7 +249,25 @@ class git_manager(
     suspend fun status(project_root: String): git_status_result {
         val (ok, out) = run_git(project_root, "status --porcelain=v1 -b")
         if (!ok) return git_status_result("", emptyList())
-        return parse_status_output(out)
+        return parse_status_output(out).copy(merging = merge_in_progress(project_root))
+    }
+
+    suspend fun merge_in_progress(project_root: String): Boolean =
+        run_git(project_root, "rev-parse -q --verify MERGE_HEAD", timeout_ms = 8_000L).first
+
+    suspend fun resolve_conflict(project_root: String, take_remote: Boolean, paths: List<String>): Boolean {
+        if (paths.isEmpty()) return false
+        val side = if (take_remote) "--theirs" else "--ours"
+        return run_git(project_root, "checkout $side -- ${quote_paths(paths)}", timeout_ms = 15_000L).first
+    }
+
+    suspend fun abort_merge(project_root: String): Boolean =
+        run_git(project_root, "merge --abort", timeout_ms = 30_000L).first
+
+    suspend fun complete_merge(project_root: String, message: String): Boolean {
+        val text = message.trim()
+        val args = if (text.isEmpty()) "commit --no-edit" else "commit -m ${shell_quote(text)} --no-status"
+        return run_git(project_root, args, timeout_ms = 30_000L).first
     }
 
     /**

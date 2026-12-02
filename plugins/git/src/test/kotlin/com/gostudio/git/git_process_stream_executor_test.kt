@@ -73,6 +73,33 @@ class git_process_stream_executor_test {
     }
 
     @Test
+    fun `progress lines are reported once per step and kept out of the log`() = runBlocking<Unit> {
+        val handle = fake_process_handle()
+        val logs = mutableListOf<String>()
+        val reported = mutableListOf<git_progress>()
+        val executor = git_process_stream_executor(fake_processes(handle))
+        handle.finish(
+            0,
+            err = listOf(
+                "Cloning into 'repo'...\r",
+                "remote: Enumerating objects: 5, done.\nReceiving objects:  20% (1/5)\rReceiving objects:  20% (1/5)\rReceiving objects:  40% (2/5), 1 KiB | 0 bytes/s\r",
+                "Resolving deltas:  50% (1/2)\rResolving deltas: 100% (2/2), done.",
+                "fatal-looking text: Receiving objects: not a number"
+            )
+        )
+        val execution = executor.execute_with_progress("git clone x", null, emptyMap(), 5_000L, { logs.add(it) }) { reported.add(it) }
+
+        assertThat(execution.ok).isTrue()
+        assertThat(reported).containsExactly(
+            git_progress("receiving", 20),
+            git_progress("receiving", 40),
+            git_progress("resolving", 50),
+            git_progress("resolving", 100)
+        ).inOrder()
+        assertThat(logs).containsExactly("Cloning into 'repo'...", "remote: Enumerating objects: 5, done.", "fatal-looking text: Receiving objects: not a number")
+    }
+
+    @Test
     fun `failure exit code is not ok`() = runBlocking {
         val handle = fake_process_handle()
         val executor = git_process_stream_executor(fake_processes(handle))
