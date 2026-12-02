@@ -27,7 +27,7 @@
 | APK 签名库 | `com.android.tools.build:apksig` | 打 APK 用 |
 | HTTP 客户端 | `com.squareup.okhttp3:okhttp`、`com.squareup.okio:okio` | 网络请求(okhttp 的运行依赖就是 okio) |
 | JSON 解析 | `com.google.code.gson:gson` | Gson 反射解析(带 TypeToken 泛型的用法两边都可用) |
-| 界面工具包 | `compileOnly(project(":modules:ui-kit"))` | 包 `com.jmwl.gostudio.ui.theme.*`(`app_theme_provider.colors` 色板、`motion` 动效参数)与 `com.jmwl.gostudio.ui.components.*`(`sub_page_top_bar` 顶栏、`entrance_slide_up` / `entrance_pop` 入场动效、`page_motion` 子页面推入 / 返回转场、`highlight_code` 代码着色、`gostudio_code_editor` 代码编辑器),界面风格与宿主一致 |
+| 界面工具包 | `compileOnly(project(":modules:ui-kit"))` | 包 `com.jmwl.gostudio.ui.theme.*`(`app_theme_provider.colors` 色板、`motion` 动效参数)与 `com.jmwl.gostudio.ui.components.*`(`sub_page_top_bar` 顶栏、`entrance_slide_up` / `entrance_pop` 入场动效、`page_motion` 子页面推入 / 返回转场、`highlight_code` 代码着色、`gostudio_code_editor` 代码编辑器、`app_text_field` 文本输入框),界面风格与宿主一致。文本输入框统一用 `app_text_field`:没有边框的填充样式,颜色取自 App 主题,不要自己给输入框配边框 |
 
 同一家还有宿主**没有**带的构件,别写 `compileOnly`,写 `implementation` 随包分发:比如 `org.jetbrains.kotlin:kotlin-reflect`、`org.jetbrains.kotlinx:kotlinx-coroutines-guava / rx2 / rx3 / play-services`、compose 的 `material3-adaptive` 与 `material3-windowsizeclass`。`androidx.navigation` 宿主也不保留,但它带的资源文件不随插件包分发,实际用起来容易缺资源,不建议在插件里用。
 
