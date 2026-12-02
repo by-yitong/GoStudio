@@ -147,4 +147,113 @@ class git_clone_flow_test {
         assertThat(runner.commands.single()).contains("--branch 'dev 1' ")
         assertThat(root.deleteRecursively()).isTrue()
     }
+
+    @Test
+    fun `remote heads asks the repository for branches without cloning`() = runBlocking {
+        val runner = fake_stream_runner {
+            git_execution(
+                true,
+                "ref: refs/heads/main\tHEAD\n" +
+                    "111111\tHEAD\n" +
+                    "222222\trefs/heads/HEAD\n" +
+                    "333333\trefs/heads/main\n" +
+                    "444444\trefs/heads/dev\n" +
+                    "555555\trefs/pull/7/head\n" +
+                    "666666\trefs/tags/v1.0\r\n"
+            )
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+
+        val result = flow.remote_heads("https://github.com/o/repo", "/home/gostudio/projects")
+
+        assertThat(runner.commands.single()).isEqualTo(
+            "git -c core.quotepath=false ls-remote --symref https://github.com/o/repo HEAD 'refs/heads/*'"
+        )
+        assertThat(result.problem).isNull()
+        assertThat(result.heads).isEqualTo(git_remote_heads("main", listOf("main", "dev")))
+    }
+
+    @Test
+    fun `remote heads reports why it failed and skips invalid addresses`() = runBlocking {
+        val runner = fake_stream_runner { git_execution(false, "fatal: Authentication failed for 'https://x'\n") }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+
+        val failed = flow.remote_heads("https://github.com/o/repo", null)
+        val skipped = flow.remote_heads("not a url", null)
+
+        assertThat(failed.heads).isNull()
+        assertThat(failed.problem).isEqualTo("fatal: Authentication failed for 'https://x'")
+        assertThat(skipped).isEqualTo(git_remote_heads_result(null, null))
+        assertThat(runner.commands).hasSize(1)
+    }
+
+    @Test
+    fun `remote heads maps the shared timeout text`() = runBlocking {
+        val runner = fake_stream_runner { git_execution(false, "克隆超时") }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+
+        assertThat(flow.remote_heads("git@github.com:o/repo.git", null).problem).isEqualTo("连接超时")
+        assertThat(runner.commands.single()).contains("ls-remote --symref git@github.com:o/repo.git")
+    }
+
+    @Test
+    fun `typed clone command runs as written with host options first`() = runBlocking {
+        val root = temp_root()
+        val runner = fake_stream_runner {
+            File(root, "repo").apply {
+                mkdirs()
+                File(this, "go.mod").writeText("module demo")
+            }
+            git_execution(true, "")
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+
+        val ok = flow.clone_with_command(root, "git clone --recurse-submodules -b 'release 1' https://github.com/o/repo.git", {}, {})
+
+        assertThat(ok).isTrue()
+        assertThat(runner.commands.single()).isEqualTo(
+            "git -c core.quotepath=false -c color.ui=never clone --recurse-submodules -b 'release 1' " +
+                "https://github.com/o/repo.git repo"
+        )
+        assertThat(root.deleteRecursively()).isTrue()
+    }
+
+    @Test
+    fun `typed clone command keeps the directory the user wrote and refuses one that is not empty`() = runBlocking {
+        val root = temp_root()
+        val runner = fake_stream_runner {
+            File(root, "mine/go.mod").writeText("module demo")
+            git_execution(true, "")
+        }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+        File(root, "mine").apply { mkdirs() }
+
+        val ok = flow.clone_with_command(root, "git clone git@github.com:o/repo.git mine", {}, {})
+        val refused_logs = mutableListOf<String>()
+        val refused = flow.clone_with_command(root, "git clone https://github.com/o/repo.git mine", { refused_logs.add(it) }, {})
+
+        assertThat(ok).isTrue()
+        assertThat(runner.commands.first()).isEqualTo(
+            "git -c core.quotepath=false -c color.ui=never clone git@github.com:o/repo.git mine"
+        )
+        assertThat(refused).isFalse()
+        assertThat(refused_logs.single()).contains("mine 已经存在")
+        assertThat(runner.commands).hasSize(1)
+        assertThat(File(root, "mine/go.mod").isFile).isTrue()
+        assertThat(root.deleteRecursively()).isTrue()
+    }
+
+    @Test
+    fun `typed command that is not a clone command is rejected before running anything`() = runBlocking {
+        val root = temp_root()
+        val runner = fake_stream_runner { git_execution(true, "") }
+        val flow = git_clone_flow(runner, new_auth(), { true })
+        val logs = mutableListOf<String>()
+
+        val ok = flow.clone_with_command(root, "rm -rf /", { logs.add(it) }, {})
+
+        assertThat(ok).isFalse()
+        assertThat(runner.commands).isEmpty()
+        assertThat(logs.single()).contains("git clone")
+    }
 }
