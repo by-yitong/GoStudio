@@ -73,7 +73,29 @@ internal fun git_failure_summary(output: String): String {
 }
 
 internal fun git_failure_message(prefix: String, detail: String): String =
-    if (detail.isBlank()) "$prefix，请查看日志" else "$prefix：$detail"
+    if (detail.isBlank()) "$prefix，请查看日志" else "$prefix：$detail" + (git_failure_hint(detail)?.let { "（$it）" } ?: "")
+
+internal fun git_failure_hint(detail: String): String? {
+    val lowered = detail.lowercase()
+    return when {
+        "fetch first" in lowered || "non-fast-forward" in lowered -> "远程有你本地没有的提交，先拉取再推送"
+        "authentication failed" in lowered || "could not read username" in lowered ||
+            "invalid username or password" in lowered || "permission denied" in lowered ||
+            "403" in lowered -> "到「设置 → Git」里检查登录方式"
+        "could not resolve host" in lowered || "failed to connect" in lowered ||
+            "connection timed out" in lowered || "network is unreachable" in lowered ||
+            "connection refused" in lowered -> "检查网络；连不上 GitHub 时在「设置 → Git」里填代理"
+        "local changes" in lowered && "overwritten" in lowered -> "先提交或贮藏这些改动"
+        "ssl" in lowered || "certificate" in lowered -> "在「设置 → Git」里检查代理地址"
+        else -> null
+    }
+}
+
+internal fun git_fetch_notice(output: String): String =
+    if (output.isBlank()) "远程没有新提交" else "已获取远程的更新"
+
+internal fun git_pull_notice(output: String): String =
+    if (output.contains("already up to date", ignoreCase = true)) "已是最新" else "已拉取并合并"
 
 internal fun git_local_path_remote(url: String): Boolean {
     val value = url.trim()
@@ -107,6 +129,13 @@ class git_manager(
 ) {
 
     private var last_failure = ""
+    private var last_output = ""
+
+    fun take_output(): String {
+        val output = last_output
+        last_output = ""
+        return output
+    }
 
     fun failure_detail(): String {
         val detail = git_failure_summary(last_failure)
@@ -396,6 +425,7 @@ class git_manager(
             log(true, "git $args => no")
             return
         }
+        last_output = output
         if (!ok) last_failure = output
         val summary = output.lineSequence().take(20).joinToString("\n")
         if (ok) {

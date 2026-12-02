@@ -365,9 +365,11 @@ class git_manager_test {
         assertThat(manager.status("/p").branch).isEmpty()
         assertThat(manager.failure_detail()).isEqualTo("! [rejected] master -> master (fetch first)")
         assertThat(manager.failure_detail()).isEmpty()
+        assertThat(manager.take_output()).isEmpty()
 
         assertThat(manager.remotes("/p")).isEmpty()
         assertThat(manager.failure_detail()).isEmpty()
+        assertThat(manager.take_output()).isEqualTo("")
     }
 
     @Test

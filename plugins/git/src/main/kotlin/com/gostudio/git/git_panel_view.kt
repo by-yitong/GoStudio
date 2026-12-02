@@ -59,6 +59,7 @@ import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -113,6 +114,7 @@ internal fun git_panel_view(
     var stashes by remember { mutableStateOf<List<git_stash_entry>>(emptyList()) }
     var operation_busy by remember { mutableStateOf(false) }
     var operation_error by remember { mutableStateOf<String?>(null) }
+    var operation_notice by remember { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf(false) }
     var commit_message by remember { mutableStateOf("") }
     var committing by remember { mutableStateOf(false) }
@@ -229,6 +231,7 @@ internal fun git_panel_view(
         if (operation_busy) return
         operation_busy = true
         operation_error = null
+        operation_notice = null
         coroutine_scope.launch {
             val ok = action()
             operation_busy = false
@@ -245,6 +248,7 @@ internal fun git_panel_view(
         if (operation_busy) return
         operation_busy = true
         operation_error = null
+        operation_notice = null
         coroutine_scope.launch {
             val ok = action()
             operation_busy = false
@@ -318,12 +322,15 @@ internal fun git_panel_view(
             operation_error = it
             return
         }
+        var pushed_to = ""
         run_repo_action(
             action = {
                 val status = manager.status(project_root_path)
                 status.branch.isNotBlank() &&
                     manager.push_to(project_root_path, remote, status.branch, set_upstream = status.upstream.isBlank())
+                        .also { if (it) pushed_to = "$remote/${status.branch}" }
             },
+            on_success = { operation_notice = "已推送到 $pushed_to" },
             failure = "推送失败"
         )
     }
@@ -337,6 +344,7 @@ internal fun git_panel_view(
         if (operation_busy) return
         operation_busy = true
         operation_error = null
+        operation_notice = null
         coroutine_scope.launch {
             val status = manager.status(project_root_path)
             val result = history.pull_merge(
@@ -347,12 +355,10 @@ internal fun git_panel_view(
             val detail = manager.failure_detail()
             operation_busy = false
             read_status()
-            if (!result.ok) {
-                operation_error = if (result.conflict_paths.isEmpty()) {
-                    git_failure_message("拉取失败", detail)
-                } else {
-                    "拉取时有 ${result.conflict_paths.size} 个文件冲突，在「有冲突」里逐个选择保留哪一边，再完成合并"
-                }
+            if (!result.ok && result.conflict_paths.isEmpty()) {
+                operation_error = git_failure_message("拉取失败", detail)
+            } else if (result.ok) {
+                operation_notice = git_pull_notice(result.message)
             }
         }
     }
@@ -385,6 +391,12 @@ internal fun git_panel_view(
         }
     }
 
+    LaunchedEffect(operation_notice) {
+        if (operation_notice != null) {
+            delay(4000)
+            operation_notice = null
+        }
+    }
     LaunchedEffect(project_root_path) { refresh(initial = true) }
     LaunchedEffect(entries) {
         val target = viewing_diff ?: return@LaunchedEffect
@@ -505,10 +517,22 @@ internal fun git_panel_view(
                         text = it,
                         color = colors.danger,
                         fontSize = 11.sp,
-                        maxLines = 3,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
+                }
+                if (operation_error == null) {
+                    operation_notice?.let {
+                        Text(
+                            text = it,
+                            color = colors.editor_hint,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -519,7 +543,10 @@ internal fun git_panel_view(
                 ) {
                     if (has_remote) {
                         git_panel_action(label = if (operation_busy) "处理中..." else "获取", enabled = !operation_busy) {
-                            run_repo_action(action = { history.fetch(project_root_path) })
+                            run_repo_action(
+                                action = { history.fetch(project_root_path) },
+                                on_success = { operation_notice = git_fetch_notice(manager.take_output()) }
+                            )
                         }
                         git_panel_action(label = "拉取", enabled = !operation_busy) { pull() }
                         git_panel_action(label = "推送", enabled = !operation_busy && branch.isNotBlank()) { push() }
@@ -889,6 +916,8 @@ internal fun git_panel_view(
     fun remove_remote(name: String) {
         remotes_busy = true
         remotes_error = null
+        operation_error = null
+        operation_notice = null
         coroutine_scope.launch {
             val ok = manager.remove_remote(project_root_path, name)
             remotes = manager.remotes(project_root_path)
@@ -917,7 +946,7 @@ internal fun git_panel_view(
             is git_confirmation.abort_merge -> Triple(
                 "放弃合并",
                 "这次拉取带来的合并会被撤销，项目回到拉取之前的样子。",
-                { run_repo_action(action = { manager.abort_merge(project_root_path) }) }
+                { run_repo_action(action = { manager.abort_merge(project_root_path) }, on_success = { operation_notice = "已放弃合并" }) }
             )
             is git_confirmation.remove_remote -> Triple(
                 "删除远程仓库",
@@ -954,6 +983,8 @@ internal fun git_panel_view(
             on_save = { name, url, editing ->
                 remotes_busy = true
                 remotes_error = null
+                operation_error = null
+                operation_notice = null
                 coroutine_scope.launch {
                     val ok = if (editing == null) {
                         manager.add_remote(project_root_path, name, url)

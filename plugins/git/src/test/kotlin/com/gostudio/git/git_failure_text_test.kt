@@ -66,4 +66,27 @@ class git_failure_text_test {
         assertThat(git_failure_message("提交失败", "unable to auto-detect email address"))
             .isEqualTo("提交失败：unable to auto-detect email address")
     }
+
+    @Test
+    fun `the failures people run into come with what to do next`() {
+        assertThat(git_failure_message("推送失败", "! [rejected] master -> master (fetch first)"))
+            .isEqualTo("推送失败：! [rejected] master -> master (fetch first)（远程有你本地没有的提交，先拉取再推送）")
+        assertThat(git_failure_message("推送失败", "Authentication failed for 'https://github.com/user/repo.git/'"))
+            .contains("（到「设置 → Git」里检查登录方式）")
+        assertThat(
+            git_failure_message("拉取失败", "unable to access 'https://github.com/user/repo.git/': Could not resolve host: github.com")
+        ).contains("填代理")
+        assertThat(
+            git_failure_message("拉取失败", "Your local changes to the following files would be overwritten by merge:")
+        ).contains("（先提交或贮藏这些改动）")
+    }
+
+    @Test
+    fun `fetching and pulling say what happened`() {
+        assertThat(git_fetch_notice("")).isEqualTo("远程没有新提交")
+        assertThat(git_fetch_notice(" * [new branch]      dev        -> origin/dev")).isEqualTo("已获取远程的更新")
+
+        assertThat(git_pull_notice("Already up to date.")).isEqualTo("已是最新")
+        assertThat(git_pull_notice("Updating 493cf12..fc25d89\nFast-forward\n main.go | 1 +")).isEqualTo("已拉取并合并")
+    }
 }
