@@ -227,7 +227,12 @@ internal fun editor_plugin_registry_views(): List<view_def> {
     return views
 }
 
-/** 抽屉顶部工具分段切换器：固定宽度标签 + 横向滚动，后置工具可通过滑动发现。 */
+internal fun sidebar_tab_width(available: Dp, count: Int): Dp {
+    if (count <= 0) return 78.dp
+    return (available / count).coerceIn(54.dp, 78.dp)
+}
+
+/** 抽屉顶部工具分段切换器：标签宽度随可用宽度收缩，尽量全部露出；缩到最小还放不下时横向滚动。 */
 @Composable
 private fun editor_sidebar_segmented_switcher(
     tools: List<editor_tool_item>,
@@ -237,57 +242,64 @@ private fun editor_sidebar_segmented_switcher(
     val scroll_state = rememberScrollState()
     val density = LocalDensity.current
 
-    LaunchedEffect(selected) {
-        val index = tools.indexOfFirst { it.key == selected }.coerceAtLeast(0)
-        val item_width = with(density) { 78.dp.toPx() }
-        val target = index * item_width
-        scroll_state.animateScrollTo(target.toInt())
-    }
-
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp)
-            .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .horizontalScroll(scroll_state)
     ) {
-        tools.forEach { tool ->
-            val active = tool.key == selected
-            val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            Row(
-                modifier = Modifier
-                    .width(78.dp)
-                    .fillMaxHeight()
-                    .padding(3.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(
-                        if (active) MaterialTheme.colorScheme.primaryContainer
-                        else Color.Transparent
+        val item_width = sidebar_tab_width(maxWidth, tools.size)
+
+        LaunchedEffect(selected, item_width) {
+            val index = tools.indexOfFirst { it.key == selected }.coerceAtLeast(0)
+            val target = with(density) { (item_width * index).roundToPx() }
+            scroll_state.animateScrollTo(target)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .horizontalScroll(scroll_state),
+            horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally)
+        ) {
+            tools.forEach { tool ->
+                val active = tool.key == selected
+                val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier
+                        .width(item_width)
+                        .fillMaxHeight()
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (active) MaterialTheme.colorScheme.primaryContainer
+                            else Color.Transparent
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { on_select(tool.key) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = tool.label,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp)
                     )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { on_select(tool.key) },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = tool.icon,
-                    contentDescription = tool.label,
-                    tint = tint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = tool.label,
-                    color = tint,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = tool.label,
+                        color = tint,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
