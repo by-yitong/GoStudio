@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -372,7 +371,6 @@ private fun selectable_auth_card(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) colors.card_pressed else colors.card_bg,
-        border = if (selected) BorderStroke(1.dp, colors.title_highlight) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

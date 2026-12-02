@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
@@ -122,9 +124,21 @@ fun app_text_field(
     )
 }
 
+fun app_input_container_color(base: Color, surface: Color): Color {
+    val base_luminance = base.luminance()
+    val surface_luminance = surface.luminance()
+    if (kotlin.math.abs(base_luminance - surface_luminance) >= 0.02f) return base
+    return if (surface_luminance < 0.5f) {
+        Color.White.copy(alpha = 0.12f).compositeOver(base)
+    } else {
+        Color.Black.copy(alpha = 0.05f).compositeOver(base)
+    }
+}
+
 @Composable
 private fun app_text_field_colors(): TextFieldColors {
     val colors = app_theme_provider.colors
+    val container = app_input_container_color(colors.editor_button_bg, colors.dialog_bg)
     return OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color.Transparent,
         unfocusedBorderColor = Color.Transparent,
@@ -136,10 +150,10 @@ private fun app_text_field_colors(): TextFieldColors {
         errorTextColor = colors.dialog_input_text,
         cursorColor = colors.dialog_input_border,
         errorCursorColor = colors.dialog_input_border,
-        focusedContainerColor = colors.editor_button_bg,
-        unfocusedContainerColor = colors.editor_button_bg,
-        disabledContainerColor = colors.editor_button_bg,
-        errorContainerColor = colors.editor_button_bg,
+        focusedContainerColor = container,
+        unfocusedContainerColor = container,
+        disabledContainerColor = container,
+        errorContainerColor = container,
         focusedPlaceholderColor = colors.dialog_input_hint,
         unfocusedPlaceholderColor = colors.dialog_input_hint,
         disabledPlaceholderColor = colors.dialog_input_hint,
