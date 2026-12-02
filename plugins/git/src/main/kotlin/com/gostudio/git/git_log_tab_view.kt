@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -83,7 +82,8 @@ internal fun format_relative_time(timestamp_seconds: Long): String {
 @Composable
 /**
  * 全屏 Git 页 · 提交历史 Tab：Canvas 泳道拓扑 + 分页列表（100/页，剩余 <20 预取）+
- * 点行弹提交详情（文件列表）→ 点文件进页内全屏 diff 态（共享 git_diff_viewer）。
+ * 点行弹提交详情（点 hash 文字即复制、下面是文件列表）；点文件在同一个弹层里展开成全屏 diff，
+ * 返回回到文件列表（共享 git_diff_viewer）。
  */
 internal fun git_log_tab_view(
     project_root_path: String,
@@ -107,7 +107,7 @@ internal fun git_log_tab_view(
     var detail_files by remember { mutableStateOf<List<git_commit_file>>(emptyList()) }
     var detail_files_loading by remember { mutableStateOf(false) }
 
-    var diff_target by remember { mutableStateOf<Pair<git_commit_entry, String>?>(null) }
+    var preview_file by remember { mutableStateOf<String?>(null) }
     var diff_text by remember { mutableStateOf("") }
     var diff_loading by remember { mutableStateOf(false) }
 
@@ -116,7 +116,7 @@ internal fun git_log_tab_view(
         loading_more = false
         has_more = false
         selected_commit = null
-        diff_target = null
+        preview_file = null
         val first_page = history.log(project_root_path, skip = 0, limit = GIT_LOG_PAGE_SIZE)
         commits = first_page
         rows = build_graph_rows(first_page)
@@ -160,79 +160,40 @@ internal fun git_log_tab_view(
         detail_files_loading = false
     }
 
-    LaunchedEffect(diff_target) {
-        val target = diff_target ?: return@LaunchedEffect
+    LaunchedEffect(preview_file) {
+        val path = preview_file ?: return@LaunchedEffect
+        val commit = selected_commit ?: return@LaunchedEffect
         diff_loading = true
-        diff_text = history.commit_file_diff(project_root_path, target.first.full_hash, target.second)
+        diff_text = history.commit_file_diff(project_root_path, commit.full_hash, path)
         diff_loading = false
     }
 
     val refs_by_hash = remember(ref_entries) { ref_entries.groupBy { it.hash } }
 
-    val active_diff = diff_target
-    if (active_diff != null) {
-        BackHandler { diff_target = null }
-        Column(Modifier.fillMaxSize().background(colors.editor_bg)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { diff_target = null }, modifier = Modifier.size(32.dp)) {
-                    git_icon("ArrowBack", colors.editor_icon, 18.dp, content_description = "返回")
-                }
-                Text(
-                    text = active_diff.second.substringAfterLast('/'),
-                    color = colors.editor_text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = active_diff.first.short_hash,
-                    color = colors.editor_hint,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(end = 12.dp)
-                )
-            }
-            if (diff_loading) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("加载 diff...", color = colors.editor_hint, fontSize = 13.sp)
-                }
-            } else {
-                git_diff_viewer(diff_text, Modifier.weight(1f).fillMaxWidth())
-            }
+    when {
+        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("读取中...", color = colors.editor_hint, fontSize = 13.sp)
         }
-    } else {
-        when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("读取中...", color = colors.editor_hint, fontSize = 13.sp)
+        commits.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("暂无提交记录", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        }
+        else -> LazyColumn(state = list_state, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(commits) { index, commit ->
+                git_log_row(
+                    commit = commit,
+                    row = rows.getOrNull(index),
+                    next_row = rows.getOrNull(index + 1),
+                    commit_refs = refs_by_hash[commit.full_hash].orEmpty().sortedWith(
+                        compareByDescending<git_ref_entry> { it.kind == git_ref_kind.LOCAL && it.is_head }
+                            .thenBy { it.kind.ordinal }
+                    ),
+                    on_click = { selected_commit = commit }
+                )
             }
-            commits.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无提交记录", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-            }
-            else -> LazyColumn(state = list_state, modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(commits) { index, commit ->
-                    git_log_row(
-                        commit = commit,
-                        row = rows.getOrNull(index),
-                        next_row = rows.getOrNull(index + 1),
-                        commit_refs = refs_by_hash[commit.full_hash].orEmpty().sortedWith(
-                            compareByDescending<git_ref_entry> { it.kind == git_ref_kind.LOCAL && it.is_head }
-                                .thenBy { it.kind.ordinal }
-                        ),
-                        on_click = { selected_commit = commit }
-                    )
-                }
-                if (loading_more) {
-                    item(key = "loading_more") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                            Text("加载更多...", color = colors.editor_hint, fontSize = 12.sp)
-                        }
+            if (loading_more) {
+                item(key = "loading_more") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text("加载更多...", color = colors.editor_hint, fontSize = 12.sp)
                     }
                 }
             }
@@ -240,96 +201,128 @@ internal fun git_log_tab_view(
     }
 
     selected_commit?.let { commit ->
+        val previewing = preview_file != null
         ModalBottomSheet(
             onDismissRequest = { selected_commit = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.dialog_bg,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
+            BackHandler(enabled = previewing) { preview_file = null }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.7f)
-                    .verticalScroll(rememberScrollState())
+                    .then(if (previewing) Modifier.fillMaxSize() else Modifier.fillMaxHeight(0.7f))
                     .padding(horizontal = 16.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = commit.short_hash,
-                        color = colors.editor_icon,
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(commit.short_hash)) },
-                        modifier = Modifier.size(32.dp)
+                if (preview_file != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        git_icon("ContentCopy", colors.editor_hint, 18.dp, content_description = "复制短 hash")
+                        IconButton(onClick = { preview_file = null }, modifier = Modifier.size(32.dp)) {
+                            git_icon("ArrowBack", colors.editor_icon, 18.dp, content_description = "返回")
+                        }
+                        Text(
+                            text = preview_file.orEmpty().substringAfterLast('/'),
+                            color = colors.editor_text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = commit.short_hash,
+                            color = colors.editor_hint,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(end = 12.dp)
+                        )
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = commit.full_hash,
-                        color = colors.editor_hint,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(commit.full_hash)) },
-                        modifier = Modifier.size(32.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
                     ) {
-                        git_icon("ContentCopy", colors.editor_hint, 18.dp, content_description = "复制完整 hash")
+                        if (diff_loading) {
+                            Text("加载 diff...", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+                        } else {
+                            git_diff_viewer(diff_text, Modifier.fillMaxSize())
+                        }
                     }
-                }
-                Text(
-                    text = "${commit.author} · ${format_relative_time(commit.timestamp)}",
-                    color = colors.editor_hint,
-                    fontSize = 12.sp
-                )
-                if (commit.body.isNotBlank()) {
-                    Text(
-                        text = commit.body,
-                        color = colors.editor_hint,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-                HorizontalDivider(
-                    color = colors.editor_divider,
-                    modifier = Modifier.padding(vertical = 10.dp)
-                )
-                Text(
-                    text = "变更文件 (${detail_files.size})",
-                    color = colors.editor_hint,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                when {
-                    detail_files_loading -> Text(
-                        "读取文件...",
-                        color = colors.editor_hint,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                    detail_files.isEmpty() -> Text(
-                        "无文件变更",
-                        color = colors.editor_hint,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                    else -> detail_files.forEach { file ->
-                        git_commit_file_row(file) {
-                            selected_commit = null
-                            diff_target = commit to file.path
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 20.dp)
+                    ) {
+                        Text(
+                            text = commit.short_hash,
+                            color = colors.editor_icon,
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .padding(top = 2.dp, bottom = 2.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { clipboard.setText(AnnotatedString(commit.short_hash)) }
+                                .padding(vertical = 2.dp)
+                        )
+                        Text(
+                            text = commit.full_hash,
+                            color = colors.editor_hint,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { clipboard.setText(AnnotatedString(commit.full_hash)) }
+                                .padding(vertical = 2.dp)
+                        )
+                        Text(
+                            text = "${commit.author} · ${format_relative_time(commit.timestamp)}",
+                            color = colors.editor_hint,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        if (commit.body.isNotBlank()) {
+                            Text(
+                                text = commit.body,
+                                color = colors.editor_hint,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        Text(
+                            text = "变更文件 (${detail_files.size})",
+                            color = colors.editor_hint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
+                        )
+                        when {
+                            detail_files_loading -> Text(
+                                "读取文件...",
+                                color = colors.editor_hint,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                            detail_files.isEmpty() -> Text(
+                                "无文件变更",
+                                color = colors.editor_hint,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                            else -> detail_files.forEach { file ->
+                                git_commit_file_row(file) { preview_file = file.path }
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
             }
         }
     }
