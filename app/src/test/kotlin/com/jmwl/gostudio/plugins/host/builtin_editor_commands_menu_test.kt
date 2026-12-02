@@ -42,6 +42,22 @@ class builtin_editor_commands_menu_test {
     }
 
     @Test
+    fun `项目类型自带构建时不再多出一个 go build`() {
+        val project = tmp.newFolder("app-project")
+        File(project, "go.mod").writeText("module demo\n")
+        editor_project_state.update(this, project, plugin_build = true)
+
+        val ids = menu_ids()
+
+        assertThat(ids).doesNotContain("build")
+        assertThat(ids).containsAtLeast("test", "tidy")
+
+        editor_project_state.clear(this)
+        editor_project_state.update(this, project)
+        assertThat(menu_ids()).contains("build")
+    }
+
+    @Test
     fun `项目根没有 go_mod 时三条都不出现`() {
         val project = tmp.newFolder("plain-project")
         editor_project_state.update(this, project)

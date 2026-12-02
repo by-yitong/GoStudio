@@ -23,11 +23,14 @@ object editor_project_state {
     private val lock = Any()
     private val _go_project = MutableStateFlow(false)
     val go_project: StateFlow<Boolean> = _go_project
+    private val _plugin_build = MutableStateFlow(false)
+    val plugin_build: StateFlow<Boolean> = _plugin_build
     private var owner: Any? = null
 
-    fun update(owner: Any?, project_root: File?) {
+    fun update(owner: Any?, project_root: File?, plugin_build: Boolean = false) {
         synchronized(lock) { this.owner = owner }
         _go_project.value = is_go_project(project_root)
+        _plugin_build.value = plugin_build
     }
 
     fun clear(owner: Any?) {
@@ -35,6 +38,7 @@ object editor_project_state {
             if (this.owner !== owner) return
             this.owner = null
             _go_project.value = false
+            _plugin_build.value = false
         }
     }
 

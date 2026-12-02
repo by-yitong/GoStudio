@@ -22,7 +22,7 @@ object builtin_editor_commands {
             command("toggle-markdown-preview", "Markdown 预览", "Visibility") { args ->
                 editor_action_dispatcher.run("builtin/toggle-markdown-preview", args)
             }
-            menu("editor.more", "build", visible = { editor_menu_task_visible() })
+            menu("editor.more", "build", visible = { editor_menu_task_visible() && !editor_project_state.plugin_build.value })
             menu("editor.more", "test", visible = { editor_menu_task_visible() })
             menu("editor.more", "tidy", visible = { editor_menu_task_visible() })
             menu("editor.more", "open-project-config")
