@@ -582,7 +582,10 @@ class runtime_layout_loader(
                 }
             }
             view is MaterialButton -> {
-                color?.let { view.setBackgroundColor(it) }
+                color?.let {
+                    view.setBackgroundColor(it)
+                    if (!attrs.containsKey("textColor")) view.setTextColor(ColorStateList.valueOf(text_color_on(it)))
+                }
                 if (corner > 0) view.cornerRadius = corner
                 if (stroke > 0) view.strokeWidth = stroke
                 stroke_color?.let { view.strokeColor = ColorStateList.valueOf(it) }
@@ -795,4 +798,12 @@ class runtime_system_bar_spacer(context: Context, private val status_bar: Boolea
         val height = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY) View.MeasureSpec.getSize(heightMeasureSpec) else bar_px
         setMeasuredDimension(width, height)
     }
+}
+
+internal fun text_color_on(background: Int): Int {
+    val red = (background shr 16) and 0xFF
+    val green = (background shr 8) and 0xFF
+    val blue = background and 0xFF
+    val luminance = (299 * red + 587 * green + 114 * blue) / 255000.0
+    return if (luminance > 0.5) 0xE1000000.toInt() else 0xFFFFFFFF.toInt()
 }

@@ -32,6 +32,20 @@ class layout_loader_attribute_test {
     }
 
     @Test
+    fun `a button with a light background gets dark text unless a text colour is given`() {
+        assertThat(text_color_on(0xFFFFFFFF.toInt())).isEqualTo(0xE1000000.toInt())
+        assertThat(text_color_on(0xFFFFFF00.toInt())).isEqualTo(0xE1000000.toInt())
+        assertThat(text_color_on(0xFF123456.toInt())).isEqualTo(0xFFFFFFFF.toInt())
+        assertThat(text_color_on(0xFF673AB7.toInt())).isEqualTo(0xFFFFFFFF.toInt())
+
+        val app = app_loader.readText()
+        val shell = shell_loader.readText()
+        val expected = "if (!attrs.containsKey(\"textColor\")) view.setTextColor(ColorStateList.valueOf(text_color_on(it)))"
+        assertThat(app).contains(expected)
+        assertThat(shell).contains(expected)
+    }
+
+    @Test
     fun `keyword values become the constants the widgets expect`() {
         assertThat(link_mask_of("web|phone")).isEqualTo(Linkify.WEB_URLS or Linkify.PHONE_NUMBERS)
         assertThat(link_mask_of("all")).isEqualTo(Linkify.ALL)
