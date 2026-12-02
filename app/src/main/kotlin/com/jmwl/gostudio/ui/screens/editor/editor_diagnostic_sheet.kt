@@ -59,6 +59,8 @@ internal fun editor_diagnostic_sheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .clip(sheet_shape)
                 .background(colors.dialog_bg)
                 .pointerInput(Unit) { detectTapGestures { } } // 面板内吞掉点击，避免误关

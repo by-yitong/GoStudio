@@ -95,9 +95,11 @@ internal fun parse_hover_detail(hover: Hover): gopls_hover_detail? {
     )
 }
 
-/** 从 Go 签名提取符号名：`func (r *T) Name(...)` → Name，`type Name ...` / `var Name ...` 同理。 */
+/** 从 Go 签名提取符号名：`func (r *T) Name(...)` → Name，`func pkg.Name(...)` → Name，`type Name ...` / `var Name ...` 同理。 */
 private fun extract_symbol_name(signature: String): String? {
-    val declaration = Regex("(?:func|type|var|const)\\s+(?:\\([^)]*\\)\\s*)?([A-Za-z_][A-Za-z0-9_]*)")
-        .find(signature)?.groupValues?.get(1)
-    return declaration ?: signature.trim().split(Regex("[\\s(]")).firstOrNull { it.isNotEmpty() }
+    val declaration = Regex(
+        "(?:func|type|var|const)\\s+(?:\\([^)]*\\)\\s*)?([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)"
+    ).find(signature)?.groupValues?.get(1)
+    return declaration?.substringAfterLast('.')
+        ?: signature.trim().split(Regex("[\\s(]")).firstOrNull { it.isNotEmpty() }?.substringAfterLast('.')
 }

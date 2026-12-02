@@ -142,10 +142,13 @@ internal fun editor_hover_detail_sheet(
                                         .padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
-                            detail?.documentation?.takeIf { it.isNotBlank() }?.let { documentation ->
-                                if (detail.signature != null) Spacer(Modifier.height(10.dp))
-                                markdown_text(text = documentation, color = colors.dialog_text)
-                            }
+                            detail?.documentation
+                                ?.let(::hover_documentation_without_rule)
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { documentation ->
+                                    if (detail.signature != null) Spacer(Modifier.height(10.dp))
+                                    markdown_text(text = documentation, color = colors.dialog_text)
+                                }
                         }
                     }
                 }
@@ -154,3 +157,20 @@ internal fun editor_hover_detail_sheet(
         }
     }
 }
+
+internal fun hover_documentation_without_rule(documentation: String): String {
+    val kept = mutableListOf<String>()
+    var fenced = false
+    for (line in documentation.lines()) {
+        if (line.trimStart().startsWith("```")) {
+            fenced = !fenced
+            kept.add(line)
+        } else if (fenced || !line.trim().is_rule()) {
+            kept.add(line)
+        }
+    }
+    return kept.joinToString("\n").trim()
+}
+
+private fun String.is_rule(): Boolean =
+    length >= 3 && all { it == first() } && first() in "-*_"
