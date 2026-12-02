@@ -338,7 +338,7 @@ fun editor_tabs_bar(
                                 menu_expanded = false
                                 on_pin_tab(tab.path)
                             }
-                            editor_menu_divider()
+                            Spacer(Modifier.height(4.dp))
                             editor_menu_item(
                                 icon = Icons.Default.Close,
                                 label = "关闭当前",
@@ -368,13 +368,6 @@ fun editor_tabs_bar(
                 }
             }
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(outline.copy(alpha = 0.45f))
-        )
     }
 }
 
@@ -512,7 +505,7 @@ fun editor_top_bar(
                         }
                     }
                     if (merged_more_commands.isNotEmpty() && tools.isNotEmpty()) {
-                        editor_menu_divider()
+                        Spacer(Modifier.height(4.dp))
                     }
                     tools.forEach { tool ->
                         editor_menu_item(
@@ -642,17 +635,6 @@ private fun editor_menu_item(
         },
         enabled = enabled,
         onClick = on_click
-    )
-}
-
-@Composable
-private fun editor_menu_divider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     )
 }
 

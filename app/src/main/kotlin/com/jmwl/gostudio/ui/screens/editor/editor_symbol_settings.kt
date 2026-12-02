@@ -315,7 +315,7 @@ private fun editor_symbol_setting_row(
             on_delete = on_delete
         )
     }
-    editor_setting_row_divider()
+    Spacer(Modifier.height(6.dp))
 }
 
 /** 快捷片段条目行：两行式 label + 代码首行预览（ellipsis）+ 上移/下移/删除。 */
@@ -367,7 +367,7 @@ private fun editor_snippet_setting_row(
             on_delete = on_delete
         )
     }
-    editor_setting_row_divider()
+    Spacer(Modifier.height(6.dp))
 }
 
 /** 上移/下移/删除三个紧凑图标按钮（首个禁用↑、末个禁用↓）。 */
@@ -409,17 +409,6 @@ private fun editor_order_buttons(
 }
 
 /** 条目行之间的细分隔线。 */
-@Composable
-private fun editor_setting_row_divider() {
-    val colors = app_theme_provider.colors
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(colors.card_text_subtitle.copy(alpha = 0.12f))
-    )
-}
-
 /** 符号添加行：单行输入 + 「添加」按钮。 */
 @Composable
 private fun editor_setting_add_row(
