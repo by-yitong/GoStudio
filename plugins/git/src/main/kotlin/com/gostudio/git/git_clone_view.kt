@@ -168,8 +168,7 @@ internal fun git_clone_view(
             command_valid = command_valid,
             on_command_change = { command = it },
             on_clone = { start_clone() },
-            on_back = { mode = git_clone_mode.STEPS },
-            on_close = { scope.close() }
+            on_back = { mode = git_clone_mode.STEPS }
         )
         step == 1 -> git_clone_address_form(
             address = repository_url,
@@ -183,8 +182,7 @@ internal fun git_clone_view(
                     repository_url = text
                 }
             },
-            on_next = { go_to_branches() },
-            on_close = { scope.close() }
+            on_next = { go_to_branches() }
         )
         else -> git_clone_details_form(
             url = url,
@@ -202,8 +200,7 @@ internal fun git_clone_view(
             on_manual_branch = { manual_branch = true },
             on_retry = { load_heads() },
             on_edit_address = { step = 1 },
-            on_clone = { start_clone() },
-            on_close = { scope.close() }
+            on_clone = { start_clone() }
         )
     }
 }
@@ -221,8 +218,7 @@ internal fun git_clone_address_form(
     address_valid: Boolean,
     on_command: () -> Unit,
     on_address_change: (String) -> Unit,
-    on_next: () -> Unit,
-    on_close: () -> Unit
+    on_next: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Column(modifier = git_clone_form_modifier(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -243,7 +239,6 @@ internal fun git_clone_address_form(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             clone_button(label = "下一步", modifier = Modifier.weight(1f), enabled = address_valid, emphasized = true, on_click = on_next)
-            clone_button(label = "关闭", on_click = on_close)
         }
         clone_text_button(label = "输入指令", on_click = on_command)
     }
@@ -263,8 +258,7 @@ internal fun git_clone_details_form(
     on_manual_branch: () -> Unit,
     on_retry: () -> Unit,
     on_edit_address: () -> Unit,
-    on_clone: () -> Unit,
-    on_close: () -> Unit
+    on_clone: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     val default_branch = heads?.default_branch.orEmpty()
@@ -340,7 +334,6 @@ internal fun git_clone_details_form(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             clone_button(label = "上一步", on_click = on_edit_address)
             clone_button(label = "克隆", modifier = Modifier.weight(1f), emphasized = true, on_click = on_clone)
-            clone_button(label = "关闭", on_click = on_close)
         }
     }
 }
@@ -351,8 +344,7 @@ internal fun git_clone_command_form(
     command_valid: Boolean,
     on_command_change: (String) -> Unit,
     on_clone: () -> Unit,
-    on_back: () -> Unit,
-    on_close: () -> Unit
+    on_back: () -> Unit
 ) {
     val colors = app_theme_provider.colors
     Column(modifier = git_clone_form_modifier(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -371,7 +363,6 @@ internal fun git_clone_command_form(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             clone_button(label = "克隆", modifier = Modifier.weight(1f), enabled = command_valid, emphasized = true, on_click = on_clone)
-            clone_button(label = "关闭", on_click = on_close)
         }
         clone_text_button(label = "返回填写地址", on_click = on_back)
     }
@@ -459,7 +450,6 @@ internal fun git_clone_progress_form(
             } else {
                 clone_button(label = "返回修改", on_click = on_back)
                 clone_button(label = "重新克隆", modifier = Modifier.weight(1f), emphasized = true, on_click = on_retry)
-                clone_button(label = "关闭", on_click = on_close)
             }
         }
     }
