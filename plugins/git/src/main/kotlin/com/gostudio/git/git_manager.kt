@@ -46,6 +46,7 @@ data class git_change_entry(
 }
 
 internal val git_unmerged_codes = setOf("DD", "AU", "UD", "UA", "DU", "AA", "UU")
+internal const val git_output_channel = "git"
 
 data class git_status_result(
     val branch: String,
@@ -55,6 +56,23 @@ data class git_status_result(
     val upstream: String = "",
     val merging: Boolean = false
 )
+
+internal fun git_failure_summary(output: String): String {
+    val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("hint:") }
+    val reason = lines.firstOrNull {
+        it.startsWith("error:") || it.startsWith("fatal:") ||
+            it.startsWith("! [") || it.startsWith("remote: error")
+    } ?: lines.lastOrNull()
+    return reason.orEmpty()
+        .removePrefix("error:")
+        .removePrefix("fatal:")
+        .removePrefix("remote:")
+        .trim()
+        .take(160)
+}
+
+internal fun git_failure_message(prefix: String, detail: String): String =
+    if (detail.isBlank()) "$prefix，请查看日志" else "$prefix：$detail"
 
 /** 规整单行输出：去掉行首回车，空行返回 null。 */
 internal fun normalize_line(raw: String): String? =
@@ -73,6 +91,14 @@ class git_manager(
     private val log: (ok: Boolean, message: String) -> Unit = { _, _ -> }
 ) {
 
+    private var last_failure = ""
+
+    fun failure_detail(): String {
+        val detail = git_failure_summary(last_failure)
+        last_failure = ""
+        return detail
+    }
+
     /** git 是否可用（容器内已安装）。 */
     suspend fun is_git_available(): Boolean =
         executor.execute("git --version", null, emptyMap(), 10_000L).ok
@@ -81,7 +107,8 @@ class git_manager(
         project_root: String,
         args: String,
         timeout_ms: Long = COMMAND_TIMEOUT_MS,
-        on_command_log: ((String) -> Unit)? = null
+        on_command_log: ((String) -> Unit)? = null,
+        may_fail: Boolean = false
     ): Pair<Boolean, String> {
         val environment = auth.authentication_environment()
         val command = "git -c core.quotepath=false -c color.ui=never $args"
@@ -90,7 +117,7 @@ class git_manager(
         if (on_command_log != null) {
             clean_output.lineSequence().forEach { line -> on_command_log(line) }
         }
-        log_command(args, execution.ok, clean_output)
+        log_command(args, execution.ok, clean_output, may_fail)
         return execution.ok to clean_output
     }
 
@@ -135,7 +162,7 @@ class git_manager(
 
     /** 项目根是否已是 git 仓库。 */
     suspend fun is_repository(project_root: String): Boolean {
-        val (ok, out) = run_git(project_root, "rev-parse --is-inside-work-tree", timeout_ms = 8_000L)
+        val (ok, out) = run_git(project_root, "rev-parse --is-inside-work-tree", timeout_ms = 8_000L, may_fail = true)
         return ok && out.lineSequence().any { it.trim().equals("true", ignoreCase = true) }
     }
 
@@ -253,7 +280,7 @@ class git_manager(
     }
 
     suspend fun merge_in_progress(project_root: String): Boolean =
-        run_git(project_root, "rev-parse -q --verify MERGE_HEAD", timeout_ms = 8_000L).first
+        run_git(project_root, "rev-parse -q --verify MERGE_HEAD", timeout_ms = 8_000L, may_fail = true).first
 
     suspend fun resolve_conflict(project_root: String, take_remote: Boolean, paths: List<String>): Boolean {
         if (paths.isEmpty()) return false
@@ -332,7 +359,8 @@ class git_manager(
         val has_head = run_git(
             project_root,
             "rev-parse --verify --quiet HEAD",
-            timeout_ms = 8_000L
+            timeout_ms = 8_000L,
+            may_fail = true
         ).first
         val args = if (has_head) "reset HEAD -- $quoted" else "rm --cached -- $quoted"
         return run_git(project_root, args).first
@@ -348,7 +376,12 @@ class git_manager(
     fun relative_display_path(project_root: String, path: String): String =
         path.removePrefix(project_root).trimStart('/')
 
-    private fun log_command(args: String, ok: Boolean, output: String) {
+    private fun log_command(args: String, ok: Boolean, output: String, may_fail: Boolean) {
+        if (!ok && may_fail) {
+            log(true, "git $args => no")
+            return
+        }
+        if (!ok) last_failure = output
         val summary = output.lineSequence().take(20).joinToString("\n")
         if (ok) {
             log(true, "git $args => exit 0\n$summary")

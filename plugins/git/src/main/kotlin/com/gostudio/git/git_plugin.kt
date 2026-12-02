@@ -49,12 +49,17 @@ class git_plugin : GostudioPlugin {
             },
             auth = auth,
             log = { ok, message ->
-                if (ok) context.logger.i(message) else context.logger.w(message)
+                if (ok) {
+                    context.logger.i(message)
+                } else {
+                    context.logger.e(message)
+                    context.output.channel(git_output_channel).error(message)
+                }
             }
         )
         history = git_history_manager(
             git = manager,
-            log_w = { message -> context.logger.w(message) }
+            log_w = { message -> context.logger.e(message) }
         )
         refs = git_ref_manager(manager)
         clone_flow = git_clone_flow(

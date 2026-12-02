@@ -353,4 +353,31 @@ class git_manager_test {
             "git -c core.quotepath=false -c color.ui=never commit -m '合并 remote 的改动' --no-status"
         ).inOrder()
     }
+
+    @Test
+    fun `the reason of the last failed command is read once`() = runBlocking<Unit> {
+        val executor = fake_git_executor { command ->
+            if (command.contains("push")) false to "! [rejected] master -> master (fetch first)" else true to ""
+        }
+        val manager = git_manager(executor, fake_git_auth().manager)
+
+        assertThat(manager.push_to("/p", "origin", "master", set_upstream = false)).isFalse()
+        assertThat(manager.status("/p").branch).isEmpty()
+        assertThat(manager.failure_detail()).isEqualTo("! [rejected] master -> master (fetch first)")
+        assertThat(manager.failure_detail()).isEmpty()
+
+        assertThat(manager.remotes("/p")).isEmpty()
+        assertThat(manager.failure_detail()).isEmpty()
+    }
+
+    @Test
+    fun `a command whose answer is no is not a failure`() = runBlocking<Unit> {
+        val outcomes = mutableListOf<Boolean>()
+        val executor = fake_git_executor { command -> !command.contains("rev-parse") to "" }
+        val manager = git_manager(executor, fake_git_auth().manager, log = { ok, _ -> outcomes.add(ok) })
+
+        assertThat(manager.merge_in_progress("/p")).isFalse()
+        assertThat(manager.failure_detail()).isEmpty()
+        assertThat(outcomes).doesNotContain(false)
+    }
 }

@@ -191,7 +191,7 @@ internal fun git_panel_view(
                     read_status()
                     if (!ok) {
                         staging.clear()
-                        operation_error = "Git 操作失败，请查看日志"
+                        operation_error = git_failure_message("Git 操作失败", manager.failure_detail())
                         break
                     }
                 }
@@ -224,7 +224,7 @@ internal fun git_panel_view(
     fun run_repo_action(
         action: suspend () -> Boolean,
         on_success: () -> Unit = {},
-        failure: String = "Git 操作失败，请查看日志"
+        failure: String = "Git 操作失败"
     ) {
         if (operation_busy) return
         operation_busy = true
@@ -236,19 +236,19 @@ internal fun git_panel_view(
                 on_success()
                 read_status()
             } else {
-                operation_error = failure
+                operation_error = git_failure_message(failure, manager.failure_detail())
             }
         }
     }
 
-    fun run_file_action(action: suspend () -> Boolean, failure: String = "Git 操作失败，请查看日志") {
+    fun run_file_action(action: suspend () -> Boolean, failure: String = "Git 操作失败") {
         if (operation_busy) return
         operation_busy = true
         operation_error = null
         coroutine_scope.launch {
             val ok = action()
             operation_busy = false
-            if (!ok) operation_error = failure
+            if (!ok) operation_error = git_failure_message(failure, manager.failure_detail())
             read_status()
             read_stashes()
         }
@@ -295,7 +295,7 @@ internal fun git_panel_view(
                 commit_message = ""
                 read_status()
             } else {
-                commit_error = "提交失败，请查看日志"
+                commit_error = git_failure_message("提交失败", manager.failure_detail())
             }
         }
     }
@@ -319,7 +319,7 @@ internal fun git_panel_view(
                 status.branch.isNotBlank() &&
                     manager.push_to(project_root_path, remote, status.branch, set_upstream = status.upstream.isBlank())
             },
-            failure = "推送失败，请查看日志"
+            failure = "推送失败"
         )
     }
 
@@ -339,11 +339,12 @@ internal fun git_panel_view(
                 remote = if (status.upstream.isBlank()) remote else "",
                 branch = status.branch
             )
+            val detail = manager.failure_detail()
             operation_busy = false
             read_status()
             if (!result.ok) {
                 operation_error = if (result.conflict_paths.isEmpty()) {
-                    "Git 操作失败，请查看日志"
+                    git_failure_message("拉取失败", detail)
                 } else {
                     "拉取时有 ${result.conflict_paths.size} 个文件冲突，在「有冲突」里逐个选择保留哪一边，再完成合并"
                 }
@@ -359,7 +360,7 @@ internal fun git_panel_view(
                 manager.resolve_conflict(project_root_path, take_remote, listOf(entry.path)) &&
                     manager.stage(project_root_path, listOf(entry.path))
             },
-            failure = "处理冲突失败，请查看日志"
+            failure = "处理冲突失败"
         )
     }
 
@@ -374,7 +375,7 @@ internal fun git_panel_view(
                 commit_message = ""
                 read_status()
             } else {
-                commit_error = "完成合并失败，请查看日志"
+                commit_error = git_failure_message("完成合并失败", manager.failure_detail())
             }
         }
     }
@@ -887,7 +888,7 @@ internal fun git_panel_view(
             val ok = manager.remove_remote(project_root_path, name)
             remotes = manager.remotes(project_root_path)
             remotes_busy = false
-            if (!ok) remotes_error = "删除失败,请查看日志"
+            if (!ok) remotes_error = git_failure_message("删除失败", manager.failure_detail())
         }
     }
 
@@ -956,7 +957,9 @@ internal fun git_panel_view(
                     }
                     remotes = manager.remotes(project_root_path)
                     remotes_busy = false
-                    if (!ok) remotes_error = if (editing == null) "添加失败,请查看日志" else "修改失败,请查看日志"
+                    if (!ok) {
+                        remotes_error = git_failure_message(if (editing == null) "添加失败" else "修改失败", manager.failure_detail())
+                    }
                 }
             },
             on_remove = { name ->
