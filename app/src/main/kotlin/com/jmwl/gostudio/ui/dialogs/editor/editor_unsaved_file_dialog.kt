@@ -1,6 +1,7 @@
 package com.jmwl.gostudio.ui.dialogs.editor
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,12 +30,13 @@ import com.jmwl.gostudio.ui.theme.app_theme_provider
 fun editor_unsaved_file_dialog(
     file_name: String,
     on_save: () -> Unit,
-    on_discard: () -> Unit
+    on_discard: () -> Unit,
+    on_cancel: () -> Unit
 ) {
     val colors = app_theme_provider.colors
 
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = on_cancel,
         containerColor = colors.dialog_bg,
         shape = RoundedCornerShape(16.dp),
         title = {
@@ -81,11 +83,19 @@ fun editor_unsaved_file_dialog(
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = on_discard,
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.dialog_hint)
-            ) {
-                Text("取消", fontSize = 14.sp)
+            Row {
+                TextButton(
+                    onClick = on_cancel,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.dialog_hint)
+                ) {
+                    Text("取消", fontSize = 14.sp)
+                }
+                TextButton(
+                    onClick = on_discard,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.danger)
+                ) {
+                    Text("不保存", fontSize = 14.sp)
+                }
             }
         }
     )

@@ -524,7 +524,11 @@ class editor_activity : ComponentActivity() {
             editor_unsaved_file_dialog(
                 file_name = state.current_file_name,
                 on_save = { save_pending_action() },
-                on_discard = { discard_pending_action() }
+                on_discard = { discard_pending_action() },
+                on_cancel = {
+                    state.show_unsaved_dialog = false
+                    state.pending_action = null
+                }
             )
         }
     }
