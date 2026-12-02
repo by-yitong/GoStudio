@@ -210,7 +210,7 @@ private fun git_clone_form_modifier(): Modifier = Modifier
     .fillMaxWidth()
     .imePadding()
     .verticalScroll(rememberScrollState())
-    .padding(horizontal = 16.dp, vertical = 14.dp)
+    .padding(top = 4.dp)
 
 @Composable
 internal fun git_clone_address_form(
@@ -393,7 +393,7 @@ internal fun git_clone_progress_form(
     on_close: () -> Unit
 ) {
     val colors = app_theme_provider.colors
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (progress != null) {
             LinearProgressIndicator(
                 progress = { progress / 100f },
