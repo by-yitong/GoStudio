@@ -1,6 +1,9 @@
 package com.jmwl.gostudio.ui.screens.editor
 
+import androidx.compose.ui.graphics.luminance
 import com.google.common.truth.Truth.assertThat
+import com.jmwl.gostudio.ui.theme.dark_app_colors
+import com.jmwl.gostudio.ui.theme.light_app_colors
 import org.junit.Test
 
 class editor_log_dock_test {
@@ -82,6 +85,16 @@ class editor_log_dock_test {
         assertThat(state.log_lines.single().text).endsWith("gopls: ready")
         assertThat(state.selected_tab).isEqualTo(editor_output_tab.Output.key)
         assertThat(state.dock_level).isEqualTo(editor_log_dock_level.HALF)
+    }
+
+    @Test
+    fun `the dock surface is opaque and visibly darker than the editor in both themes`() {
+        listOf(dark_app_colors, light_app_colors).forEach { colors ->
+            val surface = editor_log_dock_surface_color(colors)
+
+            assertThat(surface.alpha).isEqualTo(1f)
+            assertThat(surface.luminance()).isLessThan(colors.editor_bg.luminance())
+        }
     }
 
     @Test

@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.layout.onSizeChanged
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.lsp.gopls.gopls_diagnostic
 import com.jmwl.gostudio.pluginruntime.view_def
+import com.jmwl.gostudio.ui.theme.app_colors
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.theme.motion
 import com.jmwl.gostudio.ui.toast.app_toast
@@ -196,7 +198,7 @@ internal fun editor_log_dock(
                 .height(with(density) { height_px.coerceAtLeast(0f).toDp() })
                 .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 .draggable_height(),
-            color = colors.dialog_bg,
+            color = editor_log_dock_surface_color(colors),
             tonalElevation = 0.dp,
             shadowElevation = 10.dp
         ) {
@@ -269,6 +271,9 @@ internal fun editor_log_dock(
         }
     }
 }
+
+internal fun editor_log_dock_surface_color(colors: app_colors): Color =
+    colors.editor_panel_overlay.compositeOver(colors.editor_bg)
 
 internal const val editor_log_dock_tab_problems = "problems"
 
@@ -440,8 +445,8 @@ private fun editor_log_dock_lines(
                     editor_output_line_level.SUCCESS -> colors.success
                     else -> colors.editor_text
                 },
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -489,8 +494,8 @@ private fun editor_log_dock_bar(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = preview,
-            color = colors.editor_hint,
-            fontSize = 11.sp,
+            color = colors.editor_text,
+            fontSize = 12.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
