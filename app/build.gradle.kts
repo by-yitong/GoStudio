@@ -182,6 +182,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // 单元测试里提供 XmlPullParser 真实实现（布局解析相关逻辑的 JVM 测试）
     testImplementation("net.sf.kxml:kxml2:2.3.0")
+    testImplementation("org.eclipse.lsp4j:org.eclipse.lsp4j:1.0.0")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.runtime.ktx)

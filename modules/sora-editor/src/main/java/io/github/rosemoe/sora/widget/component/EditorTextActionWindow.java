@@ -136,6 +136,17 @@ public class EditorTextActionWindow extends EditorPopupWindow implements EditorB
         return addAction(text, action, true);
     }
 
+    /** 系统自带的「全选」按钮，子类可以调整它的位置。 */
+    protected TextView getSelectAllButton() {
+        return selectAllBtn;
+    }
+
+    /** 把一个按钮挪到操作条的最后。 */
+    protected void moveActionToLast(@NonNull TextView view) {
+        actionContainer.removeView(view);
+        actionContainer.addView(view);
+    }
+
     private TextView addAction(@StringRes int text, @NonNull Runnable action, boolean dismissAfter) {
         return addAction(editor.getContext().getString(text), action, dismissAfter);
     }

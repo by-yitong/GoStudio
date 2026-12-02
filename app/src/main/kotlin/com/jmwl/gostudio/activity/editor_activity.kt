@@ -68,11 +68,13 @@ import com.jmwl.gostudio.lsp.gopls.on_diagnostics_published
 import com.jmwl.gostudio.lsp.gopls.warm_up_analysis
 import com.jmwl.gostudio.lsp.gopls.request_code_actions
 import com.jmwl.gostudio.lsp.gopls.request_definition
+import com.jmwl.gostudio.lsp.gopls.request_rename
 import com.jmwl.gostudio.lsp.gopls.request_hover
 import com.jmwl.gostudio.lsp.gopls_lsp_project_handle
 import com.jmwl.gostudio.lsp.language_lsp_manager
 import com.jmwl.gostudio.editor.theme.editor_theme_manager
 import com.jmwl.gostudio.ui.dialogs.editor.editor_exit_confirm_dialog
+import com.jmwl.gostudio.ui.dialogs.editor.editor_rename_dialog
 import com.jmwl.gostudio.ui.dialogs.editor.editor_unsaved_file_dialog
 import com.jmwl.gostudio.ui.screens.editor.*
 import com.jmwl.gostudio.ui.theme.app_theme_provider
@@ -123,6 +125,8 @@ class editor_activity : ComponentActivity() {
 
     /** 跳转定义进行中（请求 gopls 时短暂置 true，避免重复点击） */
     private val _goto_in_progress = MutableStateFlow(false)
+    private var rename_request by mutableStateOf<String?>(null)
+    private var rename_in_progress = false
     val goto_in_progress: kotlinx.coroutines.flow.StateFlow<Boolean> = _goto_in_progress
 
     /** 当前文件代码结构符号（gopls 优先，正则兜底；见 refresh_structure_symbols） */
@@ -520,6 +524,17 @@ class editor_activity : ComponentActivity() {
             )
         }
 
+        rename_request?.let { current_name ->
+            editor_rename_dialog(
+                current_name = current_name,
+                on_confirm = { new_name ->
+                    rename_request = null
+                    perform_rename(new_name)
+                },
+                on_dismiss = { rename_request = null }
+            )
+        }
+
         if (state.show_unsaved_dialog) {
             editor_unsaved_file_dialog(
                 file_name = state.current_file_name,
@@ -556,6 +571,11 @@ class editor_activity : ComponentActivity() {
                 path != null && current_file_language_id() == "go" && go_lsp_project() != null
             },
             on_goto_definition = { goto_definition() },
+            can_show_rename = {
+                val path = state.current_file_path
+                path != null && current_file_language_id() == "go" && go_lsp_project() != null
+            },
+            on_rename = { rename_symbol() },
             initial_styles_timeout_ms = initial_editor_styles_timeout_ms
         )
     }
@@ -1605,6 +1625,88 @@ class editor_activity : ComponentActivity() {
             } finally {
                 _goto_in_progress.value = false
             }
+        }
+    }
+
+    fun rename_symbol() {
+        if (rename_in_progress || rename_request != null) return
+        val cursor = editor.cursor
+        if (!cursor.isSelected) {
+            app_toast.show(this, "先选中要改名的变量、函数或类型", app_toast.LENGTH_SHORT)
+            return
+        }
+        val selected = editor.text.substring(cursor.left().index, cursor.right().index)
+        rename_request = selected
+    }
+
+    private fun perform_rename(new_name: String) {
+        val tab = active_tab() ?: return
+        val file = File(tab.file_path)
+        val go_project = go_lsp_project() ?: run {
+            app_toast.show(this, "gopls 未就绪", app_toast.LENGTH_SHORT)
+            return
+        }
+        val cursor = editor.cursor
+        val line = cursor.leftLine
+        val column = cursor.leftColumn
+        rename_in_progress = true
+        lifecycleScope.launch {
+            try {
+                if (!save_dirty_open_files(show_toast = false)) {
+                    app_toast.show(this@editor_activity, "有文件没保存成功，没有重命名", app_toast.LENGTH_LONG)
+                    return@launch
+                }
+                val outcome = withContext(Dispatchers.IO) {
+                    go_project.request_rename(file, editor, line, column, new_name)
+                }
+                val edit = outcome.edit
+                if (outcome.error != null || edit == null) {
+                    app_toast.show(this@editor_activity, outcome.error ?: "不能重命名", app_toast.LENGTH_LONG)
+                    return@launch
+                }
+                val current_path = file.absolutePath
+                val changed_on_disk = mutableListOf<String>()
+                val report = withContext(Dispatchers.IO) {
+                    com.jmwl.gostudio.lsp.apply_rename_to_disk(edit, current_path) { path ->
+                        changed_on_disk.add(path)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    changed_on_disk.forEach { path -> go_project.close_file(File(path)) }
+                    edit.changes[current_path]?.let { edits -> apply_edits_to_editor(edits) }
+                    if (changed_on_disk.isNotEmpty()) refresh_files_after_external_change(changed_on_disk.toSet())
+                }
+                if (active_tab()?.file_path == current_path) save_current_file(show_toast = false)
+                val failed = if (report.failed_files.isEmpty()) "" else "，${report.failed_files.size} 个文件没能写入"
+                app_toast.show(
+                    this@editor_activity,
+                    "已改名为 $new_name，一共改了 ${edit.changes.size} 个文件$failed",
+                    app_toast.LENGTH_LONG
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app_toast.show(this@editor_activity, "重命名失败：${e.message}", app_toast.LENGTH_LONG)
+            } finally {
+                rename_in_progress = false
+            }
+        }
+    }
+
+    private fun apply_edits_to_editor(edits: List<com.jmwl.gostudio.lsp.gopls.gopls_text_edit>) {
+        val text = editor.text
+        text.beginBatchEdit()
+        try {
+            edits.sortedWith(
+                compareByDescending<com.jmwl.gostudio.lsp.gopls.gopls_text_edit> { it.start_line }
+                    .thenByDescending { it.start_column }
+            ).forEach { edit ->
+                val start = text.getCharIndex(edit.start_line, edit.start_column)
+                val end = text.getCharIndex(edit.end_line, edit.end_column)
+                if (start in 0..end && end <= text.length) text.replace(start, end, edit.new_text)
+            }
+        } finally {
+            text.endBatchEdit()
         }
     }
 

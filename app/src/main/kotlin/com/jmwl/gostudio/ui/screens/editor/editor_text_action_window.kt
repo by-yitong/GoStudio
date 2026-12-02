@@ -15,6 +15,8 @@ class editor_text_action_window(
     private val on_show_details: () -> Unit = {},
     private val can_show_goto: () -> Boolean = { false },
     private val on_goto_definition: () -> Unit = {},
+    private val can_show_rename: () -> Boolean = { false },
+    private val on_rename: () -> Unit = {},
     private val can_toggle_block_comment: () -> Boolean = { false },
     private val on_toggle_block_comment: () -> Unit = {}
 ) : EditorTextActionWindow(editor) {
@@ -24,6 +26,7 @@ class editor_text_action_window(
     private var ai_button: TextView? = null
     private var details_button: TextView? = null
     private var goto_button: TextView? = null
+    private var rename_button: TextView? = null
 
     init {
         comment_button = addAction("注释") { on_toggle_comment() }
@@ -31,6 +34,8 @@ class editor_text_action_window(
         ai_button = addAction("问 AI") { ask_ai() }
         details_button = addAction("详情") { on_show_details() }
         goto_button = addAction("跳转定义") { on_goto_definition() }
+        rename_button = addAction("重命名") { on_rename() }
+        moveActionToLast(getSelectAllButton())
     }
 
     override fun displayWindow() {
@@ -59,6 +64,11 @@ class editor_text_action_window(
             View.GONE
         }
         goto_button?.visibility = if (editor.cursor.isSelected && can_show_goto()) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        rename_button?.visibility = if (editor.cursor.isSelected && editor.isEditable && can_show_rename()) {
             View.VISIBLE
         } else {
             View.GONE

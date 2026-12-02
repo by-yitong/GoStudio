@@ -36,6 +36,8 @@ internal class editor_tab_lifecycle(
     private val on_show_details: () -> Unit = {},
     private val can_show_goto: () -> Boolean = { false },
     private val on_goto_definition: () -> Unit = {},
+    private val can_show_rename: () -> Boolean = { false },
+    private val on_rename: () -> Unit = {},
     private val initial_styles_timeout_ms: Long
 ) {
     fun create_editor(file_path: String?): CodeEditor {
@@ -68,7 +70,9 @@ internal class editor_tab_lifecycle(
                     can_show_details = can_show_details,
                     on_show_details = on_show_details,
                     can_show_goto = can_show_goto,
-                    on_goto_definition = on_goto_definition
+                    on_goto_definition = on_goto_definition,
+                    can_show_rename = can_show_rename,
+                    on_rename = on_rename
                 )
             )
             val code_editor = this
