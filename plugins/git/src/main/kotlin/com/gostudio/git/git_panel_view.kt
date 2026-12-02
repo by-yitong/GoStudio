@@ -313,6 +313,11 @@ internal fun git_panel_view(
             remotes_open = true
             return
         }
+        val address = remotes.firstOrNull { it.name == remote }?.let { it.push_url.ifBlank { it.fetch_url } }.orEmpty()
+        git_push_unavailable_message(address)?.let {
+            operation_error = it
+            return
+        }
         run_repo_action(
             action = {
                 val status = manager.status(project_root_path)

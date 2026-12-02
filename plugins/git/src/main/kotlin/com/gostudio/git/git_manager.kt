@@ -64,15 +64,30 @@ internal fun git_failure_summary(output: String): String {
             it.startsWith("! [") || it.startsWith("remote: error")
     } ?: lines.lastOrNull()
     return reason.orEmpty()
+        .removePrefix("remote:")
+        .trim()
         .removePrefix("error:")
         .removePrefix("fatal:")
-        .removePrefix("remote:")
         .trim()
         .take(160)
 }
 
 internal fun git_failure_message(prefix: String, detail: String): String =
     if (detail.isBlank()) "$prefix，请查看日志" else "$prefix：$detail"
+
+internal fun git_local_path_remote(url: String): Boolean {
+    val value = url.trim()
+    return value.startsWith("/") || value.startsWith("file://") ||
+        value.startsWith("./") || value.startsWith("../") ||
+        (!value.contains("://") && !value.contains(':'))
+}
+
+internal fun git_push_unavailable_message(url: String): String? {
+    val address = url.trim()
+    if (!git_local_path_remote(address)) return null
+    return "当前运行环境不能推送到手机本地的仓库路径（$address），拉取不受影响。" +
+        "要推送，请把远程仓库换成 GitHub、Gitee 这样的网络地址"
+}
 
 /** 规整单行输出：去掉行首回车，空行返回 null。 */
 internal fun normalize_line(raw: String): String? =

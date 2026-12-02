@@ -36,7 +36,20 @@ class git_failure_text_test {
             error: failed to push some refs to '/home/gostudio/repos/bare.git'
         """.trimIndent()
 
-        assertThat(git_failure_summary(output)).isEqualTo("error: cannot update ref 'refs/heads/master'")
+        assertThat(git_failure_summary(output)).isEqualTo("cannot update ref 'refs/heads/master'")
+    }
+
+    @Test
+    fun `pushing to a folder on the phone is refused up front`() {
+        val message = git_push_unavailable_message("/home/gostudio/repos/bare.git")
+
+        assertThat(message).contains("/home/gostudio/repos/bare.git")
+        assertThat(message).contains("拉取不受影响")
+        assertThat(git_push_unavailable_message("file:///home/gostudio/repos/bare.git")).isNotNull()
+        assertThat(git_push_unavailable_message("../shared/repo.git")).isNotNull()
+        assertThat(git_push_unavailable_message("https://github.com/user/repo.git")).isNull()
+        assertThat(git_push_unavailable_message("git@github.com:user/repo.git")).isNull()
+        assertThat(git_push_unavailable_message("ssh://git@github.com/user/repo.git")).isNull()
     }
 
     @Test
