@@ -60,6 +60,7 @@ android {
 
 dependencies {
     compileOnly(project(":modules:plugin-api"))
+    compileOnly(project(":modules:ui-kit"))
     compileOnly(enforcedPlatform(libs.androidx.compose.bom))
     compileOnly(libs.androidx.compose.runtime)
     compileOnly(libs.androidx.ui)
@@ -135,6 +136,15 @@ val hostModuleNames = mapOf(
     "androidx.cardview" to setOf("cardview"),
     "com.android.tools.build" to setOf("apksig")
 )
+
+fun uiKitClassesJar(): File? {
+    val preferred = File(rootDir, "modules/ui-kit/build/intermediates/compile_library_classes_jar/release/bundleLibCompileToJarRelease/classes.jar")
+    if (preferred.isFile) return preferred
+    return File(rootDir, "modules/ui-kit/build/intermediates").walkTopDown()
+        .filter { it.isFile && it.name == "classes.jar" && it.path.contains("/release/") }
+        .firstOrNull()
+}
+
 
 fun isHostModule(group: String, name: String): Boolean {
     val base = name.removeSuffix("-android").removeSuffix("-jvm")
@@ -695,6 +705,7 @@ fun packagePlugin(bundleJar: TaskProvider<Task>) {
         pluginApiClassesJar(configName)?.let { addHostClasses(it, hostProvidedTypes) }
     }
     addHostClasses(File(rootDir, "modules/plugin-api/build/intermediates/aar_main_jar/release/classes.jar"), hostProvidedTypes)
+    uiKitClassesJar()?.let { addHostClasses(it, hostProvidedTypes) }
     val moduleDescriptors = packedBy.filterValues { it == "本模块" }.map { descriptorOf(it.key) }.toSet()
     val host_r_prefixes = listOf(
         "Lcom/google/android/material/R",

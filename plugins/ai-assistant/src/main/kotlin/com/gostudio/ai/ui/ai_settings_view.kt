@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -515,13 +514,3 @@ internal fun ai_save_button(colors: app_colors, label: String = "保存设置", 
 /** 密钥/URL/模型 ID 里不存在合法空白，输入（含粘贴）时把空格、换行、制表符直接滤掉 */
 internal fun strip_whitespace(s: String): String = s.filterNot { it.isWhitespace() }
 
-@Composable
-internal fun field_colors(colors: app_colors) = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = colors.input_text,
-    unfocusedTextColor = colors.input_text,
-    focusedBorderColor = Color.Transparent,
-    unfocusedBorderColor = Color.Transparent,
-    cursorColor = colors.title_highlight,
-    focusedContainerColor = Color.Transparent,
-    unfocusedContainerColor = Color.Transparent
-)

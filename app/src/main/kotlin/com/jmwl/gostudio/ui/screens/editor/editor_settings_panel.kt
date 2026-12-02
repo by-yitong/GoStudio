@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlin.math.roundToInt
 
@@ -391,7 +392,7 @@ private fun editor_settings_text_card(
                     color = colors.card_text_subtitle
                 )
             }
-            OutlinedTextField(
+            app_text_field(
                 value = value,
                 onValueChange = { next_value -> on_value_change(next_value) },
                 modifier = Modifier.fillMaxWidth(),
@@ -419,7 +420,7 @@ private fun editor_settings_text_card(
                 textStyle = androidx.compose.ui.text.TextStyle(
                     fontSize = 12.sp,
                     color = colors.card_text_title
-                )
+                ),
             )
         }
     }

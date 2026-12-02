@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -40,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginapi.Settings
 import com.jmwl.gostudio.pluginruntime.configuration_def
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -282,7 +282,7 @@ private fun plugin_setting_text(
     }
 
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        OutlinedTextField(
+        app_text_field(
             value = text,
             onValueChange = { text = it },
             singleLine = true,
@@ -291,18 +291,7 @@ private fun plugin_setting_text(
             keyboardOptions = KeyboardOptions(
                 keyboardType = if (is_number) KeyboardType.Number else KeyboardType.Text
             ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.dialog_input_border,
-                unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.5f),
-                focusedTextColor = colors.dialog_input_text,
-                unfocusedTextColor = colors.dialog_input_text,
-                cursorColor = colors.dialog_input_border,
-                focusedLabelColor = colors.dialog_input_border,
-                unfocusedLabelColor = colors.dialog_input_hint,
-                focusedContainerColor = colors.dialog_input_bg,
-                unfocusedContainerColor = colors.dialog_input_bg
-            ),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

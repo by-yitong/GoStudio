@@ -54,6 +54,7 @@ import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -168,13 +169,12 @@ internal fun ai_mcp_settings_screen(
                 // ===== 原始 JSON 模式 =====
                 ai_group_title(colors = colors, title = "全局 mcp.json")
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = raw_global,
                         onValueChange = { raw_global = it },
                         modifier = Modifier.fillMaxWidth().padding(8.dp),
                         minLines = 6, maxLines = 12,
                         textStyle = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                        shape = RoundedCornerShape(8.dp), colors = field_colors(colors)
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
@@ -194,13 +194,12 @@ internal fun ai_mcp_settings_screen(
                 if (project != null) {
                     ai_group_title(colors = colors, title = "项目 mcp.json")
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))) {
-                        OutlinedTextField(
+                        app_text_field(
                             value = raw_project,
                             onValueChange = { raw_project = it },
                             modifier = Modifier.fillMaxWidth().padding(8.dp),
                             minLines = 6, maxLines = 12,
                             textStyle = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(8.dp), colors = field_colors(colors)
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
@@ -300,10 +299,10 @@ private fun ai_mcp_add_dialog(
         title = { Text(if (is_global) "添加全局服务器" else "添加项目服务器", color = colors.dialog_text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, colors = field_colors(colors))
-                OutlinedTextField(value = command, onValueChange = { command = it }, label = { Text("命令 (command)") }, singleLine = true, colors = field_colors(colors))
-                OutlinedTextField(value = args_text, onValueChange = { args_text = it }, label = { Text("参数 (空格分隔)") }, singleLine = true, colors = field_colors(colors))
-                OutlinedTextField(value = env_text, onValueChange = { env_text = it }, label = { Text("环境变量 (KEY=value,逗号分隔)") }, singleLine = true, colors = field_colors(colors))
+                app_text_field(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true)
+                app_text_field(value = command, onValueChange = { command = it }, label = { Text("命令 (command)") }, singleLine = true)
+                app_text_field(value = args_text, onValueChange = { args_text = it }, label = { Text("参数 (空格分隔)") }, singleLine = true)
+                app_text_field(value = env_text, onValueChange = { env_text = it }, label = { Text("环境变量 (KEY=value,逗号分隔)") }, singleLine = true)
                 Text("消息分帧", fontSize = 12.sp, color = colors.dialog_text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ai_mode_tab("带长度头（默认）", framing == mcp_framing.CONTENT_LENGTH, colors) { framing = mcp_framing.CONTENT_LENGTH }

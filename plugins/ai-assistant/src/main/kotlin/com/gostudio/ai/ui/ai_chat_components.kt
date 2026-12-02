@@ -32,6 +32,7 @@ import com.gostudio.ai.ai_tool_execution
 import com.gostudio.ai.ai_tool_status
 import com.gostudio.ai.provider_instance
 import com.jmwl.gostudio.pluginapi.PluginContext
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 internal data class ai_model_selector_refresh_result(
@@ -215,7 +216,7 @@ private fun ai_model_selector_sheet(
                 }
             }
             // 搜索框
-            OutlinedTextField(
+            app_text_field(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -229,15 +230,7 @@ private fun ai_model_selector_sheet(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = colors.input_text),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.title_highlight,
-                    unfocusedBorderColor = colors.input_border,
-                    cursorColor = colors.title_highlight,
-                    focusedContainerColor = colors.card_bg,
-                    unfocusedContainerColor = colors.card_bg
-                )
             )
             // 运行中提示：切换下一轮生效
             if (agent_running) {

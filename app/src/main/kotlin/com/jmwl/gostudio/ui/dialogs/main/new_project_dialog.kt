@@ -182,19 +182,6 @@ fun new_project_dialog(
     } ?: emptyMap()
     val is_create_enabled = is_name_valid() && field_errors.isEmpty() && selected_template != null
 
-    val text_field_colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.dialog_input_border,
-        unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.5f),
-        focusedTextColor = colors.dialog_input_text,
-        unfocusedTextColor = colors.dialog_input_text,
-        cursorColor = colors.dialog_input_border,
-        focusedLeadingIconColor = colors.dialog_input_icon,
-        unfocusedLeadingIconColor = colors.dialog_input_icon_hint,
-        focusedLabelColor = colors.dialog_input_border,
-        unfocusedLabelColor = colors.dialog_input_hint,
-        focusedContainerColor = colors.dialog_input_bg,
-        unfocusedContainerColor = colors.dialog_input_bg
-    )
 
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
@@ -387,7 +374,7 @@ fun new_project_dialog(
                             Spacer(modifier = Modifier.height(20.dp))
 
                             if (template?.project_name_field == null) {
-                                OutlinedTextField(
+                                app_text_field(
                                     value = project_name,
                                     onValueChange = { check_project_name(it) },
                                     leadingIcon = {
@@ -403,8 +390,6 @@ fun new_project_dialog(
                                     isError = name_error,
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = text_field_colors
                                 )
                             }
 
@@ -416,7 +401,6 @@ fun new_project_dialog(
                                     error = (field_errors[field.id]
                                         ?: project_name_error?.takeIf { field.id == template.project_name_field })
                                         .takeIf { field.id in edited_fields || project_name_value.isNotBlank() },
-                                    text_field_colors = text_field_colors,
                                     picked_image_uri = field_images[field.id],
                                     default_image = field.default?.let { relative ->
                                         template.directory?.let { File(it, relative) }
@@ -535,7 +519,6 @@ private fun template_field_editor(
     field: form_field_def,
     value: String,
     error: String?,
-    text_field_colors: TextFieldColors,
     picked_image_uri: String?,
     default_image: File?,
     on_text_change: (String) -> Unit,
@@ -627,7 +610,7 @@ private fun template_field_editor(
                 }
             }
             else -> {
-                OutlinedTextField(
+                app_text_field(
                     value = value,
                     onValueChange = on_text_change,
                     isError = error != null,
@@ -635,8 +618,6 @@ private fun template_field_editor(
                     supportingText = error?.let { message -> { Text(message, fontSize = 11.sp) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = text_field_colors
                 )
             }
         }

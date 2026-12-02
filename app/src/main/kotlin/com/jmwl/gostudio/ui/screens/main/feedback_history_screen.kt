@@ -30,7 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +55,7 @@ import com.jmwl.gostudio.feedback.crash_report_record
 import com.jmwl.gostudio.feedback.crash_reporter
 import com.jmwl.gostudio.feedback.feedback_settings_store
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.time.Instant
 import java.text.SimpleDateFormat
@@ -154,7 +154,7 @@ fun feedback_history_screen(on_back: () -> Unit) {
                         color = colors.card_text_subtitle
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
+                    app_text_field(
                         value = contact,
                         onValueChange = { if (it.length <= 60) contact = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -162,16 +162,10 @@ fun feedback_history_screen(on_back: () -> Unit) {
                             Text("邮箱 / QQ 号（选填）", fontSize = 13.sp, color = colors.input_hint)
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
                         textStyle = androidx.compose.ui.text.TextStyle(
                             color = colors.input_text, fontSize = 14.sp
                         ),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.input_border,
-                            unfocusedBorderColor = colors.card_chevron,
-                            cursorColor = colors.input_border
-                        )
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(

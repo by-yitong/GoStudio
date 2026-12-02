@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginapi.PluginContext
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import java.io.File
 
@@ -146,12 +147,12 @@ private fun ai_edit_message_dialog(
         onDismissRequest = on_dismiss,
         title = { Text("编辑消息", color = colors.dialog_text) },
         text = {
-            OutlinedTextField(
+            app_text_field(
                 value = text,
                 onValueChange = { text = it },
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 minLines = 2,
-                maxLines = 6
+                maxLines = 6,
             )
         },
         confirmButton = {

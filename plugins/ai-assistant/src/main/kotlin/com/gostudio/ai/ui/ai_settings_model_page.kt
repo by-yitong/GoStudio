@@ -78,6 +78,7 @@ import com.gostudio.ai.without_instance
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.components.page_motion
 import kotlinx.coroutines.Dispatchers
@@ -457,12 +458,12 @@ private fun ai_provider_detail_screen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
             ) {
                 ai_input_card(icon_name = "Label", title = "实例名称", colors = colors, is_top = true, is_bottom = true) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = instance.label,
                         onValueChange = { text -> update { it.copy(label = text) } },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(instance.provider.display_name, color = colors.input_hint, fontSize = 13.sp) },
-                        singleLine = true, shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
+                        singleLine = true,
                     )
                 }
             }
@@ -475,7 +476,7 @@ private fun ai_provider_detail_screen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
             ) {
                 ai_input_card(icon_name = "Key", title = "API Key", colors = colors, is_top = true, is_bottom = true) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = instance.api_key,
                         onValueChange = { text -> update { it.copy(api_key = strip_whitespace(text)) } },
                         modifier = Modifier.fillMaxWidth(),
@@ -487,7 +488,6 @@ private fun ai_provider_detail_screen(
                                 ai_icon(if (key_visible) "VisibilityOff" else "Visibility", colors.subtitle, 16.dp, contentDescription = if (key_visible) "隐藏" else "显示")
                             }
                         },
-                        shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
                     )
                 }
             }
@@ -501,22 +501,22 @@ private fun ai_provider_detail_screen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
             ) {
                 ai_input_card(icon_name = "Cloud", title = "Base URL", colors = colors, is_top = true, is_bottom = false) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = instance.base_url,
                         onValueChange = { text -> update { it.copy(base_url = strip_whitespace(text)) } },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(instance.provider.base_url.ifBlank { "https://api.example.com/v1" }, color = colors.input_hint, fontSize = 13.sp) },
-                        singleLine = true, shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
+                        singleLine = true,
                     )
                 }
                 ai_group_divider()
                 ai_input_card(icon_name = "ModelTraining", title = "默认模型", colors = colors, is_top = false, is_bottom = true) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = instance.model,
                         onValueChange = { text -> update { it.copy(model = strip_whitespace(text)) } },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text(instance.provider.default_model.ifBlank { "如 glm-4.6、deepseek-chat" }, color = colors.input_hint, fontSize = 13.sp) },
-                        singleLine = true, shape = RoundedCornerShape(0.dp),
+                        singleLine = true,
                         trailingIcon = {
                             if (instance.provider.supports_model_list || instance.models.isNotEmpty()) {
                                 Box {
@@ -549,7 +549,6 @@ private fun ai_provider_detail_screen(
                                 }
                             }
                         },
-                        colors = field_colors(colors)
                     )
                 }
             }
@@ -773,12 +772,11 @@ private fun ai_provider_detail_screen(
             containerColor = colors.dialog_bg,
             title = { Text("添加自定义模型", color = colors.dialog_text) },
             text = {
-                OutlinedTextField(
+                app_text_field(
                     value = add_model_input,
                     onValueChange = { add_model_input = strip_whitespace(it) },
                     label = { Text("模型 ID") },
                     singleLine = true,
-                    colors = field_colors(colors)
                 )
             },
             confirmButton = {
@@ -1035,15 +1033,13 @@ private fun ai_model_test_sheet(
 
                     // 模型多时支持搜索过滤（部分端点会返回上百个）
                     if (models.size > 15) {
-                        OutlinedTextField(
+                        app_text_field(
                             value = query,
                             onValueChange = { query = it },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("搜索模型…", fontSize = 13.sp, color = colors.input_hint) },
                             leadingIcon = { ai_icon("Search", colors.subtitle, 17.dp) },
                             singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = field_colors(colors)
                         )
                     }
 
@@ -1294,7 +1290,7 @@ private fun ai_model_caps_dialog(
                     color = colors.subtitle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                OutlinedTextField(
+                app_text_field(
                     value = tokens_text,
                     onValueChange = { tokens_text = it.filter { ch -> ch.isDigit() }.take(10) },
                     modifier = Modifier.fillMaxWidth(),
@@ -1302,7 +1298,6 @@ private fun ai_model_caps_dialog(
                     placeholder = { Text("留空使用全局默认", fontSize = 13.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = field_colors(colors)
                 )
                 // 常用窗口长度快捷档位
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1517,7 +1512,7 @@ private fun ai_add_provider_flow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
                 ) {
                     ai_input_card(icon_name = "Label", title = "提供商名称", colors = colors, is_top = true, is_bottom = true) {
-                        OutlinedTextField(
+                        app_text_field(
                             value = label_input,
                             onValueChange = {
                                 label_input = it
@@ -1525,7 +1520,7 @@ private fun ai_add_provider_flow(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text(default_label(t), color = colors.input_hint, fontSize = 13.sp) },
-                            singleLine = true, shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
+                            singleLine = true,
                         )
                     }
                 }
@@ -1537,7 +1532,7 @@ private fun ai_add_provider_flow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
                 ) {
                     ai_input_card(icon_name = "Security", title = "密钥", colors = colors, is_top = true, is_bottom = true) {
-                        OutlinedTextField(
+                        app_text_field(
                             value = key_input,
                             onValueChange = { key_input = strip_whitespace(it) },
                             modifier = Modifier.fillMaxWidth(),
@@ -1549,7 +1544,6 @@ private fun ai_add_provider_flow(
                                     ai_icon(if (key_visible) "VisibilityOff" else "Visibility", colors.subtitle, 16.dp, contentDescription = if (key_visible) "隐藏" else "显示")
                                 }
                             },
-                            shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
                         )
                     }
                 }
@@ -1562,12 +1556,12 @@ private fun ai_add_provider_flow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))
                 ) {
                     ai_input_card(icon_name = "Cloud", title = "Base URL", colors = colors, is_top = true, is_bottom = true) {
-                        OutlinedTextField(
+                        app_text_field(
                             value = base_url_input,
                             onValueChange = { base_url_input = strip_whitespace(it) },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text(t.base_url.ifBlank { "https://api.example.com/v1" }, color = colors.input_hint, fontSize = 13.sp) },
-                            singleLine = true, shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
+                            singleLine = true,
                         )
                     }
                 }

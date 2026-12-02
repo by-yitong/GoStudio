@@ -44,6 +44,7 @@ import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @Composable
@@ -193,9 +194,9 @@ private fun ai_skill_create_dialog(
         title = { Text("创建技能", color = colors.dialog_text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称（英文）") }, singleLine = true, colors = field_colors(colors))
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("描述（何时触发）") }, singleLine = true, colors = field_colors(colors))
-                OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("指令正文") }, minLines = 4, maxLines = 8, colors = field_colors(colors))
+                app_text_field(value = name, onValueChange = { name = it }, label = { Text("名称（英文）") }, singleLine = true)
+                app_text_field(value = desc, onValueChange = { desc = it }, label = { Text("描述（何时触发）") }, singleLine = true)
+                app_text_field(value = content, onValueChange = { content = it }, label = { Text("指令正文") }, minLines = 4, maxLines = 8)
             }
         },
         confirmButton = {

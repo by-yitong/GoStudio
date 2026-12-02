@@ -48,6 +48,7 @@ import com.jmwl.gostudio.editor.model.editor_settings_state
 import com.jmwl.gostudio.editor.settings.load_editor_settings
 import com.jmwl.gostudio.editor.settings.save_editor_settings
 import com.jmwl.gostudio.ui.components.sub_page_top_bar
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.toast.app_toast
 
@@ -435,13 +436,13 @@ private fun editor_setting_add_row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedTextField(
+        app_text_field(
             value = value,
             onValueChange = on_value_change,
             modifier = Modifier.weight(1f),
             placeholder = { Text(text = placeholder, fontSize = 12.sp) },
             singleLine = true,
-            textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title)
+            textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title),
         )
         TextButton(onClick = on_add) {
             Text(text = "添加", fontSize = 12.sp)
@@ -470,25 +471,25 @@ private fun editor_snippet_add_area(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            app_text_field(
                 value = label,
                 onValueChange = on_label_change,
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(text = "显示名，如 sw", fontSize = 12.sp) },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title)
+                textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title),
             )
             TextButton(onClick = on_add) {
                 Text(text = "添加", fontSize = 12.sp)
             }
         }
-        OutlinedTextField(
+        app_text_field(
             value = code,
             onValueChange = on_code_change,
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(text = "插入代码，支持换行", fontSize = 12.sp) },
             minLines = 2,
-            textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title)
+            textStyle = TextStyle(fontSize = 12.sp, color = colors.card_text_title),
         )
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.pluginruntime.builtin_owner
+import com.jmwl.gostudio.ui.theme.app_text_field
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class web_view_input(val url: String, val title: String?)
@@ -99,7 +100,7 @@ private fun web_preview_content(scope: UiScope) {
                     modifier = Modifier.size(20.dp)
                 )
             }
-            OutlinedTextField(
+            app_text_field(
                 value = address,
                 onValueChange = { address = it },
                 singleLine = true,
@@ -107,7 +108,7 @@ private fun web_preview_content(scope: UiScope) {
                 keyboardActions = KeyboardActions(onGo = { go_tick += 1 }),
                 modifier = Modifier
                     .weight(1f)
-                    .onFocusChanged { address_focused = it.isFocused }
+                    .onFocusChanged { address_focused = it.isFocused },
             )
             IconButton(onClick = { reload_tick += 1 }) {
                 Icon(

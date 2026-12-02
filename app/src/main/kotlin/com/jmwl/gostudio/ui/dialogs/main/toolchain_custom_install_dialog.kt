@@ -22,7 +22,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -36,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,7 +89,7 @@ fun toolchain_custom_install_dialog(
                 }
             }
 
-            OutlinedTextField(
+            app_text_field(
                 value = archive_path,
                 onValueChange = { archive_path = it },
                 modifier = Modifier
@@ -121,16 +121,6 @@ fun toolchain_custom_install_dialog(
                     )
                 },
                 textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.dialog_input_border,
-                    unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.45f),
-                    focusedTextColor = colors.dialog_input_text,
-                    unfocusedTextColor = colors.dialog_input_text,
-                    cursorColor = colors.dialog_input_border,
-                    focusedContainerColor = colors.dialog_input_bg,
-                    unfocusedContainerColor = colors.dialog_input_bg
-                ),
-                shape = RoundedCornerShape(10.dp)
             )
 
             Row(

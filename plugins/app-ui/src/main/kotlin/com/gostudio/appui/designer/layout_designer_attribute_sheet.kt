@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gostudio.appui.designer_colors
 import com.jmwl.gostudio.pluginapi.UiScope
+import com.jmwl.gostudio.ui.theme.app_text_field
 import java.io.File
 
 internal class attribute_edit_request(
@@ -125,7 +126,7 @@ internal fun text_editor(request: attribute_edit_request, multiple_lines: Boolea
     var text by remember { mutableStateOf(request.value) }
     val duplicated = is_id && text.isNotBlank() && request.id_taken?.invoke(text) == true
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        OutlinedTextField(
+        app_text_field(
             value = text,
             onValueChange = { text = if (is_id) filter_id_input(it) else it },
             modifier = Modifier.fillMaxWidth(),
@@ -134,7 +135,7 @@ internal fun text_editor(request: attribute_edit_request, multiple_lines: Boolea
             minLines = if (multiple_lines) 3 else 1,
             maxLines = if (multiple_lines) 8 else 1,
             isError = duplicated,
-            supportingText = if (duplicated) ({ Text("这个 ID 已经被别的组件用了，生成控件声明会报错") }) else null
+            supportingText = if (duplicated) ({ Text("这个 ID 已经被别的组件用了，生成控件声明会报错") }) else null,
         )
         sheet_actions(
             show_reset = request.value.isNotBlank(),
@@ -147,7 +148,7 @@ internal fun text_editor(request: attribute_edit_request, multiple_lines: Boolea
 
 @Composable
 private fun number_field(text: String, label: String, valid: Boolean, on_change: (String) -> Unit, modifier: Modifier = Modifier) {
-    OutlinedTextField(
+    app_text_field(
         value = text,
         onValueChange = { on_change(filter_numeric_input(it)) },
         modifier = modifier,
@@ -155,7 +156,7 @@ private fun number_field(text: String, label: String, valid: Boolean, on_change:
         singleLine = true,
         isError = text.isNotEmpty() && !valid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center)
+        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
     )
 }
 
@@ -265,13 +266,13 @@ internal fun color_editor(request: attribute_edit_request, on_finish: (String?) 
                     .background(parsed?.let { Color(it) } ?: colors.dialog_input_bg)
                     .border(1.dp, colors.editor_divider, RoundedCornerShape(8.dp))
             )
-            OutlinedTextField(
+            app_text_field(
                 value = text,
                 onValueChange = { text = it.trim() },
                 modifier = Modifier.weight(1f),
                 label = { Text("#RRGGBB 或 #AARRGGBB") },
                 singleLine = true,
-                isError = !valid
+                isError = !valid,
             )
         }
         option_row("不设置（默认：${request.default_text}）", selected = trimmed.isBlank()) { text = "" }
@@ -313,12 +314,12 @@ internal fun image_editor(request: attribute_edit_request, project_dir: File?, o
         if (uri != null && project_dir != null) copy_selected_image(context, uri, project_dir)?.let { text = it }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        OutlinedTextField(
+        app_text_field(
             value = text,
             onValueChange = { text = it.trim() },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("项目里的图片路径，比如 images/logo.png") },
-            singleLine = true
+            singleLine = true,
         )
         TextButton(onClick = { launcher.launch("image/*") }, modifier = Modifier.padding(top = 4.dp)) {
             Text("从相册选一张（会拷进项目的 images 目录）", fontSize = 13.sp)

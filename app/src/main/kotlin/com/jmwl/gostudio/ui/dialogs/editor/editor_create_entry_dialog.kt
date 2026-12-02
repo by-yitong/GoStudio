@@ -12,7 +12,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 enum class editor_create_file_template(
@@ -66,7 +66,7 @@ fun editor_create_entry_dialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(
+                app_text_field(
                     value = name,
                     onValueChange = { value ->
                         if (template.fixed_name != null && value != template.fixed_name) {
@@ -76,16 +76,7 @@ fun editor_create_entry_dialog(
                     },
                     singleLine = true,
                     placeholder = { Text(placeholder, color = colors.dialog_input_hint) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.dialog_input_border,
-                        unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.5f),
-                        focusedTextColor = colors.dialog_input_text,
-                        unfocusedTextColor = colors.dialog_input_text,
-                        cursorColor = colors.dialog_input_border,
-                        focusedContainerColor = colors.dialog_input_bg,
-                        unfocusedContainerColor = colors.dialog_input_bg
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 if (!is_folder) {

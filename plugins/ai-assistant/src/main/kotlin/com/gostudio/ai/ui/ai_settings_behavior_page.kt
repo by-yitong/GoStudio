@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.gostudio.ai.ai_settings_state
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -113,13 +114,12 @@ internal fun ai_behavior_settings_screen(
             ai_group_title(colors = colors, title = "自定义提示词")
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(12.dp))) {
                 ai_input_card(icon_name = "Edit", title = "追加系统提示", colors = colors, is_top = true, is_bottom = true) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = settings.custom_system_prompt,
                         onValueChange = { settings = settings.copy(custom_system_prompt = it) },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("追加到默认系统提示之后，例如：始终先解释再改代码", color = colors.input_hint, fontSize = 13.sp) },
                         minLines = 3, maxLines = 6,
-                        shape = RoundedCornerShape(0.dp), colors = field_colors(colors)
                     )
                 }
             }

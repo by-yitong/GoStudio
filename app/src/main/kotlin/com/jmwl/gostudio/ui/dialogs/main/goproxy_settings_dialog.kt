@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.toolchain.goproxy_store
 import com.jmwl.gostudio.toolchain.proot_manager
 import com.jmwl.gostudio.toolchain.toolchain_manager
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import com.jmwl.gostudio.ui.toast.app_toast
 import kotlinx.coroutines.launch
@@ -147,7 +148,7 @@ fun goproxy_settings_dialog(
                         is_fastest = fastest_name == custom_key,
                         on_select = { selected_key = custom_key }
                     )
-                    OutlinedTextField(
+                    app_text_field(
                         value = custom_text,
                         onValueChange = {
                             custom_text = it
@@ -160,7 +161,7 @@ fun goproxy_settings_dialog(
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = colors.dialog_text),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 48.dp, top = 2.dp)
+                            .padding(start = 48.dp, top = 2.dp),
                     )
                 }
                 Spacer(Modifier.height(8.dp))

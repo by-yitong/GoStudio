@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.toast.app_toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -301,7 +302,7 @@ fun crash_screen(
         crash_section_card(colors = colors) {
             crash_section_label(colors = colors, text = "联系方式（选填）")
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
+            app_text_field(
                 value = contact,
                 onValueChange = { if (it.length <= 60) contact = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -309,34 +310,22 @@ fun crash_screen(
                     Text("邮箱 / QQ 号，便于回复你", fontSize = 13.sp, color = colors.dialog_input_hint)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(10.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = colors.dialog_input_text, fontSize = 14.sp
                 ),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.dialog_input_border,
-                    unfocusedBorderColor = colors.card_chevron,
-                    cursorColor = colors.dialog_input_border
-                )
             )
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
+            app_text_field(
                 value = comment,
                 onValueChange = { if (it.length <= 500) comment = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text("补充说明：什么操作触发了崩溃？（选填）", fontSize = 13.sp, color = colors.dialog_input_hint)
                 },
-                shape = RoundedCornerShape(10.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = colors.dialog_input_text, fontSize = 14.sp
                 ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.dialog_input_border,
-                    unfocusedBorderColor = colors.card_chevron,
-                    cursorColor = colors.dialog_input_border
-                )
             )
         }
 

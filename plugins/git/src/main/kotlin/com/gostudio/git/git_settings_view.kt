@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -193,14 +194,14 @@ internal fun git_settings_view(
                                     Text(if (key_visible) "隐藏" else "查看")
                                 }
                             }
-                            OutlinedTextField(
+                            app_text_field(
                                 value = config.ssh_private_key,
                                 onValueChange = { config = config.copy(ssh_private_key = it) },
                                 label = { Text("OpenSSH 私钥") },
                                 placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp),
                                 visualTransformation = if (key_visible) VisualTransformation.None else PasswordVisualTransformation(),
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             )
                             git_field(
                                 config.ssh_passphrase,
@@ -326,7 +327,7 @@ private fun git_field(
     secret: Boolean = false,
     trailing: (@Composable () -> Unit)? = null
 ) {
-    OutlinedTextField(
+    app_text_field(
         value = value,
         onValueChange = on_value_change,
         label = { Text(label) },
@@ -335,7 +336,7 @@ private fun git_field(
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri),
         trailingIcon = trailing,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

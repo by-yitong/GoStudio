@@ -27,7 +27,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @Composable
@@ -237,7 +237,7 @@ internal fun config_field(
     on_done: (() -> Unit)? = null,
     supporting_text: String? = null
 ) {
-    OutlinedTextField(
+    app_text_field(
         value = value,
         onValueChange = on_value_change,
         modifier = Modifier.fillMaxWidth(),
@@ -258,28 +258,5 @@ internal fun config_field(
             imeAction = if (on_done != null) ImeAction.Done else ImeAction.Default
         ),
         keyboardActions = if (on_done != null) KeyboardActions(onDone = { on_done() }) else KeyboardActions.Default,
-        shape = RoundedCornerShape(8.dp),
-        colors = config_input_colors()
     )
 }
-
-@Composable
-internal fun config_input_colors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = app_theme_provider.colors.dialog_input_border,
-    unfocusedBorderColor = app_theme_provider.colors.dialog_input_hint.copy(alpha = 0.5f),
-    errorBorderColor = app_theme_provider.colors.danger,
-    focusedTextColor = app_theme_provider.colors.dialog_input_text,
-    unfocusedTextColor = app_theme_provider.colors.dialog_input_text,
-    errorTextColor = app_theme_provider.colors.dialog_input_text,
-    cursorColor = app_theme_provider.colors.dialog_input_border,
-    focusedLabelColor = app_theme_provider.colors.dialog_input_border,
-    unfocusedLabelColor = app_theme_provider.colors.dialog_input_hint,
-    errorLabelColor = app_theme_provider.colors.danger,
-    focusedContainerColor = app_theme_provider.colors.dialog_input_bg,
-    unfocusedContainerColor = app_theme_provider.colors.dialog_input_bg,
-    errorContainerColor = app_theme_provider.colors.dialog_input_bg,
-    focusedPlaceholderColor = app_theme_provider.colors.dialog_input_hint,
-    unfocusedPlaceholderColor = app_theme_provider.colors.dialog_input_hint,
-    errorPlaceholderColor = app_theme_provider.colors.dialog_input_hint,
-    errorSupportingTextColor = app_theme_provider.colors.danger
-)

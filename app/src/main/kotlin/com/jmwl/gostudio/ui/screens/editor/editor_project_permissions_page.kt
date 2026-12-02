@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.project.app_permission_option
 import com.jmwl.gostudio.project.app_permissions
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @Composable
@@ -92,7 +93,7 @@ internal fun config_permissions_page(
             .imePadding()
     ) {
         config_top_bar(title = config_page.PERMISSIONS.title, on_back = on_back, on_close = null)
-        OutlinedTextField(
+        app_text_field(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier
@@ -108,8 +109,6 @@ internal fun config_permissions_page(
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(8.dp),
-            colors = config_input_colors()
         )
         Column(
             modifier = Modifier
@@ -149,7 +148,7 @@ internal fun config_permissions_page(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
+                    app_text_field(
                         value = draft,
                         onValueChange = { draft = it },
                         modifier = Modifier.weight(1f),
@@ -161,8 +160,6 @@ internal fun config_permissions_page(
                         } else null,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { add_draft() }),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = config_input_colors()
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     TextButton(

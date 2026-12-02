@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.editor.theme.editor_theme_manager
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -82,26 +82,14 @@ fun editor_theme_color_dialog(
                             .clip(CircleShape)
                             .background(preview_color)
                     )
-                    OutlinedTextField(
+                    app_text_field(
                         value = editing_value,
                         onValueChange = { editing_value = it },
                         singleLine = true,
                         label = { Text("颜色值") },
                         placeholder = { Text("#RRGGBB 或 #RRGGBBAA") },
                         isError = editing_value.isNotBlank() && !is_valid,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.dialog_input_border,
-                            unfocusedBorderColor = colors.dialog_input_hint.copy(alpha = 0.5f),
-                            errorBorderColor = colors.danger,
-                            focusedTextColor = colors.dialog_input_text,
-                            unfocusedTextColor = colors.dialog_input_text,
-                            cursorColor = colors.dialog_input_border,
-                            focusedLabelColor = colors.dialog_input_border,
-                            unfocusedLabelColor = colors.dialog_input_hint,
-                            focusedContainerColor = colors.dialog_input_bg,
-                            unfocusedContainerColor = colors.dialog_input_bg
-                        ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
                     )
                 }
 

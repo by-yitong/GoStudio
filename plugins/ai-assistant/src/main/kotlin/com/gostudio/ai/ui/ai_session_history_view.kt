@@ -39,6 +39,7 @@ import com.gostudio.ai.ai_session_meta
 import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.ProjectHandle
 import com.jmwl.gostudio.pluginapi.UiScope
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -171,11 +172,11 @@ internal fun ai_session_history_screen(
             onDismissRequest = { rename_target = null },
             title = { Text("重命名会话", color = colors.dialog_text) },
             text = {
-                OutlinedTextField(
+                app_text_field(
                     value = new_title,
                     onValueChange = { new_title = it },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {

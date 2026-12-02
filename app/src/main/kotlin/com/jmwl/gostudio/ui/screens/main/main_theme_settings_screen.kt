@@ -319,7 +319,7 @@ fun main_theme_settings_screen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedTextField(
+                            app_text_field(
                                 value = custom_color_text,
                                 onValueChange = { custom_color_text = it.take(9) },
                                 label = { Text("种子色") },
@@ -332,7 +332,7 @@ fun main_theme_settings_screen(
                                         fontSize = 10.sp
                                     )
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
                             )
                             Button(
                                 enabled = parsed_custom_color != null,

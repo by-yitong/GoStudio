@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jmwl.gostudio.ui.theme.app_text_field
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 
 internal class config_text_spec(
@@ -154,7 +155,7 @@ internal fun config_text_sheet_body(spec: config_text_spec, on_dismiss: () -> Un
 
     Column(modifier = Modifier.fillMaxWidth()) {
         config_sheet_title(spec.title)
-        OutlinedTextField(
+        app_text_field(
             value = field,
             onValueChange = { field = it },
             singleLine = true,
@@ -173,11 +174,9 @@ internal fun config_text_sheet_body(spec: config_text_spec, on_dismiss: () -> Un
                 imeAction = ImeAction.Done
             ),
             keyboardActions = KeyboardActions(onDone = { confirm() }),
-            shape = RoundedCornerShape(8.dp),
-            colors = config_input_colors(),
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(focus)
+                .focusRequester(focus),
         )
         config_sheet_actions(on_cancel = on_dismiss, confirm_enabled = problem == null, on_confirm = { confirm() })
     }
