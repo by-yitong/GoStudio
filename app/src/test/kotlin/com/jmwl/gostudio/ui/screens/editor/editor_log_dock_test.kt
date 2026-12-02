@@ -112,4 +112,22 @@ class editor_log_dock_test {
         assertThat(state.selected_tab_title()).isEqualTo("输出")
         assertThat(state.selected_tab_text()).isEqualTo("构建完成")
     }
+
+    @Test
+    fun `each tab counts only its own errors and the collapsed bar shows the total`() {
+        val state = editor_output_panel_state()
+        state.append_output("undefined: fmt", editor_output_line_level.ERROR)
+        state.append_output("构建完成", editor_output_line_level.SUCCESS)
+        state.append_log("gopls: crashed", editor_output_line_level.ERROR)
+
+        assertThat(state.error_count_of(editor_output_tab.Output.key)).isEqualTo(1)
+        assertThat(state.error_count_of(editor_output_tab.Log.key)).isEqualTo(1)
+        assertThat(state.error_count_of(editor_log_dock_tab_problems)).isEqualTo(0)
+        assertThat(state.error_count()).isEqualTo(2)
+
+        state.selected_tab = editor_output_tab.Output.key
+        state.clear_selected_tab()
+        assertThat(state.error_count_of(editor_output_tab.Output.key)).isEqualTo(0)
+        assertThat(state.error_count_of(editor_output_tab.Log.key)).isEqualTo(1)
+    }
 }

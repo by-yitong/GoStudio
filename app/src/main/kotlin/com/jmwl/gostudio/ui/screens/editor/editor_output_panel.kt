@@ -103,6 +103,14 @@ internal class editor_output_panel_state {
         }
     }
 
+    fun error_count_of(tab: String): Int = when (tab) {
+        editor_output_tab.Output.key -> output_lines.count { it.level == editor_output_line_level.ERROR }
+        editor_output_tab.Log.key -> (log_lines + plugin_lines).count { it.level == editor_output_line_level.ERROR }
+        else -> 0
+    }
+
+    fun error_count(): Int = error_count_of(editor_output_tab.Output.key) + error_count_of(editor_output_tab.Log.key)
+
     fun selected_tab_text(): String {
         val lines = when (selected_tab) {
             editor_output_tab.Output.key -> output_lines

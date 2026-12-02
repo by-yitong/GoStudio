@@ -183,7 +183,9 @@ internal fun editor_log_dock(
     val all_lines = remember(state.output_revision) {
         state.output_lines.toList() + state.log_lines.toList() + state.plugin_lines.toList()
     }
-    val error_count = all_lines.count { it.level == editor_output_line_level.ERROR }
+    val output_errors = remember(state.output_revision) { state.error_count_of(editor_output_tab.Output.key) }
+    val log_errors = remember(state.output_revision) { state.error_count_of(editor_output_tab.Log.key) }
+    val error_count = output_errors + log_errors
     val diagnostic_errors = diagnostics.count { it.severity == 1 }
     val selected_title = selected_view?.title ?: state.selected_tab_title()
 
@@ -209,7 +211,8 @@ internal fun editor_log_dock(
                         editor_log_dock_header(
                             state = state,
                             plugin_views = plugin_views,
-                            error_count = error_count,
+                            output_errors = output_errors,
+                            log_errors = log_errors,
                             diagnostic_errors = diagnostic_errors,
                             on_copy = { copy_editor_output(context, selected_title, state.selected_tab_text()) },
                             on_share = { share_editor_output_text(context, selected_title, state.selected_tab_text()) },
@@ -290,7 +293,8 @@ internal fun editor_output_panel_state.selected_tab_title(): String = when (sele
 private fun editor_log_dock_header(
     state: editor_output_panel_state,
     plugin_views: List<view_def>,
-    error_count: Int,
+    output_errors: Int,
+    log_errors: Int,
     diagnostic_errors: Int,
     on_copy: () -> Unit,
     on_share: () -> Unit,
@@ -327,13 +331,13 @@ private fun editor_log_dock_header(
             ) {
                 editor_log_dock_tab(
                     label = editor_output_tab.Output.title,
-                    badge = 0,
+                    badge = output_errors,
                     selected = state.selected_tab == editor_output_tab.Output.key,
                     on_click = { state.selected_tab = editor_output_tab.Output.key }
                 )
                 editor_log_dock_tab(
                     label = editor_output_tab.Log.title,
-                    badge = error_count,
+                    badge = log_errors,
                     selected = state.selected_tab == editor_output_tab.Log.key,
                     on_click = { state.selected_tab = editor_output_tab.Log.key }
                 )
