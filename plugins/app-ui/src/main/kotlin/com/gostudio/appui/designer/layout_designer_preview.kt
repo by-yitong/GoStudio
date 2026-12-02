@@ -58,7 +58,6 @@ import java.io.File
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.gostudio.appui.designer_colors
@@ -646,7 +645,7 @@ internal fun designer_preview(
             return@LaunchedEffect
         }
         delay(PREVIEW_RELOAD_DELAY_MS)
-        val result = withContext(Dispatchers.IO) { runCatching { load_layout(context, snapshot, project_dir) } }
+        val result = runCatching { load_layout(context, snapshot, project_dir) }
         result.fold(
             onSuccess = { loaded = it; error = null },
             onFailure = { error = it.message ?: "未知错误" }

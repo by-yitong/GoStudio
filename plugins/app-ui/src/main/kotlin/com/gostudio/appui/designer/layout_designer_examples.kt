@@ -808,17 +808,16 @@ private fun example_preview(xml: String) {
     var failure by remember(xml) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(xml) {
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                val file = File.createTempFile("example", ".xml", context.cacheDir)
-                try {
-                    file.writeText(xml)
-                    runtime_layout_loader(context, for_preview = true).load(file).root as? ViewGroup
-                } finally {
-                    file.delete()
-                }
-            }
+        val written = withContext(Dispatchers.IO) {
+            runCatching { File.createTempFile("example", ".xml", context.cacheDir).apply { writeText(xml) } }
         }
+        val loaded = written.fold(
+            onSuccess = { file ->
+                runCatching { runtime_layout_loader(context, for_preview = true).load(file).root as? ViewGroup }
+                    .also { file.delete() }
+            },
+            onFailure = { Result.failure<ViewGroup?>(it) }
+        )
         loaded.fold(onSuccess = { content = it }, onFailure = { failure = it.message ?: "未知错误" })
     }
 
