@@ -862,7 +862,7 @@ com.android.apksig.**(已有规则)
 |---|---|
 | `projectTemplates` | `app-ui`:字段 `appName`(应用名称)、`packageName`(包名);模板文件在 `plugin-assets/template/`,含入口 Go 文件、`layout.xml`、`floats/note.xml`、`go.mod`、`gostudio/` SDK 目录与 `sdk_version.txt` |
 | `projectKinds` | `app-ui-project`(模板 id 仍是 `app-ui`;宿主只查同一类贡献内部的 id 重复,项目类型与模板本来可以同名,这里不同名只是为了看清单时一眼分清):`run` / `build` / `pack` / `design` 四个动作 |
-| `menus` | `editor.toolbar`「可视化编辑」(当前文件扩展名 `.xml` 且项目类型 `app-ui-project`);`editor.more`「打包 APK」「生成控件声明」(项目类型 `app-ui-project`) |
+| `menus` | `editor.toolbar`「可视化编辑」「生成控件声明」(当前文件扩展名 `.xml` 且项目类型 `app-ui-project`);`editor.more`「打包 APK」(项目类型 `app-ui-project`) |
 | `views` | `designer`(screen,可视化设计器)、`runtime`(screen,运行界面;清单 `title` 是空字符串,所以宿主内运行时不显示顶栏,全屏沉浸) |
 | `activationEvents` | `project.opened`(SDK 自动升级) |
 | `toolchains` | so 构建所需:`zig` 与 `ndk-sysroot`(后者用 `asset` 方式安装) |

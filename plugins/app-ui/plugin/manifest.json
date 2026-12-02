@@ -37,8 +37,8 @@
   ],
   "menus": [
     { "location": "editor.toolbar", "command": "design", "when": { "projectKind": "app-ui-project", "fileExtensions": [".xml"] } },
-    { "location": "editor.more", "command": "pack", "when": { "projectKind": "app-ui-project" } },
-    { "location": "editor.more", "command": "bindings", "when": { "projectKind": "app-ui-project" } }
+    { "location": "editor.toolbar", "command": "bindings", "when": { "projectKind": "app-ui-project", "fileExtensions": [".xml"] } },
+    { "location": "editor.more", "command": "pack", "when": { "projectKind": "app-ui-project" } }
   ],
   "views": [
     { "id": "designer", "title": "", "icon": "Edit", "container": "screen" },
