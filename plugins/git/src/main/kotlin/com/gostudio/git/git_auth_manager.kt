@@ -31,7 +31,8 @@ data class git_auth_config(
     val password: String = "",
     val ssh_private_key: String = "",
     val ssh_passphrase: String = "",
-    val oauth_client_id: String = ""
+    val oauth_client_id: String = "",
+    val proxy: String = ""
 ) {
     val is_https: Boolean get() = method == git_auth_method.HTTPS_TOKEN ||
         method == git_auth_method.HTTPS_PASSWORD ||
@@ -108,7 +109,7 @@ internal fun authentication_environment(
     config: git_auth_config,
     paths: git_credential_paths?
 ): Map<String, String> {
-    return when (config.method) {
+    val environment = when (config.method) {
         git_auth_method.HTTPS_TOKEN,
         git_auth_method.HTTPS_PASSWORD,
         git_auth_method.GITHUB_OAUTH -> {
@@ -137,6 +138,30 @@ internal fun authentication_environment(
         }
         git_auth_method.NONE, git_auth_method.SYSTEM -> emptyMap()
     }
+    return if (config.proxy.isBlank()) environment else proxy_environment(config.proxy) + environment
+}
+
+internal fun proxy_environment(proxy: String): Map<String, String> {
+    val address = proxy.trim()
+    return linkedMapOf(
+        "HTTP_PROXY" to address,
+        "HTTPS_PROXY" to address,
+        "http_proxy" to address,
+        "https_proxy" to address,
+        "NO_PROXY" to "localhost,127.0.0.1",
+        "no_proxy" to "localhost,127.0.0.1"
+    )
+}
+
+internal fun git_proxy_problem(proxy: String): String? {
+    val address = proxy.trim()
+    if (address.isEmpty()) return null
+    if (address.any { it.isWhitespace() }) return "代理地址里不能有空格"
+    val scheme = address.substringBefore("://", "")
+    if (scheme.isEmpty()) return "代理地址要以 http:// 或 socks5:// 开头"
+    if (scheme != "http" && scheme != "https" && scheme != "socks5") return "只支持 http、https、socks5 三种代理"
+    if (address.substringAfter("://").isBlank() || !address.substringAfter("://").contains(':')) return "代理地址要带端口，例如 http://127.0.0.1:7890"
+    return null
 }
 
 internal fun ssh_command(key_path: String): String =
@@ -174,6 +199,7 @@ class git_secret_store(private val secrets: Secrets) {
         put("ssh_private_key", config.ssh_private_key)
         put("ssh_passphrase", config.ssh_passphrase)
         put("oauth_client_id", config.oauth_client_id)
+        put("proxy", config.proxy)
     }.toString()
 
     /** 从 JSON 字符串还原配置；内容为空、非法或登录方式未知时返回 null。 */
@@ -190,7 +216,8 @@ class git_secret_store(private val secrets: Secrets) {
             password = json.optString("password"),
             ssh_private_key = json.optString("ssh_private_key"),
             ssh_passphrase = json.optString("ssh_passphrase"),
-            oauth_client_id = json.optString("oauth_client_id")
+            oauth_client_id = json.optString("oauth_client_id"),
+            proxy = json.optString("proxy")
         )
     }
 }

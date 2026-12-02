@@ -250,6 +250,26 @@ internal fun git_settings_view(
                 }
             }
 
+            git_setting_card(colors) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("代理", color = colors.card_text_title, fontSize = 16.sp)
+                    git_field(
+                        config.proxy,
+                        { config = config.copy(proxy = it) },
+                        "代理地址（可选）",
+                        "http://127.0.0.1:7890",
+                        colors
+                    )
+                    val proxy_problem = git_proxy_problem(config.proxy)
+                    Text(
+                        proxy_problem
+                            ?: "手机连不上 GitHub 时填这里：先在手机上运行代理应用，再填它的地址和端口。克隆、拉取、推送、取分支列表都会走这个代理；留空不使用。",
+                        fontSize = 12.sp,
+                        color = if (proxy_problem == null) colors.subtitle else colors.danger
+                    )
+                }
+            }
+
             if (config.method == git_auth_method.NONE ||
                 config.method == git_auth_method.SYSTEM ||
                 config.method == git_auth_method.HTTPS_PASSWORD
@@ -273,7 +293,7 @@ internal fun git_settings_view(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    enabled = auth.valid(config),
+                    enabled = auth.valid(config) && git_proxy_problem(config.proxy) == null,
                     onClick = {
                         coroutine_scope.launch {
                             auth.save(config)
