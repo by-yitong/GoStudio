@@ -55,6 +55,11 @@ internal class editor_output_panel_state {
         dock_level = editor_log_dock_level.COLLAPSED
     }
 
+    fun task_started() {
+        clear_output()
+        reveal(editor_output_tab.Output.key)
+    }
+
     fun append_output(text: String, level: editor_output_line_level = editor_output_line_level.NORMAL) {
         append_lines(output_lines, text, level)
     }

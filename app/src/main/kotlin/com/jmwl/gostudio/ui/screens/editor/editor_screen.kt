@@ -306,7 +306,7 @@ internal fun editor_screen(
     }
     LaunchedEffect(Unit) {
         com.jmwl.gostudio.plugins.host.editor_task_store.started.collect { task ->
-            if (task.project_root == project_root_path) output_panel_state.reveal(editor_output_tab.Output.key)
+            if (task.project_root == project_root_path) output_panel_state.task_started()
         }
     }
     LaunchedEffect(plugin_task_running) {

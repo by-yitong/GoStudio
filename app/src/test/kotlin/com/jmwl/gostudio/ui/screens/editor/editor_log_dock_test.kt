@@ -69,6 +69,22 @@ class editor_log_dock_test {
     }
 
     @Test
+    fun `a new plugin task starts with an empty output tab and leaves the ide log alone`() {
+        val state = editor_output_panel_state()
+        state.append_output("previous run")
+        state.append_log("gopls: ready")
+        state.selected_tab = editor_output_tab.Log.key
+        state.collapse()
+
+        state.task_started()
+
+        assertThat(state.output_lines).isEmpty()
+        assertThat(state.log_lines.single().text).endsWith("gopls: ready")
+        assertThat(state.selected_tab).isEqualTo(editor_output_tab.Output.key)
+        assertThat(state.dock_level).isEqualTo(editor_log_dock_level.HALF)
+    }
+
+    @Test
     fun `the problems tab has a title but nothing to copy or clear`() {
         val state = editor_output_panel_state()
         state.append_output("构建完成")
