@@ -72,7 +72,7 @@ internal fun attribute_sheet(ui_scope: UiScope) {
             .fillMaxWidth()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(vertical = 4.dp)
     ) {
         when (spec.kind) {
             property_kind.BOOLEAN -> pick_one(request, listOf("true" to "开启", "false" to "关闭"), ::finish)

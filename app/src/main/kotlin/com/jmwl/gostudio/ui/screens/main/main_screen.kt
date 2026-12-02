@@ -634,7 +634,7 @@ private fun project_actions_sheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 28.dp)
         ) {
             Text(

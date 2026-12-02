@@ -197,7 +197,7 @@ internal fun git_branches_tab_view(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 28.dp)
                 ) {
                     Text(
@@ -403,7 +403,7 @@ internal fun git_branches_tab_view(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 28.dp)
                 ) {
                     Text(
@@ -486,7 +486,7 @@ internal fun git_branches_tab_view(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 28.dp)
                 ) {
                     Text(
