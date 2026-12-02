@@ -117,3 +117,50 @@ fun gopls_rename_name_problem(new_name: String): String? = when {
     !gopls_identifier_pattern.matches(new_name) -> "名字只能由字母、数字和下划线组成，且不能以数字开头"
     else -> null
 }
+
+data class gopls_reference(val file_path: String, val line: Int, val column: Int)
+
+data class gopls_reference_outcome(val references: List<gopls_reference>?, val error: String?)
+
+fun rename_files_outside_project(edit: gopls_rename_edit, project_root: String): List<String> {
+    val prefix = project_root.trimEnd(File.separatorChar) + File.separatorChar
+    return edit.changes.keys.filter { !it.startsWith(prefix) }.sorted()
+}
+
+suspend fun gopls_lsp_project.request_references(
+    file: File,
+    editor: CodeEditor,
+    cursor_line: Int,
+    cursor_column: Int
+): gopls_reference_outcome = withTimeoutOrNull(8000L) {
+    val lsp_editor = get_or_create_editor(file, editor)
+    val request_manager = lsp_editor.requestManager
+        ?: return@withTimeoutOrNull gopls_reference_outcome(null, "gopls 未就绪")
+    val position = editor.text.getIndexer()
+        .getCharPosition(cursor_line, cursor_column)
+        .asLspPosition()
+    val future = try {
+        request_manager.references(
+            org.eclipse.lsp4j.ReferenceParams(
+                lsp_editor.uri.createTextDocumentIdentifier(),
+                position,
+                org.eclipse.lsp4j.ReferenceContext(true)
+            )
+        )
+    } catch (e: Exception) {
+        return@withTimeoutOrNull gopls_reference_outcome(null, e.message ?: "查找引用失败")
+    } ?: return@withTimeoutOrNull gopls_reference_outcome(null, "语言服务不支持查找引用")
+    val result = try {
+        future.await()
+    } catch (e: Exception) {
+        return@withTimeoutOrNull gopls_reference_outcome(null, e.message ?: "查找引用失败")
+    } ?: return@withTimeoutOrNull gopls_reference_outcome(emptyList(), null)
+    gopls_reference_outcome(
+        result.mapNotNull { location ->
+            val target = location ?: return@mapNotNull null
+            val path = runCatching { URI(target.uri).path }.getOrNull() ?: return@mapNotNull null
+            gopls_reference(path, target.range.start.line, target.range.start.character)
+        },
+        null
+    )
+} ?: gopls_reference_outcome(null, "语言服务没有响应")

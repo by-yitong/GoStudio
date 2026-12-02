@@ -16,6 +16,9 @@ object builtin_editor_commands {
             command("tidy", "tidy", "Refresh") { args ->
                 editor_action_dispatcher.run("builtin/tidy", args)
             }
+            command("organize-imports", "整理导入", "Sort") { args ->
+                editor_action_dispatcher.run("builtin/organize-imports", args)
+            }
             command("open-project-config", "项目配置", "Settings") { args ->
                 editor_action_dispatcher.run("builtin/open-project-config", args)
             }
@@ -25,6 +28,7 @@ object builtin_editor_commands {
             menu("editor.more", "build", visible = { editor_menu_task_visible() && !editor_project_state.plugin_build.value })
             menu("editor.more", "test", visible = { editor_menu_task_visible() })
             menu("editor.more", "tidy", visible = { editor_menu_task_visible() })
+            menu("editor.more", "organize-imports", visible = { editor_menu_task_visible() })
             menu("editor.more", "open-project-config")
             menu("editor.toolbar", "toggle-markdown-preview", file_extensions = listOf(".md", ".markdown"))
         }

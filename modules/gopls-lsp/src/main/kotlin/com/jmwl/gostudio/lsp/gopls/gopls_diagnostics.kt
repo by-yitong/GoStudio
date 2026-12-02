@@ -116,6 +116,28 @@ suspend fun gopls_lsp_project.request_code_actions(
     fixes + others
 }.orEmpty()
 
+/** 请求 gopls 整理当前文件的 import（去掉没用到的、按字母排序）。 */
+suspend fun gopls_lsp_project.request_organize_imports(
+    file: File,
+    editor: CodeEditor
+): List<gopls_code_action> = withTimeoutOrNull(6000L) {
+    val lsp_editor = safe_editor(file) ?: return@withTimeoutOrNull emptyList()
+    val request_manager = lsp_editor.requestManager ?: return@withTimeoutOrNull emptyList()
+    val line_count = editor.text.lineCount
+    val last_line = (line_count - 1).coerceAtLeast(0)
+    val start = editor.text.getIndexer().getCharPosition(0, 0).asLspPosition()
+    val end = editor.text.getIndexer()
+        .getCharPosition(last_line, editor.text.getColumnCount(last_line))
+        .asLspPosition()
+    val params = CodeActionParams(
+        lsp_editor.uri.createTextDocumentIdentifier(),
+        Range(start, end),
+        CodeActionContext(emptyList(), listOf("source.organizeImports"))
+    )
+    val result = request_manager.codeAction(params)?.await() ?: return@withTimeoutOrNull emptyList()
+    result.mapNotNull { either -> either.right?.let { gopls_code_action(it) } }
+}.orEmpty()
+
 /**
  * 应用一个快速修复：带 edit 的走 workspace/applyEdit（sora-editor-lsp 内部
  * 事件把变更写回编辑器），嵌套 command 走 executeCommand 并等它执行完。

@@ -3,6 +3,8 @@ package com.jmwl.gostudio.ui.screens.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +33,7 @@ import com.jmwl.gostudio.lsp.gopls.gopls_hover_detail
 import com.jmwl.gostudio.ui.components.highlight_code
 import com.jmwl.gostudio.ui.components.markdown_text
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import java.io.File
 
 /**
  * 符号详情底部弹层：长按工具栏「详情」触发，展示 gopls hover 的
@@ -42,7 +46,12 @@ internal fun editor_hover_detail_sheet(
     detail: gopls_hover_detail?,
     loading: Boolean,
     error: String?,
-    on_dismiss: () -> Unit
+    on_dismiss: () -> Unit,
+    references: List<editor_reference_row>? = null,
+    references_loading: Boolean = false,
+    can_find_references: Boolean = false,
+    on_find_references: () -> Unit = {},
+    on_open_reference: (editor_reference_row) -> Unit = {}
 ) {
     val colors = app_theme_provider.colors
     val sheet_state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -71,12 +80,29 @@ internal fun editor_hover_detail_sheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = detail?.title ?: "符号详情",
+                    text = when {
+                        references != null -> "引用 · ${references.size} 处"
+                        references_loading -> "引用"
+                        else -> detail?.title ?: "符号详情"
+                    },
                     color = colors.title_highlight,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (references == null && !references_loading && detail != null && can_find_references) {
+                    Text(
+                        text = "查找引用",
+                        color = colors.title_highlight,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = on_find_references)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(30.dp)
@@ -93,6 +119,51 @@ internal fun editor_hover_detail_sheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
+
+            if (references_loading) {
+                Text("正在查找引用...", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
+            } else if (references != null) {
+                if (references.isEmpty()) {
+                    Text("没有找到引用", color = colors.editor_hint, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(references, key = { "${it.file_path}:${it.line}:${it.column}" }) { reference ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.editor_button_bg)
+                                    .clickable { on_open_reference(reference) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "${reference.file_name}:${reference.line}",
+                                    color = colors.title_highlight,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (reference.text.isNotEmpty()) {
+                                    Text(
+                                        text = reference.text,
+                                        color = colors.dialog_text,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                return@Column
+            }
 
             when {
                 loading -> Row(
@@ -157,6 +228,30 @@ internal fun editor_hover_detail_sheet(
         }
     }
 }
+
+data class editor_reference_row(
+    val file_path: String,
+    val file_name: String,
+    val line: Int,
+    val column: Int,
+    val text: String
+)
+
+internal fun editor_reference_rows(
+    references: List<com.jmwl.gostudio.lsp.gopls.gopls_reference>,
+    read_line: (String, Int) -> String?
+): List<editor_reference_row> = references
+    .distinctBy { Triple(it.file_path, it.line, it.column) }
+    .sortedWith(compareBy<com.jmwl.gostudio.lsp.gopls.gopls_reference> { it.file_path }.thenBy { it.line }.thenBy { it.column })
+    .map { reference ->
+        editor_reference_row(
+            file_path = reference.file_path,
+            file_name = File(reference.file_path).name,
+            line = reference.line + 1,
+            column = reference.column,
+            text = runCatching { read_line(reference.file_path, reference.line)?.trim().orEmpty() }.getOrDefault("")
+        )
+    }
 
 internal fun hover_documentation_without_rule(documentation: String): String {
     val kept = mutableListOf<String>()

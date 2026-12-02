@@ -68,6 +68,8 @@ import com.jmwl.gostudio.lsp.gopls.on_diagnostics_published
 import com.jmwl.gostudio.lsp.gopls.warm_up_analysis
 import com.jmwl.gostudio.lsp.gopls.request_code_actions
 import com.jmwl.gostudio.lsp.gopls.request_definition
+import com.jmwl.gostudio.lsp.gopls.request_organize_imports
+import com.jmwl.gostudio.lsp.gopls.request_references
 import com.jmwl.gostudio.lsp.gopls.request_rename
 import com.jmwl.gostudio.lsp.gopls.request_hover
 import com.jmwl.gostudio.lsp.gopls_lsp_project_handle
@@ -166,6 +168,8 @@ class editor_activity : ComponentActivity() {
     private var hover_detail by mutableStateOf<com.jmwl.gostudio.lsp.gopls.gopls_hover_detail?>(null)
     private var hover_detail_loading by mutableStateOf(false)
     private var hover_detail_error by mutableStateOf<String?>(null)
+    private var hover_references by mutableStateOf<List<com.jmwl.gostudio.ui.screens.editor.editor_reference_row>?>(null)
+    private var hover_references_loading by mutableStateOf(false)
     private var hover_detail_job: Job? = null
 
     private var log_dock_open_trigger by mutableStateOf(0)
@@ -513,7 +517,15 @@ class editor_activity : ComponentActivity() {
                 detail = hover_detail,
                 loading = hover_detail_loading,
                 error = hover_detail_error,
-                on_dismiss = { hover_sheet_open = false }
+                on_dismiss = { hover_sheet_open = false },
+                references = hover_references,
+                references_loading = hover_references_loading,
+                can_find_references = hover_detail != null,
+                on_find_references = { find_references() },
+                on_open_reference = { reference ->
+                    hover_sheet_open = false
+                    open_file_at(reference.file_path, reference.line - 1, reference.column)
+                }
             )
         }
 
@@ -591,6 +603,38 @@ class editor_activity : ComponentActivity() {
         com.jmwl.gostudio.plugins.host.builtin_go_lsp.of(project_dir)
 
     /** 长按工具栏「详情」按钮可见性：当前文件语言是 Go 且 gopls 已连接且 hover 设置开启。 */
+    private fun find_references() {
+        val project = go_lsp_project() ?: return
+        val path = state.current_file_path ?: return
+        val cursor = editor.cursor
+        val char_index = if (cursor.isSelected && cursor.right().index > cursor.left().index) {
+            (cursor.left().index + cursor.right().index) / 2
+        } else {
+            cursor.left().index
+        }
+        val position = editor.text.getIndexer().getCharPosition(char_index)
+        hover_references = null
+        hover_references_loading = true
+        lifecycleScope.launch {
+            try {
+                val rows = withContext(Dispatchers.IO) {
+                    val outcome = project.request_references(File(path), editor, position.line, position.column)
+                    val found = outcome.references ?: throw IllegalStateException(outcome.error ?: "查找引用失败")
+                    com.jmwl.gostudio.ui.screens.editor.editor_reference_rows(found.take(200)) { file, line ->
+                        File(file).useLines { lines -> lines.elementAtOrNull(line) }
+                    }
+                }
+                hover_references = rows
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app_toast.show(this@editor_activity, e.message ?: "查找引用失败", app_toast.LENGTH_SHORT)
+            } finally {
+                hover_references_loading = false
+            }
+        }
+    }
+
     private fun can_request_hover_details(): Boolean {
         val path = state.current_file_path ?: return false
         if (current_file_language_id() != "go") return false
@@ -622,6 +666,8 @@ class editor_activity : ComponentActivity() {
         hover_detail_loading = true
         hover_detail = null
         hover_detail_error = null
+        hover_references = null
+        hover_references_loading = false
         hover_detail_job?.cancel()
         hover_detail_job = lifecycleScope.launch {
             try {
@@ -1192,6 +1238,7 @@ class editor_activity : ComponentActivity() {
             "builtin/test" -> run_go_tests()
             "builtin/tidy" -> run_go_mod_tidy()
             "builtin/open-project-config" -> project_config_open_trigger++
+            "builtin/organize-imports" -> organize_imports()
             "builtin/toggle-markdown-preview" -> markdown_preview_toggle_trigger++
             else -> logger_manager.w("editor_plugin", "未知的内置命令: $key")
         }
@@ -1664,6 +1711,15 @@ class editor_activity : ComponentActivity() {
                     app_toast.show(this@editor_activity, outcome.error ?: "不能重命名", app_toast.LENGTH_LONG)
                     return@launch
                 }
+                val outside = com.jmwl.gostudio.lsp.gopls.rename_files_outside_project(edit, project_dir.absolutePath)
+                if (outside.isNotEmpty()) {
+                    app_toast.show(
+                        this@editor_activity,
+                        "这个名字在项目之外还有 ${outside.size} 个文件用到（例如标准库或依赖包），不能改名",
+                        app_toast.LENGTH_LONG
+                    )
+                    return@launch
+                }
                 val current_path = file.absolutePath
                 val changed_on_disk = mutableListOf<String>()
                 val report = withContext(Dispatchers.IO) {
@@ -1689,6 +1745,37 @@ class editor_activity : ComponentActivity() {
                 app_toast.show(this@editor_activity, "重命名失败：${e.message}", app_toast.LENGTH_LONG)
             } finally {
                 rename_in_progress = false
+            }
+        }
+    }
+
+    private var organize_in_progress = false
+
+    private fun organize_imports() {
+        val path = state.current_file_path ?: return
+        val project = go_lsp_project() ?: run {
+            app_toast.show(this, "gopls 未就绪", app_toast.LENGTH_SHORT)
+            return
+        }
+        if (current_file_language_id() != "go" || organize_in_progress) return
+        organize_in_progress = true
+        lifecycleScope.launch {
+            try {
+                val actions = withContext(Dispatchers.IO) {
+                    project.request_organize_imports(File(path), editor)
+                }
+                when {
+                    actions.isEmpty() -> app_toast.show(this@editor_activity, "导入已经是整理好的", app_toast.LENGTH_SHORT)
+                    project.apply_code_action(File(path), actions.first()) ->
+                        app_toast.show(this@editor_activity, "已整理导入", app_toast.LENGTH_SHORT)
+                    else -> app_toast.show(this@editor_activity, "整理导入失败", app_toast.LENGTH_SHORT)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app_toast.show(this@editor_activity, "整理导入失败：${e.message}", app_toast.LENGTH_SHORT)
+            } finally {
+                organize_in_progress = false
             }
         }
     }
