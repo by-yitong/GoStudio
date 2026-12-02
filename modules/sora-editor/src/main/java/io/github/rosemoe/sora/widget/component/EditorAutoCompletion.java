@@ -93,6 +93,8 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
     private final CodeEditor editor;
     protected boolean cancelShowUp = false;
     protected long requestTime;
+
+    private int completionAttempt;
     protected int maxHeight;
     protected CompletionThread completionThread;
     protected CompletionPublisher publisher;
@@ -616,8 +618,15 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
             return;
         }
         if (System.nanoTime() - requestTime < editor.getProps().cancelCompletionNs) {
-            hide();
+            // 输入很快时不要直接丢掉这次的请求：停顿够这个间隔后再补发一次，
+            // 否则最后敲的那个字之后补全列表不会出现
             requestTime = System.nanoTime();
+            final int attempt = ++completionAttempt;
+            editor.postDelayedInLifecycle(() -> {
+                if (attempt == completionAttempt) {
+                    requireCompletion();
+                }
+            }, editor.getProps().cancelCompletionNs / 1_000_000L + 2);
             return;
         }
         cancelCompletion();
@@ -648,6 +657,8 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
             setSize(getWidth(), (int) Math.min(newHeight, maxHeight));
             resetScrollPosition();
             if (!isShowing()) {
+                // 补全列表出现时收起错误提示框，两个窗口都画在光标附近，叠在一起看不清
+                editor.getComponent(EditorDiagnosticTooltipWindow.class).dismiss();
                 show();
             }
         }, editor.getEditorLanguage().getInterruptionLevel());
@@ -717,16 +728,27 @@ public class EditorAutoCompletion extends EditorPopupWindow implements EditorBui
 
         @Override
         public void run() {
+            final Thread self = Thread.currentThread();
             try {
                 targetLanguage.requireAutoComplete(contentRef, requestPosition, localPublisher, extraData);
-                if (localPublisher.hasData()) {
-                    if (completionThread == Thread.currentThread()) {
-                        localPublisher.updateList(true);
-                    }
-                } else {
-                    editor.postInLifecycle(EditorAutoCompletion.this::hide);
+                if (completionThread != self) {
+                    // 已有更新的请求接手，这一条不要再动列表（否则会把新请求取消掉）
+                    return;
                 }
-                editor.postInLifecycle(() -> setLoading(false));
+                if (localPublisher.hasData()) {
+                    localPublisher.updateList(true);
+                } else {
+                    editor.postInLifecycle(() -> {
+                        if (completionThread == self) {
+                            hide();
+                        }
+                    });
+                }
+                editor.postInLifecycle(() -> {
+                    if (completionThread == self) {
+                        setLoading(false);
+                    }
+                });
             } catch (Exception e) {
                 if (e instanceof CompletionCancelledException) {
                     Log.v("CompletionThread", "Completion is cancelled");
