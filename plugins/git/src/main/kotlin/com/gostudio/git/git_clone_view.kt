@@ -8,11 +8,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,17 +47,6 @@ internal fun git_clone_view(
     val is_valid = remember(repository_url) {
         is_valid_repository_url(repository_url)
     }
-    val field_colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.dialog_input_border,
-        unfocusedBorderColor = colors.dialog_input_border.copy(alpha = 0.45f),
-        focusedTextColor = colors.dialog_input_text,
-        unfocusedTextColor = colors.dialog_input_text,
-        cursorColor = colors.dialog_input_border,
-        focusedLabelColor = colors.dialog_input_border,
-        unfocusedLabelColor = colors.dialog_hint,
-        focusedContainerColor = colors.dialog_input_bg,
-        unfocusedContainerColor = colors.dialog_input_bg
-    )
 
     fun add_log(text: String) {
         logs = logs + text
@@ -125,18 +111,14 @@ internal fun git_clone_view(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        OutlinedTextField(
+        git_field(
             value = repository_url,
-            onValueChange = { repository_url = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("仓库地址") },
-            placeholder = { Text("https://github.com/owner/repo") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            leadingIcon = { git_icon("Link", colors.dialog_input_icon, 24.dp) },
-            isError = repository_url.isNotBlank() && !is_valid,
+            on_value_change = { repository_url = it },
+            placeholder = "https://gitee.com/user/repo",
+            caption = "仓库地址",
+            leading_icon = "Link",
             enabled = !running,
-            colors = field_colors
+            keyboard_type = KeyboardType.Uri
         )
         Text(
             if (repository_url.isNotBlank() && !is_valid) "请输入有效的 Git 仓库地址"
@@ -144,25 +126,19 @@ internal fun git_clone_view(
             fontSize = 12.sp,
             color = if (repository_url.isNotBlank() && !is_valid) colors.danger else colors.dialog_hint
         )
-        OutlinedTextField(
+        git_field(
             value = branch,
-            onValueChange = { branch = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("分支（可选）") },
-            placeholder = { Text("默认仓库默认分支") },
-            singleLine = true,
-            enabled = !running,
-            colors = field_colors
+            on_value_change = { branch = it },
+            placeholder = "默认仓库默认分支",
+            caption = "分支（可选）",
+            enabled = !running
         )
-        OutlinedTextField(
+        git_field(
             value = directory_name,
-            onValueChange = { directory_name = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("目录名（可选）") },
-            placeholder = { Text("默认取仓库名，重名自动加序号") },
-            singleLine = true,
-            enabled = !running,
-            colors = field_colors
+            on_value_change = { directory_name = it },
+            placeholder = "默认取仓库名，重名自动加序号",
+            caption = "目录名（可选）",
+            enabled = !running
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(

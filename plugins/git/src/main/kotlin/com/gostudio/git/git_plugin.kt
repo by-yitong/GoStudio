@@ -85,7 +85,7 @@ class git_plugin : GostudioPlugin {
             }
         }
         context.commands.register("clone") { _ ->
-            context.ui.openSheet("clone")
+            context.ui.openSheet("clone", title = "克隆 Git 项目")
         }
         context.commands.register("open-history") { _ ->
             context.ui.openSide("history")

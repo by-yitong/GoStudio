@@ -80,12 +80,7 @@ fun editor_file_tree_action_sheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.editor_divider)
-            )
+            Spacer(modifier = Modifier.height(6.dp))
             if (node.is_directory) {
                 file_tree_action_item(
                     icon = Icons.Filled.NoteAdd,

@@ -238,11 +238,7 @@ fun new_project_dialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            HorizontalDivider(color = colors.dialog_hint.copy(alpha = 0.2f), thickness = 0.5.dp)
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             AnimatedContent(
                 targetState = current_step,

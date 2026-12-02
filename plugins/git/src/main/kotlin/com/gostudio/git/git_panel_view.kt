@@ -28,11 +28,9 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -430,7 +428,6 @@ internal fun git_panel_view(
                                 }
                             )
                         }
-                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("新建分支...") },
                             leadingIcon = { git_icon("Add", colors.editor_icon, 16.dp) },
@@ -691,23 +688,13 @@ internal fun git_panel_view(
             shape = RoundedCornerShape(16.dp),
             title = { Text("新建分支") },
             text = {
-                Column {
-                    OutlinedTextField(
-                        value = new_branch_name,
-                        onValueChange = { new_branch_name = it },
-                        singleLine = true,
-                        placeholder = { Text("分支名") },
-                        isError = branch_name_invalid
-                    )
-                    if (branch_name_invalid) {
-                        Text(
-                            "分支名不能以 - 开头",
-                            color = colors.danger,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                }
+                git_field(
+                    value = new_branch_name,
+                    on_value_change = { new_branch_name = it },
+                    placeholder = "分支名",
+                    problem = "分支名不能以 - 开头",
+                    show_problem = branch_name_invalid
+                )
             },
             confirmButton = {
                 TextButton(
@@ -730,11 +717,10 @@ internal fun git_panel_view(
             shape = RoundedCornerShape(16.dp),
             title = { Text("贮藏当前修改") },
             text = {
-                OutlinedTextField(
+                git_field(
                     value = stash_message,
-                    onValueChange = { stash_message = it },
-                    singleLine = true,
-                    placeholder = { Text("贮藏消息（可选）") }
+                    on_value_change = { stash_message = it },
+                    placeholder = "贮藏消息（可选）"
                 )
             },
             confirmButton = {

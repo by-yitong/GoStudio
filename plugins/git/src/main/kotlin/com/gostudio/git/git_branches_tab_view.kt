@@ -228,7 +228,6 @@ internal fun git_branches_tab_view(
                             modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
-                    HorizontalDivider(color = colors.editor_divider)
                     when {
                         target.kind == git_ref_kind.LOCAL && target.is_head -> {
                             sheet_action("重命名", "Edit", enabled = !action_busy) {
@@ -284,24 +283,14 @@ internal fun git_branches_tab_view(
                 shape = RoundedCornerShape(16.dp),
                 title = { Text("重命名分支") },
                 text = {
-                    Column {
-                        OutlinedTextField(
-                            value = rename_text,
-                            onValueChange = { rename_text = it },
-                            singleLine = true,
-                            placeholder = { Text("新分支名") },
-                            enabled = !action_busy,
-                            isError = rename_invalid
-                        )
-                        if (rename_invalid) {
-                            Text(
-                                "分支名不能以 - 开头",
-                                color = colors.danger,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                    }
+                    git_field(
+                        value = rename_text,
+                        on_value_change = { rename_text = it },
+                        placeholder = "新分支名",
+                        problem = "分支名不能以 - 开头",
+                        show_problem = rename_invalid,
+                        enabled = !action_busy
+                    )
                 },
                 confirmButton = {
                     TextButton(
@@ -429,23 +418,14 @@ internal fun git_branches_tab_view(
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                     )
-                    OutlinedTextField(
+                    git_field(
                         value = new_branch_name,
-                        onValueChange = { new_branch_name = it },
-                        singleLine = true,
-                        placeholder = { Text("分支名") },
-                        enabled = !action_busy,
-                        isError = branch_name_invalid,
-                        modifier = Modifier.fillMaxWidth()
+                        on_value_change = { new_branch_name = it },
+                        placeholder = "分支名",
+                        problem = "分支名不能以 - 开头",
+                        show_problem = branch_name_invalid,
+                        enabled = !action_busy
                     )
-                    if (branch_name_invalid) {
-                        Text(
-                            "分支名不能以 - 开头",
-                            color = colors.danger,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
@@ -521,23 +501,14 @@ internal fun git_branches_tab_view(
                         fontSize = 11.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                     )
-                    OutlinedTextField(
+                    git_field(
                         value = new_tag_name,
-                        onValueChange = { new_tag_name = it },
-                        singleLine = true,
-                        placeholder = { Text("标签名") },
-                        enabled = !action_busy,
-                        isError = tag_name_invalid,
-                        modifier = Modifier.fillMaxWidth()
+                        on_value_change = { new_tag_name = it },
+                        placeholder = "标签名",
+                        problem = "标签名不能以 - 开头",
+                        show_problem = tag_name_invalid,
+                        enabled = !action_busy
                     )
-                    if (tag_name_invalid) {
-                        Text(
-                            "标签名不能以 - 开头",
-                            color = colors.danger,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(

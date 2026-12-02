@@ -12,12 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -115,11 +112,7 @@ internal fun git_remotes_sheet(
             }
             if (form_open) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.editor_button_bg)
-                        .padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -129,34 +122,27 @@ internal fun git_remotes_sheet(
                         fontWeight = FontWeight.Medium
                     )
                     if (editing == null) {
-                        OutlinedTextField(
+                        git_field(
                             value = name,
-                            onValueChange = { name = it },
-                            label = { Text("名称") },
-                            placeholder = { Text("origin") },
-                            singleLine = true,
-                            isError = attempted && name_problem != null,
-                            supportingText = if (attempted && name_problem != null) {
-                                { Text(name_problem) }
-                            } else null,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            on_value_change = { name = it },
+                            placeholder = "origin",
+                            caption = "名称",
+                            show_problem = attempted,
+                            problem = name_problem,
                             enabled = !busy,
-                            modifier = Modifier.fillMaxWidth()
+                            ime_action = ImeAction.Next
                         )
                     }
-                    OutlinedTextField(
+                    git_field(
                         value = url,
-                        onValueChange = { url = it },
-                        label = { Text("仓库地址") },
-                        placeholder = { Text("https://github.com/user/repo.git") },
-                        singleLine = true,
-                        isError = attempted && url_problem != null,
-                        supportingText = if (attempted && url_problem != null) {
-                            { Text(url_problem) }
-                        } else null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                        on_value_change = { url = it },
+                        placeholder = "https://github.com/user/repo.git",
+                        caption = "仓库地址",
+                        show_problem = attempted,
+                        problem = url_problem,
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboard_type = KeyboardType.Uri,
+                        ime_action = ImeAction.Done
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(enabled = !busy, onClick = { form_open = false }) { Text("取消", color = colors.editor_hint) }
@@ -209,7 +195,6 @@ internal fun git_remotes_sheet(
                     Text(text = "添加远程仓库", color = colors.editor_icon, fontSize = 14.sp)
                 }
             }
-            HorizontalDivider(color = colors.editor_divider)
             Text(
                 text = "仓库地址可以是 HTTPS(https://…)或 SSH(git@…),登录方式在「设置 → Git」里配置。",
                 color = colors.editor_hint,
