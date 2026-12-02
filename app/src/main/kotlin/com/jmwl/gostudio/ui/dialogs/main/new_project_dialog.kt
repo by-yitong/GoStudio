@@ -19,9 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,9 +36,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jmwl.gostudio.plugins.host.host_icon_registry
@@ -57,6 +56,12 @@ import kotlinx.coroutines.withContext
 
 private const val select_chip_limit = 6
 private const val image_thumb_short_side = 256
+private const val new_project_grid_columns = 3
+private const val new_project_sheet_min_fraction = 0.5f
+
+@Composable
+private fun new_project_sheet_min_height(): Dp =
+    (LocalConfiguration.current.screenHeightDp * new_project_sheet_min_fraction).dp
 
 data class template_item(
     val def: project_template_def,
@@ -193,9 +198,6 @@ fun new_project_dialog(
 
     ModalBottomSheet(
         onDismissRequest = on_dismiss,
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
         sheetState = sheet_state,
         containerColor = colors.dialog_bg,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
@@ -207,7 +209,9 @@ fun new_project_dialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = new_project_sheet_min_height())
+                .imePadding()
                 .padding(16.dp)
         ) {
             Row(
@@ -251,76 +255,79 @@ fun new_project_dialog(
                 when (step) {
                     0 -> {
                         Column(
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(3),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(visible_templates) { template ->
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(0.95f)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .clickable {
-                                                field_values = template.def.fields.associate { field ->
-                                                    field.id to default_field_value(field)
-                                                }
-                                                edited_fields = emptyList()
-                                                field_images = emptyMap()
-                                                selected_template_id = template.def.id
-                                                current_step = 1
-                                            },
-                                        shape = RoundedCornerShape(20.dp),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = colors.dialog_card_bg
-                                        ),
-                                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                                    ) {
-                                        Column(
+                            visible_templates.chunked(new_project_grid_columns).forEach { row_templates ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    row_templates.forEach { template ->
+                                        Card(
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
+                                                .weight(1f)
+                                                .aspectRatio(0.95f)
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    field_values = template.def.fields.associate { field ->
+                                                        field.id to default_field_value(field)
+                                                    }
+                                                    edited_fields = emptyList()
+                                                    field_images = emptyMap()
+                                                    selected_template_id = template.def.id
+                                                    current_step = 1
+                                                },
+                                            shape = RoundedCornerShape(20.dp),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = colors.dialog_card_bg
+                                            ),
+                                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                                         ) {
-                                            Box(
+                                            Column(
                                                 modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(colors.dialog_icon.copy(alpha = 0.1f)),
-                                                contentAlignment = Alignment.Center
+                                                    .fillMaxSize()
+                                                    .padding(12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
                                             ) {
-                                                Icon(
-                                                    template.icon,
-                                                    contentDescription = template.def.title,
-                                                    tint = colors.dialog_icon.copy(alpha = 0.8f),
-                                                    modifier = Modifier.size(24.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .background(colors.dialog_icon.copy(alpha = 0.1f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        template.icon,
+                                                        contentDescription = template.def.title,
+                                                        tint = colors.dialog_icon.copy(alpha = 0.8f),
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+
+                                                Spacer(modifier = Modifier.height(8.dp))
+
+                                                Text(
+                                                    text = template.def.title,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.dialog_text,
+                                                    maxLines = 1
+                                                )
+
+                                                Spacer(modifier = Modifier.height(4.dp))
+
+                                                Text(
+                                                    text = template.def.description,
+                                                    fontSize = 10.sp,
+                                                    color = colors.dialog_hint,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 2
                                                 )
                                             }
-
-                                            Spacer(modifier = Modifier.height(8.dp))
-
-                                            Text(
-                                                text = template.def.title,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = colors.dialog_text,
-                                                maxLines = 1
-                                            )
-
-                                            Spacer(modifier = Modifier.height(4.dp))
-
-                                            Text(
-                                                text = template.def.description,
-                                                fontSize = 10.sp,
-                                                color = colors.dialog_hint,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 2
-                                            )
                                         }
                                     }
                                 }
@@ -331,7 +338,7 @@ fun new_project_dialog(
                         val template = selected_template
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Card(
