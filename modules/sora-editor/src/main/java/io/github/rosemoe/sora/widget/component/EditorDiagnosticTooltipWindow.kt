@@ -49,6 +49,8 @@ import io.github.rosemoe.sora.widget.getComponent
 import kotlin.math.PI
 import kotlin.math.abs
 
+private const val TYPING_TOOLTIP_DELAY = 1500L
+
 open class EditorDiagnosticTooltipWindow(editor: CodeEditor) : EditorPopupWindow(editor, FEATURE_HIDE_WHEN_FAST_SCROLL or FEATURE_SHOW_OUTSIDE_VIEW_ALLOWED), EditorBuiltinComponent {
 
     protected val eventManager = editor.createSubEventManager()
@@ -128,21 +130,36 @@ open class EditorDiagnosticTooltipWindow(editor: CodeEditor) : EditorPopupWindow
     }
 
     private fun registerEditorEvents() {
+        val typingShow = Runnable {
+            if (isEnabled && !editor.isInMouseMode && !editor.cursor.isSelected) {
+                updateDiagnostic(editor.cursor.left())
+            }
+        }
         eventManager.subscribeEvent<SelectionChangeEvent> { event, _ ->
             if (!isEnabled || editor.isInMouseMode) {
+                editor.removeCallbacks(typingShow)
                 return@subscribeEvent
             }
             if (event.isSelected || (event.cause != SelectionChangeEvent.CAUSE_TAP && event.cause != SelectionChangeEvent.CAUSE_TEXT_MODIFICATION)) {
+                editor.removeCallbacks(typingShow)
                 updateDiagnostic(null, null, null)
                 return@subscribeEvent
             }
             // 光标在函数调用的圆括号内时让位给签名提示：用户多半正在写参数，
             // 此时“缺少参数/语法错误”类诊断不打扰（波浪线与诊断列表仍可见）。
             if (isCursorInsideCallParens(event.left.index)) {
+                editor.removeCallbacks(typingShow)
                 updateDiagnostic(null, null, null)
                 return@subscribeEvent
             }
-            updateDiagnostic(event.left)
+            if (event.cause == SelectionChangeEvent.CAUSE_TEXT_MODIFICATION) {
+                // 正在输入：先收起，停顿一会儿还停在错误上再显示，免得边打字边被大块提示挡住代码
+                editor.removeCallbacks(typingShow)
+                dismiss()
+                editor.postDelayedInLifecycle(typingShow, TYPING_TOOLTIP_DELAY)
+            } else {
+                updateDiagnostic(event.left)
+            }
         }
         eventManager.subscribeEvent<ScrollEvent> { _, _ ->
             if (editor.isInMouseMode) {
@@ -232,10 +249,12 @@ open class EditorDiagnosticTooltipWindow(editor: CodeEditor) : EditorPopupWindow
         }
         eventManager.subscribeEvent<EditorFocusChangeEvent> { event, _ ->
             if (!event.isGainFocus) {
+                editor.removeCallbacks(typingShow)
                 dismiss()
             }
         }
         eventManager.subscribeEvent<EditorReleaseEvent> { _, _ ->
+            editor.removeCallbacks(typingShow)
             isEnabled = false
         }
     }
