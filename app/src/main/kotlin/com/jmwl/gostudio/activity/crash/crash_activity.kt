@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import com.jmwl.gostudio.ui.theme.app_text_field
+import com.jmwl.gostudio.ui.theme.app_tonal_button
 import com.jmwl.gostudio.ui.toast.app_toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -409,19 +410,12 @@ fun crash_screen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(
+            app_tonal_button(
                 onClick = { on_copy(crash_log, crash_stack) },
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = colors.card_text_title
-                ),
-                border = ButtonDefaults.outlinedButtonBorder.copy(
-                    width = 1.dp,
-                    brush = androidx.compose.ui.graphics.SolidColor(colors.card_chevron)
-                )
+                content_color = colors.card_text_title
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
@@ -432,19 +426,12 @@ fun crash_screen(
                 Text("复制日志", fontSize = 13.sp)
             }
 
-            OutlinedButton(
+            app_tonal_button(
                 onClick = { on_save(crash_log, crash_stack) },
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = colors.card_text_title
-                ),
-                border = ButtonDefaults.outlinedButtonBorder.copy(
-                    width = 1.dp,
-                    brush = androidx.compose.ui.graphics.SolidColor(colors.card_chevron)
-                )
+                content_color = colors.card_text_title
             ) {
                 Icon(
                     imageVector = Icons.Default.Save,

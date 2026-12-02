@@ -24,6 +24,7 @@ import com.jmwl.gostudio.pluginapi.PluginContext
 import com.jmwl.gostudio.pluginapi.UiScope
 import com.jmwl.gostudio.ui.theme.app_colors
 import com.jmwl.gostudio.ui.theme.app_text_field
+import com.jmwl.gostudio.ui.theme.app_tonal_button
 import com.jmwl.gostudio.ui.theme.app_theme_provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -189,7 +190,7 @@ internal fun git_settings_view(
                         git_auth_method.SSH_KEY -> {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { key_launcher.launch(arrayOf("*/*")) }) { Text("导入私钥") }
-                                OutlinedButton(onClick = { key_visible = !key_visible }) {
+                                app_tonal_button(onClick = { key_visible = !key_visible }) {
                                     Text(if (key_visible) "隐藏" else "查看")
                                 }
                             }
@@ -301,7 +302,7 @@ internal fun git_settings_view(
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("保存") }
-                OutlinedButton(
+                app_tonal_button(
                     onClick = {
                         coroutine_scope.launch {
                             auth.clear()

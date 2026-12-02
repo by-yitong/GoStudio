@@ -25,7 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,6 +51,7 @@ import com.jmwl.gostudio.plugins.marketplace_entry
 import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.plugins.plugin_marketplace
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import com.jmwl.gostudio.ui.theme.app_tonal_button
 import kotlinx.coroutines.launch
 
 /** 已安装 / 可更新 / 未安装 */
@@ -228,7 +228,7 @@ private fun market_entry_card(
                     fontSize = 12.sp,
                     color = colors.card_text_subtitle
                 )
-                else -> OutlinedButton(
+                else -> app_tonal_button(
                     onClick = on_install,
                     enabled = !installing,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp)

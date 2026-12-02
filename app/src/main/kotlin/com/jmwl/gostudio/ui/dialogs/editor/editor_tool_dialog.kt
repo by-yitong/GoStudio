@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -47,6 +46,7 @@ import com.jmwl.gostudio.project.atomic_write_string
 import com.jmwl.gostudio.plugins.plugin_manager
 import com.jmwl.gostudio.ui.components.select_uses_sheet
 import com.jmwl.gostudio.ui.theme.app_theme_provider
+import com.jmwl.gostudio.ui.theme.app_tonal_button
 import com.jmwl.gostudio.ui.toast.app_toast
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -357,7 +357,7 @@ fun editor_tool_dialog(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
+                    app_tonal_button(
                         enabled = !running,
                         onClick = {
                             val pasted = clipboard.primaryClip
@@ -376,7 +376,7 @@ fun editor_tool_dialog(
                     ) {
                         Text("粘贴", color = colors.dialog_text, fontSize = 13.sp)
                     }
-                    OutlinedButton(
+                    app_tonal_button(
                         enabled = !running && input.isNotBlank() && field_errors.isEmpty(),
                         onClick = { run_tool() }
                     ) {
