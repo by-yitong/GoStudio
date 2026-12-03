@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -393,6 +394,8 @@ fun editor_top_bar(
     on_build: () -> Unit,
     on_run: () -> Unit,
     show_run_build: Boolean = true,
+    can_go_back: Boolean = false,
+    on_go_back: () -> Unit = {},
     build_running: Boolean,
     build_stopping: Boolean,
     on_toggle_read_only: () -> Unit = {},
@@ -449,6 +452,15 @@ fun editor_top_bar(
                     content_description = command.title,
                     tint = colors.editor_toolbar_icon,
                     on_click = { on_run_command(command) }
+                )
+            }
+
+            if (can_go_back) {
+                editor_top_bar_icon_button(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    content_description = "返回上一处",
+                    tint = colors.editor_toolbar_icon,
+                    on_click = on_go_back
                 )
             }
 

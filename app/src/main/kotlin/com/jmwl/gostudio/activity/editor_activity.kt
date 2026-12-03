@@ -458,6 +458,8 @@ class editor_activity : ComponentActivity() {
             on_reorder_tabs = { paths -> reorder_tabs(paths) },
             on_build = { handle_build_button_click() },
             on_run = { run_project_run_action() },
+            can_go_back = can_go_back,
+            on_go_back = { navigate_back() },
             on_save = { request_save_file() },
             on_format = { format_current_file() },
             on_toggle_call_args = { toggle_call_args_multiline() },
@@ -1840,13 +1842,14 @@ class editor_activity : ComponentActivity() {
         }
     }
 
-    private fun open_file_at(file_path: String, line: Int, column: Int) {
+    private fun open_file_at(file_path: String, line: Int, column: Int, remember_from: Boolean = true) {
         val target = resolve_open_target(file_path)
         if (target == null) {
             app_toast.show(this, "打开失败: 文件不存在或不在项目中", app_toast.LENGTH_LONG)
             return
         }
         val (file, lsp_path) = target
+        if (remember_from) remember_location_before_jump(file.absolutePath, line, column)
         val existing_index = find_tab_index(file.absolutePath)
         if (existing_index >= 0) {
             attach_editor_tab(existing_index)
@@ -1999,6 +2002,7 @@ class editor_activity : ComponentActivity() {
         val target_editor = editor
         after_editor_sized(target_editor) {
             target_editor.setSelection(safe_line, safe_column)
+            show_line_start_if_it_fits(target_editor, safe_line, safe_column)
             target_editor.ensurePositionVisible(safe_line, safe_column)
             bring_line_into_view(target_editor, safe_line)
         }
@@ -2010,6 +2014,16 @@ class editor_activity : ComponentActivity() {
             tab.cursor_column = safe_column
         }
         editor.requestFocus()
+    }
+
+    private fun show_line_start_if_it_fits(target_editor: CodeEditor, line: Int, column: Int) {
+        val layout = target_editor.layout ?: return
+        if (target_editor.offsetX <= 0 || target_editor.width <= 0) return
+        val target_x = layout.getCharLayoutOffset(line, column)[1] + target_editor.measureTextRegionOffset()
+        if (target_x >= target_editor.width * 0.6f) return
+        val scroller = target_editor.scroller
+        scroller.forceFinished(true)
+        scroller.startScroll(0, target_editor.offsetY.toInt(), 0, 0, 0)
     }
 
     private fun after_editor_sized(target_editor: CodeEditor, action: () -> Unit) {
@@ -2958,6 +2972,27 @@ class editor_activity : ComponentActivity() {
     }
 
     private var user_read_only = false
+    private val navigation_history = com.jmwl.gostudio.editor.editor_navigation_history()
+    private var can_go_back by mutableStateOf(false)
+
+    private fun remember_location_before_jump(target_path: String, line: Int, column: Int) {
+        val tab = active_tab() ?: return
+        if (!::editor.isInitialized) return
+        val location = com.jmwl.gostudio.editor.editor_navigation_location(
+            tab.file_path,
+            editor.cursor.leftLine,
+            editor.cursor.leftColumn
+        )
+        if (location.file_path == target_path && location.line == line && location.column == column) return
+        navigation_history.record(location)
+        can_go_back = true
+    }
+
+    private fun navigate_back() {
+        val previous = navigation_history.back() ?: return
+        can_go_back = navigation_history.can_go_back
+        open_file_at(previous.file_path, previous.line, previous.column, remember_from = false)
+    }
 
     private fun toggle_read_only() {
         if (active_tab()?.locked == true) {
