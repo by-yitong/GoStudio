@@ -26,6 +26,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.doOnLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -95,6 +96,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 class editor_activity : ComponentActivity() {
     private lateinit var project_dir: File
@@ -154,7 +156,7 @@ class editor_activity : ComponentActivity() {
                 if (project == null || path == null) {
                     emptyList()
                 } else {
-                    project.request_code_actions(File(path), target, line, quick_fix_only = true)
+                    project.request_code_actions(active_lsp_file() ?: File(path), target, line, quick_fix_only = true)
                 }
             },
             on_ready = { diagnostic, actions ->
@@ -585,7 +587,8 @@ class editor_activity : ComponentActivity() {
             on_goto_definition = { goto_definition() },
             can_show_rename = {
                 val path = state.current_file_path
-                path != null && current_file_language_id() == "go" && go_lsp_project() != null
+                path != null && active_tab()?.locked != true &&
+                    current_file_language_id() == "go" && go_lsp_project() != null
             },
             on_rename = { rename_symbol() },
             initial_styles_timeout_ms = initial_editor_styles_timeout_ms
@@ -618,7 +621,7 @@ class editor_activity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val rows = withContext(Dispatchers.IO) {
-                    val outcome = project.request_references(File(path), editor, position.line, position.column)
+                    val outcome = project.request_references(active_lsp_file() ?: File(path), editor, position.line, position.column)
                     val found = outcome.references ?: throw IllegalStateException(outcome.error ?: "查找引用失败")
                     com.jmwl.gostudio.ui.screens.editor.editor_reference_rows(found.take(200)) { file, line ->
                         File(file).useLines { lines -> lines.elementAtOrNull(line) }
@@ -640,7 +643,7 @@ class editor_activity : ComponentActivity() {
         if (current_file_language_id() != "go") return false
         if (!state.editor_settings.gopls_hover) return false
         val project = go_lsp_project() ?: return false
-        return project.is_hover_available(File(path))
+        return project.is_hover_available(active_lsp_file() ?: File(path))
     }
 
     /** 打开符号详情弹层：取当前选区（或光标）中点请求 gopls hover，结果交给底部弹窗。 */
@@ -672,7 +675,7 @@ class editor_activity : ComponentActivity() {
         hover_detail_job = lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    project.request_hover(File(path), editor, position.line, position.column)
+                    project.request_hover(active_lsp_file() ?: File(path), editor, position.line, position.column)
                 }
                 hover_detail_loading = false
                 if (result == null) {
@@ -1082,7 +1085,7 @@ class editor_activity : ComponentActivity() {
         val watcher = project_watcher ?: return
         if (!::project_dir.isInitialized || !state.project_exists) return
         val dirs = file_tree_children_cache.keys.toHashSet()
-        state.open_tabs.forEach { tab ->
+        state.open_tabs.filter { !it.locked }.forEach { tab ->
             File(tab.file_path).parentFile?.takeIf { it.isDirectory }?.let { dirs.add(it.absolutePath) }
         }
         watcher.set_directories(dirs)
@@ -1613,25 +1616,34 @@ class editor_activity : ComponentActivity() {
 
     private fun open_file(file_path: String) {
         capture_active_tab_state()
-        val existing_index = find_tab_index(File(file_path).absolutePath)
+        val target = resolve_open_target(file_path)
+        if (target == null) {
+            app_toast.show(this, "打开失败: 文件不存在或不在项目中", app_toast.LENGTH_LONG)
+            return
+        }
+        val (file, lsp_path) = target
+        val existing_index = find_tab_index(file.absolutePath)
         if (existing_index >= 0) {
             attach_editor_tab(existing_index, capture_current = false)
             persist_editor_session()
             return
         }
-        val image_file = File(file_path).let { if (it.isAbsolute) it else File(project_dir, file_path) }
-        if (com.jmwl.gostudio.editor.core.is_image_file(image_file)) {
-            startActivity(com.jmwl.gostudio.activity.image_preview_activity.intent(this, image_file))
+        if (com.jmwl.gostudio.editor.core.is_image_file(file)) {
+            startActivity(com.jmwl.gostudio.activity.image_preview_activity.intent(this, file))
             return
         }
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                load_project_file(project_dir, file_path)
+                load_project_file(
+                    project_dir,
+                    file.absolutePath,
+                    allow_outside = !com.jmwl.gostudio.editor.core.is_readable_project_file(project_dir, file)
+                )
             }
 
             result.onSuccess { loaded_file ->
-                open_loaded_file_tab(loaded_file)
+                open_loaded_file_tab(loaded_file, lsp_path)
             }.onFailure { error ->
                 app_toast.show(this@editor_activity, "打开失败: ${error.message}", app_toast.LENGTH_LONG)
             }
@@ -1640,12 +1652,12 @@ class editor_activity : ComponentActivity() {
 
     /**
      * 跳转到光标所在标识符的定义。请求 gopls 的 textDocument/definition，
-     * 拿到第一个 Location 后打开对应文件并定位。标准库等只读路径跳转失败时提示。
+     * 拿到第一个 Location 后打开对应文件并定位。标准库和依赖包里的文件以只读方式打开。
      */
     fun goto_definition() {
         if (_goto_in_progress.value) return
         val tab = active_tab() ?: return
-        val file = File(tab.file_path)
+        val file = lsp_file_for(tab)
         val project = go_lsp_project() ?: run {
             app_toast.show(this, "gopls 未就绪", app_toast.LENGTH_SHORT)
             return
@@ -1704,7 +1716,7 @@ class editor_activity : ComponentActivity() {
                     return@launch
                 }
                 val outcome = withContext(Dispatchers.IO) {
-                    go_project.request_rename(file, editor, line, column, new_name)
+                    go_project.request_rename(active_lsp_file() ?: file, editor, line, column, new_name)
                 }
                 val edit = outcome.edit
                 if (outcome.error != null || edit == null) {
@@ -1762,11 +1774,11 @@ class editor_activity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val actions = withContext(Dispatchers.IO) {
-                    project.request_organize_imports(File(path), editor)
+                    project.request_organize_imports(active_lsp_file() ?: File(path), editor)
                 }
                 when {
                     actions.isEmpty() -> app_toast.show(this@editor_activity, "导入已经是整理好的", app_toast.LENGTH_SHORT)
-                    project.apply_code_action(File(path), actions.first()) ->
+                    project.apply_code_action(active_lsp_file() ?: File(path), actions.first()) ->
                         app_toast.show(this@editor_activity, "已整理导入", app_toast.LENGTH_SHORT)
                     else -> app_toast.show(this@editor_activity, "整理导入失败", app_toast.LENGTH_SHORT)
                 }
@@ -1781,6 +1793,7 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun apply_edits_to_editor(edits: List<com.jmwl.gostudio.lsp.gopls.gopls_text_edit>) {
+        if (active_tab()?.locked == true) return
         val text = editor.text
         text.beginBatchEdit()
         try {
@@ -1810,11 +1823,15 @@ class editor_activity : ComponentActivity() {
         capture_active_tab_state()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                load_project_file(project_dir, normalized_file_path)
+                load_project_file(
+                    project_dir,
+                    file.absolutePath,
+                    allow_outside = !com.jmwl.gostudio.editor.core.is_readable_project_file(project_dir, file)
+                )
             }
 
             result.onSuccess { loaded_file ->
-                open_loaded_file_tab(loaded_file)
+                open_loaded_file_tab(loaded_file, lsp_path)
                 move_cursor_to(line, column)
             }.onFailure { error ->
                 app_toast.show(this@editor_activity, "打开失败: ${error.message}", app_toast.LENGTH_LONG)
@@ -1906,14 +1923,37 @@ class editor_activity : ComponentActivity() {
             .map { tab -> tab.file_path to tab.content }
     }
 
-    private suspend fun open_loaded_file_tab(loaded_file: editor_loaded_file): editor_open_tab {
+    private fun resolve_open_target(file_path: String): Pair<File, String?>? {
+        val direct = File(file_path).let { if (it.isAbsolute) it else File(project_dir, file_path) }
+        if (direct.exists()) return direct to null
+        return com.jmwl.gostudio.lsp.guest_paths.host_file(file_path, filesDir)?.let { it to file_path }
+    }
+
+    private fun lsp_file_for(tab: editor_open_tab): File = tab.lsp_path?.let(::File) ?: File(tab.file_path)
+
+    private fun lsp_file_for_path(path: String): File =
+        state.open_tabs.firstOrNull { it.file_path == path }?.let(::lsp_file_for) ?: File(path)
+
+    private fun active_lsp_file(): File? = state.current_file_path?.let(::lsp_file_for_path)
+
+    private suspend fun open_loaded_file_tab(
+        loaded_file: editor_loaded_file,
+        lsp_path: String? = null
+    ): editor_open_tab {
         val tab = create_open_tab(loaded_file)
+        tab.locked = !com.jmwl.gostudio.editor.core.is_readable_project_file(project_dir, loaded_file.file)
+        tab.lsp_path = lsp_path
         prepare_tab_editor_for_display(tab)
         state.open_tabs.add(tab)
         reorder_tabs_keep_active()
         attach_editor_tab(find_tab_index(tab.file_path), capture_current = false)
         persist_editor_session()
-        editor_project_holder.current?.let { editor_plugin_events.file_opened(it, tab.file_path) }
+        if (tab.locked) {
+            val where = lsp_path?.let(com.jmwl.gostudio.lsp.guest_paths::describe) ?: "项目之外的文件"
+            app_toast.show(this, "$where，只读", app_toast.LENGTH_SHORT)
+        } else {
+            editor_project_holder.current?.let { editor_plugin_events.file_opened(it, tab.file_path) }
+        }
         return tab
     }
 
@@ -1921,8 +1961,12 @@ class editor_activity : ComponentActivity() {
         val line_count = editor.text.lineCount.coerceAtLeast(1)
         val safe_line = line.coerceIn(0, line_count - 1)
         val safe_column = column.coerceIn(0, editor.text.getColumnCount(safe_line))
-        editor.setSelection(safe_line, safe_column)
-        editor.ensurePositionVisible(safe_line, safe_column)
+        val target_editor = editor
+        after_editor_sized(target_editor) {
+            target_editor.setSelection(safe_line, safe_column)
+            target_editor.ensurePositionVisible(safe_line, safe_column)
+            bring_line_into_view(target_editor, safe_line)
+        }
         state.cursor_line = safe_line + 1
         state.cursor_column = safe_column + 1
         state.cursor_selected = false
@@ -1931,6 +1975,49 @@ class editor_activity : ComponentActivity() {
             tab.cursor_column = safe_column
         }
         editor.requestFocus()
+    }
+
+    private fun after_editor_sized(target_editor: CodeEditor, action: () -> Unit) {
+        if (target_editor.width > 0 && target_editor.height > 0) {
+            action()
+        } else {
+            target_editor.doOnLayout { action() }
+        }
+    }
+
+    private fun bring_line_into_view(target_editor: CodeEditor, line: Int, recheck: Boolean = false) {
+        after_editor_sized(target_editor) {
+            if (!scroll_line_into_view(target_editor, line) || !recheck) return@after_editor_sized
+            var delay = 200L
+            repeat(3) {
+                target_editor.postDelayed({ scroll_line_into_view(target_editor, line) }, delay)
+                delay += 400L
+            }
+        }
+    }
+
+    private fun scroll_line_into_view(target_editor: CodeEditor, line: Int): Boolean {
+        val height = target_editor.height
+        val layout = target_editor.layout
+        if (height <= 0 || layout == null || target_editor.lineCount <= 0) return false
+        val safe_line = line.coerceIn(0, target_editor.lineCount - 1)
+        val row_height = target_editor.rowHeight.toFloat()
+        val row_bottom = layout.getCharLayoutOffset(safe_line, 0)[0]
+        val top = target_editor.offsetY
+        val margin = row_height * 3f
+        if (row_bottom - row_height >= top + margin && row_bottom <= top + height - margin) return false
+        val target = (row_bottom - height * 0.4f).coerceIn(0f, target_editor.scrollMaxY.toFloat())
+        if (abs(target - target_editor.offsetY) < 1f) return false
+        val scroller = target_editor.scroller
+        scroller.forceFinished(true)
+        scroller.startScroll(
+            target_editor.offsetX.toInt(),
+            target_editor.offsetY.toInt(),
+            0,
+            (target - target_editor.offsetY).toInt()
+        )
+        target_editor.invalidate()
+        return true
     }
 
     private suspend fun restore_editor_session() {
@@ -1942,8 +2029,11 @@ class editor_activity : ComponentActivity() {
 
         state.loading = true
         val saved_tabs = withContext(Dispatchers.IO) {
-            val loaded_files = load_pinned_project_files(project_dir, session.tabs.map { it.file_path })
-                .associateBy { it.file.absolutePath }
+            val loaded_files = load_pinned_project_files(
+                project_dir,
+                session.tabs.map { it.file_path },
+                allow_outside = true
+            ).associateBy { it.file.absolutePath }
             session.tabs.map { saved_tab ->
                 Triple(
                     saved_tab,
@@ -1958,14 +2048,23 @@ class editor_activity : ComponentActivity() {
 
         saved_tabs.forEach { (saved_tab, loaded_file, recovered_content) ->
             if (loaded_file == null) return@forEach
+            val outside = !com.jmwl.gostudio.editor.core.is_readable_project_file(project_dir, loaded_file.file)
+            val guest_path = if (outside) {
+                com.jmwl.gostudio.lsp.guest_paths.guest_path(loaded_file.file, filesDir)
+            } else {
+                null
+            }
+            val recovered = if (outside) null else recovered_content
             val tab = create_open_tab(
                 loaded_file = loaded_file,
-                initial_content = recovered_content ?: loaded_file.content
+                initial_content = recovered ?: loaded_file.content
             ).apply {
+                locked = outside
+                lsp_path = guest_path
                 pinned = saved_tab.pinned
                 cursor_line = saved_tab.cursor_line
                 cursor_column = saved_tab.cursor_column
-                if (recovered_content != null) {
+                if (recovered != null) {
                     has_changes = true
                     status_text = "未保存（已恢复）"
                 }
@@ -2043,7 +2142,7 @@ class editor_activity : ComponentActivity() {
 
     private suspend fun save_dirty_open_files(show_toast: Boolean): Boolean {
         capture_active_tab_state()
-        val dirty_tabs = state.open_tabs.filter { tab -> tab.has_changes }
+        val dirty_tabs = state.open_tabs.filter { tab -> tab.has_changes && !tab.locked }
         if (dirty_tabs.isEmpty()) return true
 
         for (tab in dirty_tabs) {
@@ -2081,6 +2180,10 @@ class editor_activity : ComponentActivity() {
         val file_path = state.current_file_path
         if (file_path == null) {
             app_toast.show(this, "没有打开文件", app_toast.LENGTH_SHORT)
+            return false
+        }
+        if (active_tab()?.locked == true) {
+            app_toast.show(this, "这个文件在项目之外，以只读方式打开", app_toast.LENGTH_SHORT)
             return false
         }
 
@@ -2150,7 +2253,9 @@ class editor_activity : ComponentActivity() {
 
         val closing_tab = state.open_tabs[index]
         val closing_file_path = closing_tab.file_path
-        editor_project_holder.current?.let { editor_plugin_events.file_closed(it, closing_file_path) }
+        if (!closing_tab.locked) {
+            editor_project_holder.current?.let { editor_plugin_events.file_closed(it, closing_file_path) }
+        }
         val closing_active_tab = closing_file_path == active_path
         if (state.open_tabs.size == 1) {
             state.open_tabs.removeAt(index)
@@ -2180,7 +2285,9 @@ class editor_activity : ComponentActivity() {
         state.open_tabs.clear()
         state.open_tabs.addAll(remaining_tabs)
         removed_tabs.forEach { tab ->
-            editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            if (!tab.locked) {
+                editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            }
             release_tab_editor(tab)
         }
         reorder_tabs_keep_active()
@@ -2196,7 +2303,9 @@ class editor_activity : ComponentActivity() {
         state.open_tabs.clear()
         state.open_tabs.addAll(pinned_tabs)
         removed_tabs.forEach { tab ->
-            editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            if (!tab.locked) {
+                editor_project_holder.current?.let { editor_plugin_events.file_closed(it, tab.file_path) }
+            }
             release_tab_editor(tab)
         }
 
@@ -2228,6 +2337,8 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun activate_editor_tab(index: Int, tab: editor_open_tab) {
+        val first_display = !tab.displayed
+        tab.displayed = true
         val tab_editor = tab.editor ?: prepare_tab_editor(tab)
         editor = tab_editor
         search_controller.set_editor(editor)
@@ -2237,9 +2348,11 @@ class editor_activity : ComponentActivity() {
         state.content = tab.content
         state.status_text = tab.status_text
         state.has_changes = tab.has_changes
+        state.read_only = user_read_only || tab.locked
 
         clear_editor_diagnostics()
         restore_editor_selection(tab)
+        if (first_display) bring_line_into_view(tab_editor, tab.cursor_line, recheck = true)
         update_history_state()
         editor.requestFocus()
         schedule_block_end_hints_update()
@@ -2271,6 +2384,7 @@ class editor_activity : ComponentActivity() {
     private fun connect_language_service_if_needed(tab: editor_open_tab) {
         language_connect_job?.cancel()
         val file = File(tab.file_path)
+        val lsp_file = lsp_file_for(tab)
         val language = com.jmwl.gostudio.plugins.host.language_registry_host.language_for(file.name) ?: return
         if (!state.editor_settings.gopls_enabled) return
         if (!language_lsp_manager.has_language_service(file.name)) return
@@ -2279,14 +2393,20 @@ class editor_activity : ComponentActivity() {
             return
         }
         language_connect_job = lifecycleScope.launch {
-            val handle = withContext(Dispatchers.IO) { language_lsp_manager.prepare(file) }
-                ?: return@launch
+            val handle = withContext(Dispatchers.IO) {
+                if (tab.locked) {
+                    language_lsp_manager.active_handle(project_dir, language.id)
+                        ?: language_lsp_manager.prepare_for_project(project_dir, file.name)
+                } else {
+                    language_lsp_manager.prepare(file)
+                }
+            } ?: return@launch
             val go_project = if (language.id == "go") {
                 (handle as? gopls_lsp_project_handle)?.project ?: return@launch
             } else {
                 null
             }
-            val lsp_editor = go_project?.get_or_create_editor(file, editor)
+            val lsp_editor = go_project?.get_or_create_editor(lsp_file, editor)
             if (go_project != null && lsp_editor != null) {
                 lsp_editor.isEnableHover = state.editor_settings.gopls_hover
                 lsp_editor.isEnableSignatureHelp = state.editor_settings.gopls_signature_help
@@ -2295,18 +2415,18 @@ class editor_activity : ComponentActivity() {
                         log_gopls_status(file, new_status)
                         if (new_status == LspEditorStatus.CONNECTED) {
                             schedule_diagnostics_refresh(1500L)
-                            warm_up_gopls(file)
+                            warm_up_gopls(lsp_file)
                         }
                     }
                 }
                 diagnostics_subscription?.invoke()
-                diagnostics_subscription = go_project.on_diagnostics_published(file) {
+                diagnostics_subscription = go_project.on_diagnostics_published(lsp_file) {
                     runOnUiThread { schedule_diagnostics_refresh(400L) }
                 }
             }
             if (lsp_editor == null || !lsp_editor.isConnected) {
                 output_panel_state.append_log("${language.name}: 正在连接 ${file.name}")
-                val connected = language_lsp_manager.connect(file, editor)
+                val connected = language_lsp_manager.connect(lsp_file, editor, handle)
                 if (!connected) {
                     output_panel_state.append_log("${language.name}: 连接失败 ${file.name}", editor_output_line_level.ERROR)
                 }
@@ -2372,6 +2492,7 @@ class editor_activity : ComponentActivity() {
         val target = line.coerceIn(0, line_count - 1)
         editor.setSelection(target, 0)
         runCatching { editor.ensureSelectionVisible() }
+        bring_line_into_view(editor, target)
         state.cursor_line = target + 1
         state.cursor_column = 1
     }
@@ -2408,7 +2529,7 @@ class editor_activity : ComponentActivity() {
         file_diagnostics = if (project == null || path == null) {
             emptyList()
         } else {
-            project.current_diagnostics(File(path))
+            project.current_diagnostics(active_lsp_file() ?: File(path))
         }
         quick_fix_controller.recheck()
     }
@@ -2425,7 +2546,7 @@ class editor_activity : ComponentActivity() {
             val path = state.current_file_path
             val actions = if (project != null && path != null) {
                 runCatching {
-                    project.request_code_actions(File(path), editor, diagnostic.line)
+                    project.request_code_actions(active_lsp_file() ?: File(path), editor, diagnostic.line)
                 }.getOrDefault(emptyList())
             } else {
                 emptyList()
@@ -2445,7 +2566,7 @@ class editor_activity : ComponentActivity() {
             return
         }
         lifecycleScope.launch {
-            val ok = project.apply_code_action(File(path), action)
+            val ok = project.apply_code_action(active_lsp_file() ?: File(path), action)
             if (!ok) {
                 app_toast.show(this@editor_activity, "修复应用失败", app_toast.LENGTH_SHORT)
             }
@@ -2483,6 +2604,7 @@ class editor_activity : ComponentActivity() {
         state.can_undo = false
         state.can_redo = false
         state.has_changes = false
+        state.read_only = user_read_only
         state.loading = false
         state.status_text = "请选择左侧文件"
         editor = create_code_editor()
@@ -2517,7 +2639,7 @@ class editor_activity : ComponentActivity() {
             file_diagnostics
         } else {
             val lsp = go_lsp_project() ?: return null
-            runCatching { lsp.current_diagnostics(File(path)) }.getOrDefault(emptyList())
+            runCatching { lsp.current_diagnostics(lsp_file_for_path(path)) }.getOrDefault(emptyList())
         }
         return com.jmwl.gostudio.plugins.host.editor_diagnostics_snapshot(target, items)
     }
@@ -2536,9 +2658,13 @@ class editor_activity : ComponentActivity() {
     }
 
     private fun release_tab_editor(tab: editor_open_tab) {
-        val file = File(tab.file_path)
+        val lsp_file = lsp_file_for(tab)
         lifecycleScope.launch(Dispatchers.IO) {
-            language_lsp_manager.close_file(file)
+            if (tab.locked && ::project_dir.isInitialized) {
+                language_lsp_manager.close_file(lsp_file, project_dir)
+            } else {
+                language_lsp_manager.close_file(lsp_file)
+            }
         }
         tab_lifecycle.release(tab)
     }
@@ -2796,8 +2922,15 @@ class editor_activity : ComponentActivity() {
         attach_editor_tab(selected_index.coerceIn(0, state.open_tabs.lastIndex), capture_current = false)
     }
 
+    private var user_read_only = false
+
     private fun toggle_read_only() {
-        state.read_only = !state.read_only
+        if (active_tab()?.locked == true) {
+            app_toast.show(this, "这个文件在项目之外，以只读方式打开", app_toast.LENGTH_SHORT)
+            return
+        }
+        user_read_only = !user_read_only
+        state.read_only = user_read_only
     }
 
     private fun undo() {

@@ -50,6 +50,9 @@ class editor_open_tab(
     var status_text by mutableStateOf(initial_status_text)
     var has_changes by mutableStateOf(false)
     var pinned by mutableStateOf(false)
+    var locked by mutableStateOf(false)
+    var lsp_path by mutableStateOf<String?>(null)
+    var displayed = false
     var editor: CodeEditor? = null
     var cursor_line by mutableIntStateOf(0)
     var cursor_column by mutableIntStateOf(0)

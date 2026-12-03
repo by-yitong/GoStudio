@@ -59,9 +59,10 @@ object language_lsp_manager {
         return builtin_factories.containsKey(language.id) || language.lsp != null
     }
 
-    fun prepare(file: File): lsp_project_handle? {
-        val language = language_lookup(file.name) ?: return null
-        val project_dir = project_dir_of(file)
+    fun prepare(file: File): lsp_project_handle? = prepare_for_project(project_dir_of(file), file.name)
+
+    fun prepare_for_project(project_dir: File, file_name: String): lsp_project_handle? {
+        val language = language_lookup(file_name) ?: return null
         val key = instance_key(language.id, project_dir)
         handles[key]?.let { return it }
         val handle = create_handle(language, project_dir) ?: return null
@@ -73,14 +74,19 @@ object language_lsp_manager {
         return handle
     }
 
-    suspend fun connect(file: File, editor: CodeEditor): Boolean {
-        val handle = prepare(file) ?: return false
-        return handle.connect(file, editor)
+    suspend fun connect(file: File, editor: CodeEditor, handle: lsp_project_handle? = null): Boolean {
+        val target = handle ?: prepare(file) ?: return false
+        return target.connect(file, editor)
     }
 
     fun close_file(file: File) {
         val language = language_lookup(file.name) ?: return
         handles[instance_key(language.id, project_dir_of(file))]?.close_file(file)
+    }
+
+    fun close_file(file: File, project_dir: File) {
+        val language = language_lookup(file.name) ?: return
+        handles[instance_key(language.id, project_dir)]?.close_file(file)
     }
 
     suspend fun dispose_project(project_dir: File) {
