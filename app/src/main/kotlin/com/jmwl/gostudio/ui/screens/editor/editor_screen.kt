@@ -136,6 +136,7 @@ internal fun editor_screen(
     on_directory_click: (String) -> Unit,
     on_file_click: (String) -> Unit,
     on_file_position_click: (String, Int, Int) -> Unit,
+    on_log_line_click: (String) -> Unit = {},
     structure_file_name: String? = null,
     structure_symbols: List<com.jmwl.gostudio.editor.core.editor_outline_symbol> = emptyList(),
     on_structure_navigate: (Int) -> Unit = {},
@@ -530,6 +531,7 @@ internal fun editor_screen(
                         show_ai_fix = ai_entry_visible(ai_entry_action.diagnostics, default_assistant),
                         on_height_change = { dock_height_px = it },
                         hidden = ime_visible,
+                        on_line_click = on_log_line_click,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

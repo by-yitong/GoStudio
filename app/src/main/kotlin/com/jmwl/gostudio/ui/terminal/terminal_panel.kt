@@ -78,7 +78,8 @@ fun terminal_panel(
     key_text_size: TextUnit = if (compact) 10.sp else 14.sp,
     extra_environment: Map<String, String> = emptyMap(),
     close_last_behavior: terminal_close_last_behavior = terminal_close_last_behavior.Recreate,
-    on_last_tab_closed: () -> Unit = {}
+    on_last_tab_closed: () -> Unit = {},
+    on_line_click: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = app_theme_provider.colors
@@ -235,7 +236,8 @@ fun terminal_panel(
                         ctrl_active = { state.ctrl_active },
                         alt_active = { state.alt_active },
                         on_ctrl_reset = { state.ctrl_active = false },
-                        on_alt_reset = { state.alt_active = false }
+                        on_alt_reset = { state.alt_active = false },
+                        on_line_click = on_line_click
                     ).also { view ->
                         terminal_view_ready = false
                         view.alpha = 0f
@@ -639,7 +641,8 @@ private fun create_terminal_view(
     ctrl_active: () -> Boolean,
     alt_active: () -> Boolean,
     on_ctrl_reset: () -> Unit,
-    on_alt_reset: () -> Unit
+    on_alt_reset: () -> Unit,
+    on_line_click: ((String) -> Unit)?
 ): TerminalView {
     return TerminalView(context, null).apply {
         isFocusable = true
@@ -658,6 +661,13 @@ private fun create_terminal_view(
             }
 
             override fun onSingleTapUp(e: MotionEvent) {
+                if (on_line_click != null) {
+                    val line = getLineAtY(e.y)
+                    if (line != null && com.jmwl.gostudio.editor.log_position_in(line) != null) {
+                        on_line_click.invoke(line)
+                        return
+                    }
+                }
                 this@apply.requestFocus()
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showSoftInput(this@apply, InputMethodManager.SHOW_IMPLICIT)

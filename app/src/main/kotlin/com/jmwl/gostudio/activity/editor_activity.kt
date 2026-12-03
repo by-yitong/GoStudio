@@ -194,6 +194,11 @@ class editor_activity : ComponentActivity() {
             import_editor_font_from_uri(uri)
         }
     }
+    private val terminal_run_launcher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            result.data?.getStringExtra(terminal_activity.EXTRA_OPEN_LINE)?.let { open_log_position(it) }
+        }
+    }
 
     /** Android 9 及以下导出到公共 Download 需要写存储权限；授权后补做挂起的导出。 */
     private val storage_permission_launcher = registerForActivityResult(
@@ -482,6 +487,7 @@ class editor_activity : ComponentActivity() {
             on_directory_click = { path -> toggle_directory(path) },
             on_file_click = { path -> request_open_file(path) },
             on_file_position_click = { path, line, column -> open_file_at(path, line, column) },
+            on_log_line_click = { text -> open_log_position(text) },
             structure_file_name = state.current_file_path?.let { File(it).name },
             structure_symbols = structure_symbols,
             on_structure_navigate = { line -> navigate_to_structure_line(line) },
@@ -1391,11 +1397,12 @@ class editor_activity : ComponentActivity() {
             }
 
             val build = project_manager.read_project_build_config(project_dir.absolutePath)
-            startActivity(
+            terminal_run_launcher.launch(
                 Intent(this@editor_activity, terminal_activity::class.java)
                     .putExtra(terminal_activity.EXTRA_RUN_COMMAND, build_go_run_command(build) + " " + shell_quote(build.run_entry))
                     .putExtra(terminal_activity.EXTRA_RUN_TITLE, "go run")
                     .putExtra(terminal_activity.EXTRA_RUN_WORKING_DIR, project_dir.absolutePath)
+                    .putExtra(terminal_activity.EXTRA_REPORT_LINE_TAPS, true)
                     .putStringArrayListExtra(
                         terminal_activity.EXTRA_RUN_ENVIRONMENT,
                         ArrayList(project_environment.environment.map { (key, value) -> "$key=$value" })
@@ -1810,9 +1817,37 @@ class editor_activity : ComponentActivity() {
         }
     }
 
+    private fun open_log_position(line_text: String) {
+        val position = com.jmwl.gostudio.editor.log_position_in(line_text) ?: return
+        lifecycleScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                com.jmwl.gostudio.editor.resolve_log_position_file(
+                    position,
+                    project_dir,
+                    state.current_file_path?.let { File(it).parentFile }
+                )
+            }
+            if (resolved == null) {
+                if (position.file_path.contains('/')) {
+                    app_toast.show(this@editor_activity, "找不到 ${position.file_path}", app_toast.LENGTH_SHORT)
+                } else {
+                    app_toast.show(this@editor_activity, "没法确定 ${position.file_path} 是哪一个文件", app_toast.LENGTH_SHORT)
+                }
+            } else {
+                output_panel_state.collapse()
+                open_file_at(resolved, position.line - 1, position.column - 1)
+            }
+        }
+    }
+
     private fun open_file_at(file_path: String, line: Int, column: Int) {
-        val normalized_file_path = File(file_path).absolutePath
-        val existing_index = find_tab_index(normalized_file_path)
+        val target = resolve_open_target(file_path)
+        if (target == null) {
+            app_toast.show(this, "打开失败: 文件不存在或不在项目中", app_toast.LENGTH_LONG)
+            return
+        }
+        val (file, lsp_path) = target
+        val existing_index = find_tab_index(file.absolutePath)
         if (existing_index >= 0) {
             attach_editor_tab(existing_index)
             move_cursor_to(line, column)

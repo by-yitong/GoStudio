@@ -68,6 +68,8 @@ class terminal_activity : ComponentActivity() {
         /** 额外环境变量，元素格式为 "key=value" */
         const val EXTRA_RUN_ENVIRONMENT = "run_environment"
         const val EXTRA_RUN_SPECS = "run_specs"
+        const val EXTRA_REPORT_LINE_TAPS = "report_line_taps"
+        const val EXTRA_OPEN_LINE = "open_line"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,6 +107,7 @@ class terminal_activity : ComponentActivity() {
                 ?: emptyMap()
         }
         val cwd = run_working_dir ?: java.io.File(filesDir, "home").absolutePath
+        val report_line_taps = remember { intent.getBooleanExtra(EXTRA_REPORT_LINE_TAPS, false) }
         // 无运行参数时保持原默认：proot 内工作目录用 guest 路径 /home
         val proot_work_dir = run_working_dir ?: "/home"
 
@@ -153,6 +156,14 @@ class terminal_activity : ComponentActivity() {
                 text_size = 28,
                 close_last_behavior = terminal_close_last_behavior.ClosePanel,
                 on_last_tab_closed = { finish() },
+                on_line_click = if (report_line_taps) {
+                    { text ->
+                        setResult(RESULT_OK, android.content.Intent().putExtra(EXTRA_OPEN_LINE, text))
+                        finish()
+                    }
+                } else {
+                    null
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(inner_padding)

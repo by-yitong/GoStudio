@@ -1039,6 +1039,13 @@ public final class TerminalView extends View {
         return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
     }
 
+    public String getLineAtY(float y) {
+        if (mEmulator == null) return null;
+        int row = (int) (y / mRenderer.mFontLineSpacing) + mTopRow;
+        if (row < mTopRow || row >= mTopRow + mEmulator.mRows) return null;
+        return mEmulator.getScreen().getSelectedText(0, row, mEmulator.mColumns, row);
+    }
+
     public int getPointX(int cx) {
         if (cx > mEmulator.mColumns) {
             cx = mEmulator.mColumns;

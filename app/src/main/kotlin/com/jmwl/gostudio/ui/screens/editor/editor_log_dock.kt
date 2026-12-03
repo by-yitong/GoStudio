@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,6 +116,7 @@ internal fun editor_log_dock(
     show_ai_fix: Boolean,
     on_height_change: (Float) -> Unit,
     hidden: Boolean = false,
+    on_line_click: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     collect_plugin_output_lines(state)
@@ -253,6 +256,7 @@ internal fun editor_log_dock(
                                 else -> editor_log_dock_lines(
                                     lines = lines,
                                     revision = state.output_revision,
+                                    on_line_click = on_line_click,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -421,6 +425,7 @@ private fun editor_log_dock_action(icon: androidx.compose.ui.graphics.vector.Ima
 private fun editor_log_dock_lines(
     lines: List<editor_output_line>,
     revision: Int,
+    on_line_click: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = app_theme_provider.colors
@@ -444,8 +449,17 @@ private fun editor_log_dock_lines(
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
     ) {
         itemsIndexed(lines) { _, line ->
+            val position = remember(line.text) { com.jmwl.gostudio.editor.log_position_in(line.text) }
+            val text = if (position == null) {
+                AnnotatedString(line.text)
+            } else {
+                buildAnnotatedString {
+                    append(line.text)
+                    addStyle(SpanStyle(color = colors.title_highlight), position.start, position.end)
+                }
+            }
             Text(
-                text = line.text,
+                text = text,
                 color = when (line.level) {
                     editor_output_line_level.ERROR -> colors.danger
                     editor_output_line_level.WARNING -> colors.warning
@@ -460,7 +474,7 @@ private fun editor_log_dock_lines(
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {},
+                        onClick = { on_line_click(line.text) },
                         onLongClick = {
                             clipboard.setText(AnnotatedString(line.text))
                             app_toast.show(context, "已复制这一行", app_toast.LENGTH_SHORT)
