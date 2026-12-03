@@ -71,6 +71,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.Image
@@ -198,9 +200,14 @@ fun editor_tabs_bar(
                         null
                     }
                     var menu_expanded by remember(tab.path) { mutableStateOf(false) }
+                    val reveal_request = remember(tab.path) { BringIntoViewRequester() }
+                    LaunchedEffect(selected) {
+                        if (selected) reveal_request.bringIntoView()
+                    }
 
                     Box(
                         modifier = Modifier
+                            .bringIntoViewRequester(reveal_request)
                             .fillMaxHeight()
                             .zIndex(if (lifting) 1f else 0f)
                             .graphicsLayer {
